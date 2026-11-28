@@ -13,7 +13,7 @@
 //!   ends. The count rule is the guard rail: behind (L < limit - 1: a death, a failed trade) release at once to catch
 //!   up; ahead (L ≥ limit + 1) skip beats; otherwise only on the beat.
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 /// loads to keep waiting at the crafter
@@ -27,7 +27,7 @@ struct D { next_beat: Option<Instant>, last_release: Option<Instant>, arrivals: 
 static S: Mutex<Option<D>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut D) -> R) -> R {
-    let mut g = S.lock().unwrap();
+    let mut g = S.lock();
     f(g.get_or_insert_with(|| D { next_beat: None, last_release: None, arrivals: vec![], released: HashMap::new(), arrived: Default::default(), mid_trip: Default::default(), trips: VecDeque::new(), gaps: VecDeque::new(), last_trade: None, last_log: None }))
 }
 fn mean(v: &VecDeque<f32>, seed: f32) -> f32 { if v.is_empty() { seed } else { v.iter().sum::<f32>() / v.len() as f32 } }

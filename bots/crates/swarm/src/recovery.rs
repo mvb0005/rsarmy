@@ -94,7 +94,7 @@ pub fn at_spot(w: &World) -> bool {
 /// What a lost bot does next. `Err(why)` = it can't get back by itself (HELP).
 /// bots that took a recovery hop recently (name → when): only they use `exit_route` (the Falador Shield Shop landing is
 /// inside the guard camp: the whole pack walked off to the tower, 2026-11-16)
-static CAME_DOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+static CAME_DOWN: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
 
 /// the gangplanks off docked ships (loc, x, z; all on level 1, to level 0), from bots/data/webwalk/transports.json
 /// (`[oploc1,_gangplank_disembark]`): Brimhaven, Ardougne, from Entrana, Musa Point (sarim ship), Port Sarim (karamja
@@ -139,7 +139,7 @@ pub fn plan(m: &Member, w: &World, rt: &std::collections::HashMap<String, crate:
     let hop = spots().iter().flat_map(|s| s.hops.iter()).filter(|h| h.level == l && h.ug == ug && w.dist(h.loc.1, h.loc.2) <= 40)
         .min_by_key(|h| w.dist(h.loc.1, h.loc.2));
     if let Some(h) = hop {
-        CAME_DOWN.lock().unwrap().insert(name.to_string(), std::time::Instant::now());
+        CAME_DOWN.lock().insert(name.to_string(), std::time::Instant::now());
         let mut v = vec![];
         if let Some(r) = h.route.as_ref().filter(|r| safe_route(w, rt, r)) { v.push(Action::Route(r.clone())); }
         v.push(Action::OpLoc { op: h.op, id: h.loc.0, x: h.loc.1, z: h.loc.2, until: Cond::LeftFloor(l, ug), timeout: 40, resend: 6 });
@@ -196,7 +196,7 @@ fn via_webwalk(base: String, home: Option<(i32, i32, i32, &'static str)>, at: (i
 /// gate tower ladder, 2026-11-16). Ground-floor spots are open ground: not needed there.
 pub fn exit_route(name: &str, w: &World, rt: &std::collections::HashMap<String, crate::routes::Route>) -> Option<&'static str> {
     if w.region() != Region::Surface { return None; }
-    if !CAME_DOWN.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120)) { return None; }
+    if !CAME_DOWN.lock().get(name).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120)) { return None; }
     spots().iter().filter(|s| !s.hops.is_empty()).filter_map(|s| s.ground.as_deref())
         .find(|g| rt.get(*g).is_some_and(|r| w.dist(r.from.0, r.from.1) <= 4 && !on_work_route(rt, r.from)) && safe_route(w, rt, g))
 }

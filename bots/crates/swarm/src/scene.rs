@@ -16,7 +16,8 @@
 //! - **Release** (`end_at` ≤ now, or the entry left the control file): the plan is dropped and the job planner resumes.
 //! - Said lines are kept in `.tui/scene.json` (the volume survives deploys and hot reloads), so no line is said twice.
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::exec::{Action, Exec, Status};
@@ -71,7 +72,7 @@ pub fn parse(v: &serde_json::Value) -> Option<Scene> {
     (s.gather_at <= s.start_at && s.start_at < s.end_at && s.end_at - s.gather_at <= MAX_SPAN).then_some(s)
 }
 
-pub fn set_control(v: &serde_json::Value) { *SCENE.lock().unwrap() = parse(v); }
+pub fn set_control(v: &serde_json::Value) { *SCENE.lock() = parse(v); }
 
 pub fn now_unix() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 
@@ -125,7 +126,7 @@ fn remote_step(sc: &Scene, name: &str, now: u64, said: &HashSet<String>) -> Do {
 }
 
 fn mark_said(k: String) {
-    let mut s = SAID.lock().unwrap();
+    let mut s = SAID.lock();
     s.insert(k);
     if let Ok(b) = serde_json::to_vec(&*s) { let _ = std::fs::write(SAID_PATH, b); }
 }
@@ -134,53 +135,53 @@ fn log_every(sh: &std::sync::Arc<Mutex<crate::army::Shared>>, name: &str, what: 
     let k = format!("{name}|{what}");
     // (no Shared lock while LOGGED's guard lives: the lock-order rule, bots/tools/lock-order.py)
     let due = {
-        let mut l = LOGGED.lock().unwrap();
+        let mut l = LOGGED.lock();
         let due = l.get(&k).is_none_or(|t| t.elapsed() > every);
         if due { l.insert(k, Instant::now()); }
         due
     };
-    if due { sh.lock().unwrap().event(line); }
+    if due { sh.lock().event(line); }
 }
 
 /// is `name` cast in a scene that holds it now (gather to end)? (for gates that must stay quiet)
-pub fn holds(name: &str) -> bool { ACTIVE.lock().unwrap().contains(name) }
+pub fn holds(name: &str) -> bool { ACTIVE.lock().contains(name) }
 
 /// One think for `name`. `safe`: may the bot leave its job now (no trade, no fight). Returns true while the scene owns
 /// the bot: the caller then runs nothing else this think (this has already ticked the exec).
 pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::sync::Arc<Mutex<crate::army::Shared>>, safe: bool) -> bool {
-    let sc = SCENE.lock().unwrap().clone();
-    let active = ACTIVE.lock().unwrap().contains(name);
+    let sc = SCENE.lock().clone();
+    let active = ACTIVE.lock().contains(name);
     let Some(sc) = sc else {
-        if active { ACTIVE.lock().unwrap().remove(name); exec.set(vec![]); sh.lock().unwrap().event(format!("{name}: SCENE released (no scene in the control file)")); }
+        if active { ACTIVE.lock().remove(name); exec.set(vec![]); sh.lock().event(format!("{name}: SCENE released (no scene in the control file)")); }
         return false;
     };
     let pos = w.pos().map(|(x, z, _)| (x, z));
-    let d = { let said = SAID.lock().unwrap(); step(&sc, name, now_unix(), pos, &said) };
+    let d = { let said = SAID.lock(); step(&sc, name, now_unix(), pos, &said) };
     let tag = format!("SCENE {}", sc.id);
     // a remote voice speaks where it stands and keeps its job: never owns the bot
     if sc.remote.iter().any(|r| r == name) {
         match d {
             Do::Say(i) => {
-                let due = { let mut ls = LAST_SAY.lock().unwrap(); let due = ls.get(name).is_none_or(|t| t.elapsed() >= SPACING); if due { ls.insert(name.to_string(), Instant::now()); } due };
+                let due = { let mut ls = LAST_SAY.lock(); let due = ls.get(name).is_none_or(|t| t.elapsed() >= SPACING); if due { ls.insert(name.to_string(), Instant::now()); } due };
                 if due {
                     let text = &sc.lines[i].say;
                     out.say(text);
                     mark_said(key(&sc, i));
-                    sh.lock().unwrap().event(format!("{name}: {tag}: speaks from where it stands [{i}] \"{text}\" at {pos:?} ({:?})", w.region()));
+                    sh.lock().event(format!("{name}: {tag}: speaks from where it stands [{i}] \"{text}\" at {pos:?} ({:?})", w.region()));
                 }
             }
-            Do::Skip(i) => { mark_said(key(&sc, i)); sh.lock().unwrap().event(format!("{name}: {tag}: skipped [{i}] (over {LATE} s late)")); }
+            Do::Skip(i) => { mark_said(key(&sc, i)); sh.lock().event(format!("{name}: {tag}: skipped [{i}] (over {LATE} s late)")); }
             _ => {}
         }
         return false;
     }
     match d {
         Do::Off => {
-            if active { ACTIVE.lock().unwrap().remove(name); exec.set(vec![]); sh.lock().unwrap().event(format!("{name}: {tag}: released (not cast)")); }
+            if active { ACTIVE.lock().remove(name); exec.set(vec![]); sh.lock().event(format!("{name}: {tag}: released (not cast)")); }
             return false;
         }
         Do::Release => {
-            if active { ACTIVE.lock().unwrap().remove(name); exec.set(vec![]); sh.lock().unwrap().event(format!("{name}: {tag}: over; back to work")); }
+            if active { ACTIVE.lock().remove(name); exec.set(vec![]); sh.lock().event(format!("{name}: {tag}: over; back to work")); }
             return false;
         }
         _ => {}
@@ -188,16 +189,16 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     if !active {
         // a bot whose trips kept failing (a dungeon webwalk has no way out of: Ned Steel in a troll cave at 2835,10085,2,
         // 2026-11-26) is away for this scene: its job resumes and knows its own way out
-        if AWAY.lock().unwrap().contains(&format!("{}|{name}", sc.id)) { return false; }
+        if AWAY.lock().contains(&format!("{}|{name}", sc.id)) { return false; }
         if !safe || crate::army::in_trade(w) {
             log_every(sh, name, "notsafe", Duration::from_secs(20), format!("{name}: {tag}: called, not now (safe {safe}, region {:?}, trading {})", w.region(), crate::army::in_trade(w)));
             return false;
         }
-        ACTIVE.lock().unwrap().insert(name.to_string());
+        ACTIVE.lock().insert(name.to_string());
         exec.set(vec![]);
         if w.main_if.is_some() || w.chat.is_some() { out.close_modal(); }
         let mark = sc.cast[name];
-        sh.lock().unwrap().event(format!("{name}: {tag}: called to the council at {},{} from {:?} ({:?})", mark.0, mark.1, pos, w.region()));
+        sh.lock().event(format!("{name}: {tag}: called to the council at {},{} from {:?} ({:?})", mark.0, mark.1, pos, w.region()));
     }
     // inside an altar (Runelord): out through the portal first; webwalk plans on the surface
     if crate::site::in_altar(w) {
@@ -207,37 +208,37 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             Do::Gather(x, z) => { if !exec.busy() { exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 1))]); } }
             Do::Hold => { if exec.busy() { exec.set(vec![]); } }
             Do::Say(i) => {
-                let mut ls = LAST_SAY.lock().unwrap();
+                let mut ls = LAST_SAY.lock();
                 if ls.get(name).is_none_or(|t| t.elapsed() >= SPACING) {
                     ls.insert(name.to_string(), Instant::now()); drop(ls);
                     let text = &sc.lines[i].say;
                     out.say(text);
                     mark_said(key(&sc, i));
-                    sh.lock().unwrap().event(format!("{name}: {tag}: says [{i}] \"{text}\" at {pos:?}"));
+                    sh.lock().event(format!("{name}: {tag}: says [{i}] \"{text}\" at {pos:?}"));
                 }
             }
             Do::Skip(i) => {
                 mark_said(key(&sc, i));
-                sh.lock().unwrap().event(format!("{name}: {tag}: skipped [{i}] (over {LATE} s late, at {pos:?}, mark {:?})", sc.cast[name]));
+                sh.lock().event(format!("{name}: {tag}: skipped [{i}] (over {LATE} s late, at {pos:?}, mark {:?})", sc.cast[name]));
             }
             Do::Off | Do::Release => unreachable!(),
         }
     }
     if let Status::Failed(why) = exec.tick(w, out) {
         let k = format!("{}|{name}", sc.id);
-        let mut f = FAILS.lock().unwrap();
+        let mut f = FAILS.lock();
         let n = f.entry(k.clone()).or_insert(0);
         *n += 1;
         let n = *n;
         drop(f);
         if n >= MAX_FAILS {
-            AWAY.lock().unwrap().insert(k);
-            ACTIVE.lock().unwrap().remove(name);
+            AWAY.lock().insert(k);
+            ACTIVE.lock().remove(name);
             exec.set(vec![]);
-            sh.lock().unwrap().event(format!("{name}: {tag}: away ({MAX_FAILS} failed trips, last: {why}); back to work"));
+            sh.lock().event(format!("{name}: {tag}: away ({MAX_FAILS} failed trips, last: {why}); back to work"));
             return false;
         }
-        sh.lock().unwrap().event(format!("{name}: {tag}: {why}; retrying ({n}/{MAX_FAILS})"));
+        sh.lock().event(format!("{name}: {tag}: {why}; retrying ({n}/{MAX_FAILS})"));
     }
     true
 }

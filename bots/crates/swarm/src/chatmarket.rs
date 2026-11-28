@@ -17,7 +17,8 @@
 //! There is no echo to the sender, so ASK_WAIT is the only delivery signal. We PM exact roster names only: a name that
 //! base37-decodes to invalid_name gets the sender banned for 48 h (MessagePrivateHandler.ts).
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use rs_proto::chat::norm_name;
@@ -103,11 +104,11 @@ pub struct Ask { since: Instant, first: u64, last: Option<Instant>, answered: bo
 impl Ask { pub fn new(now: Instant, frame: u64) -> Self { Ask { since: now, first: frame, last: None, answered: false, fell: false, walked: None, no_at: None, buy: None } } }
 static ASKS: LazyLock<Mutex<HashMap<String, Ask>>> = LazyLock::new(Default::default);
 /// the ask is over (paid, refused, given up, the load traded): the next one starts afresh
-pub fn clear(name: &str) { ASKS.lock().unwrap().remove(name); }
+pub fn clear(name: &str) { ASKS.lock().remove(name); }
 /// an ask of ours is open (asking, answered or fallen back)
-pub fn asking(name: &str) -> bool { ASKS.lock().unwrap().contains_key(name) }
+pub fn asking(name: &str) -> bool { ASKS.lock().contains_key(name) }
 /// the open ask's direction: Some(true) `wtb`, Some(false) `wts`
-pub fn ask_dir(name: &str) -> Option<bool> { ASKS.lock().unwrap().get(name).and_then(|a| a.buy) }
+pub fn ask_dir(name: &str) -> Option<bool> { ASKS.lock().get(name).and_then(|a| a.buy) }
 
 /// what one think of an asker does
 #[derive(Debug, Clone, PartialEq)]
@@ -157,11 +158,11 @@ pub fn ask_step(name: &str, item: &str, buy: bool, n: u32, on_no: OnNo, st: &mut
 pub fn asker_tick(name: &str, owner: &str, desk: &str, spot: (i32, i32), buy: bool, obj: u16, n: u32, on_no: OnNo, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) -> bool {
     let Some(item) = item_name(obj) else { return true };
     // earshot is the owner's: it stands off the spot (Hal Forger 13 tiles from the treasury's centre), and only hears what is in its view
-    let spot = sh.lock().unwrap().live.get(owner).and_then(|l| l.pos).map(|(x, z, _)| (x, z)).unwrap_or(spot);
+    let spot = sh.lock().live.get(owner).and_then(|l| l.pos).map(|(x, z, _)| (x, z)).unwrap_or(spot);
     // (read before the ASKS lock: Shared first)
     let me = norm_name(name);
-    let queued = sh.lock().unwrap().desks.get(desk).is_some_and(|d| d.current.as_deref().is_some_and(|c| norm_name(c) == me) || d.queue.iter().any(|q| norm_name(q) == me));
-    let mut a = ASKS.lock().unwrap();
+    let queued = sh.lock().desks.get(desk).is_some_and(|d| d.current.as_deref().is_some_and(|c| norm_name(c) == me) || d.queue.iter().any(|q| norm_name(q) == me));
+    let mut a = ASKS.lock();
     let st = a.entry(name.to_string()).or_insert_with(|| Ask::new(Instant::now(), w.frames));
     st.buy = Some(buy);
     let heard: Vec<String> = w.heard_from(owner, st.first).map(|h| h.1.clone()).collect();
@@ -172,7 +173,7 @@ pub fn asker_tick(name: &str, owner: &str, desk: &str, spot: (i32, i32), buy: bo
         _ => {}
     }
     drop(a);
-    if let Some(l) = log { sh.lock().unwrap().event(l); }
+    if let Some(l) = log { sh.lock().event(l); }
     todo == AskDo::Serve
 }
 
@@ -198,7 +199,7 @@ pub struct Heard<'a> { pub who: &'a str, pub buy: bool, pub obj: u16, pub item: 
 pub fn owner_listen(owner: &str, level: u8, desks: &[&str], w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
                     answer: &mut dyn FnMut(&mut Shared, &Heard) -> Option<(String, String)>) {
     // (taken out of the map while we work: no Shared lock may be taken under a module static)
-    let mut o = OWNERS.lock().unwrap().remove(owner).unwrap_or_default();
+    let mut o = OWNERS.lock().remove(owner).unwrap_or_default();
     let fresh = w.heard_seq.saturating_sub(o.mark).min(w.heard.len() as u64) as usize;
     o.mark = w.heard_seq;
     let lines: Vec<(String, String, u64)> = w.heard.iter().skip(w.heard.len() - fresh).cloned().collect();
@@ -208,7 +209,7 @@ pub fn owner_listen(owner: &str, level: u8, desks: &[&str], w: &World, out: &mut
         if *speaker == me { continue; }
         let Some(Msg::Ask { buy, item, n }) = parse(text) else { continue };
         let Some(obj) = item_id(&item) else { continue };
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         // a speaker whose name we never got ("pid17": in view since before a hot reload, so no appearance block named it) is
         // still ours when an online roster bot has that player index (live 2026-11-25: the pantry owner never heard the guild
         // Cooks it had walked in with, and every Cook's ask fell back to the queue)
@@ -242,8 +243,8 @@ pub fn owner_listen(owner: &str, level: u8, desks: &[&str], w: &World, out: &mut
     while o.replies.len() > 6 { o.replies.pop_front(); }
     // one public line per tick (socialProtect)
     if let Some(r) = o.replies.pop_front() { out.say(&r); }
-    OWNERS.lock().unwrap().insert(owner.to_string(), o);
-    if !events.is_empty() { let mut s = sh.lock().unwrap(); for e in events { s.event(e); } }
+    OWNERS.lock().insert(owner.to_string(), o);
+    if !events.is_empty() { let mut s = sh.lock(); for e in events { s.event(e); } }
 }
 
 /// One think of the coin_out owner at its desk: answer `wtb coins <n>` (`<asker> trade me` + queue them, or `<asker> no
@@ -262,8 +263,8 @@ pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mu
         }
     });
     // a coin_out trade finished with an asker we answered: served
-    let (done, last) = { let s = sh.lock().unwrap(); s.desks.get(spec.name).map(|d| (d.done, d.rates.back().cloned())).unwrap_or_default() };
-    let mut owners = OWNERS.lock().unwrap();
+    let (done, last) = { let s = sh.lock(); s.desks.get(spec.name).map(|d| (d.done, d.rates.back().cloned())).unwrap_or_default() };
+    let mut owners = OWNERS.lock();
     let Some(o) = owners.get_mut(owner) else { return };
     let mut served = None;
     if done > o.done {
@@ -275,7 +276,7 @@ pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mu
         o.done = done;
     }
     drop(owners);
-    if let Some(e) = served { sh.lock().unwrap().event(e); }
+    if let Some(e) = served { sh.lock().event(e); }
 }
 
 // ---------------------------------------------------------------- the private-message meet
@@ -444,7 +445,7 @@ static DESK_NAMES: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::ne
 static TEST_SEEN: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::default);
 
 fn desk_name(wanter: &str) -> &'static str {
-    *DESK_NAMES.lock().unwrap().entry(wanter.to_string()).or_insert_with(|| Box::leak(format!("meet:{wanter}").into_boxed_str()))
+    *DESK_NAMES.lock().entry(wanter.to_string()).or_insert_with(|| Box::leak(format!("meet:{wanter}").into_boxed_str()))
 }
 /// The meet's desk: the wanter owns it at the meeting bank; the holder is its partner and gives (law_in's shape)
 pub fn meet_desk(wanter: &str, bank: usize) -> crate::desk::DeskSpec {
@@ -454,13 +455,13 @@ pub fn meet_desk(wanter: &str, bank: usize) -> crate::desk::DeskSpec {
 
 /// start a want (the consumer's hook, or the `meet_test` control key): `n` of `obj` from a holder by PM
 pub fn want(name: &str, obj: u16, n: u32) {
-    let mut m = MEETS.lock().unwrap();
+    let mut m = MEETS.lock();
     let c = m.entry(name.to_string()).or_default();
     if c.want.is_none() && c.hold.is_none() { c.want = Some(Want::new(obj, n, Instant::now())); }
 }
 /// control key `meet_test`: "<Steel>" → that Steel wants 300 feathers by PM, once per new value
 pub fn test_want(name: &str) -> bool {
-    let mut seen = TEST_SEEN.lock().unwrap();
+    let mut seen = TEST_SEEN.lock();
     if seen.as_deref() == Some(name) { return false; }
     *seen = Some(name.to_string());
     drop(seen);
@@ -469,16 +470,16 @@ pub fn test_want(name: &str) -> bool {
 }
 /// on a meet errand (traveling to, trading at, or banking at the meeting bank): the bot's own plan and fights wait
 pub fn meeting(name: &str) -> bool {
-    MEETS.lock().unwrap().get(name).is_some_and(|c| c.hold.is_some() || c.want.as_ref().is_some_and(|w| matches!(w.phase, Phase::Meet { .. } | Phase::Bank { .. } | Phase::Shop)))
+    MEETS.lock().get(name).is_some_and(|c| c.hold.is_some() || c.want.as_ref().is_some_and(|w| matches!(w.phase, Phase::Meet { .. } | Phase::Bank { .. } | Phase::Shop)))
 }
 /// the meet desk we own as a wanter at the meeting bank now, if any: a caller that drained `w.messages` before meet_tick
 /// (fleet::think, the trout Fisher) hands it the trade requests it heard (desk::heard_request)
 pub fn wanter_desk(name: &str) -> Option<crate::desk::DeskSpec> {
-    let bank = MEETS.lock().unwrap().get(name).and_then(|c| c.want.as_ref()).and_then(|w| match w.phase { Phase::Meet { bank } => Some(bank), _ => None })?;
+    let bank = MEETS.lock().get(name).and_then(|c| c.want.as_ref()).and_then(|w| match w.phase { Phase::Meet { bank } => Some(bank), _ => None })?;
     Some(meet_desk(name, bank))
 }
 /// a want of ours is open (asking or meeting)
-pub fn wanting(name: &str) -> bool { MEETS.lock().unwrap().get(name).is_some_and(|c| c.want.is_some()) }
+pub fn wanting(name: &str) -> bool { MEETS.lock().get(name).is_some_and(|c| c.want.is_some()) }
 
 /// Fletching's feather want (quest::train fletch makes headless arrows from shafts + feathers): a Steel training Fletching
 /// with a load of shafts and no feathers in its pack or bank asks a holder for enough for them
@@ -495,8 +496,8 @@ fn fletch_want(name: &str, w: &World) -> Option<u32> {
 /// `meeting` (the caller gates the plan and the fights on it).
 pub fn meet_tick(name: &str, w: &World, out: &mut Out, exec: &mut crate::exec::Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut crate::desk::DeskCtl, safe: bool) {
     // (the pack alone until we've seen our bank this session: a chicken fighter carries up to 499, farm FEATHER_BANK_AT)
-    STOCK.lock().unwrap().insert(name.to_string(), if w.bank_seen { w.bank.count(FEATHER) } else { 0 } + w.inv.count(FEATHER));
-    let mut c = MEETS.lock().unwrap().remove(name).unwrap_or_default();
+    STOCK.lock().insert(name.to_string(), if w.bank_seen { w.bank.count(FEATHER) } else { 0 } + w.inv.count(FEATHER));
+    let mut c = MEETS.lock().remove(name).unwrap_or_default();
     let mut events: Vec<String> = vec![];
     // the consumer's want
     if c.want.is_none() && c.hold.is_none() && c.ended.is_none_or(|t| t.elapsed() > WANT_RETRY) {
@@ -506,7 +507,7 @@ pub fn meet_tick(name: &str, w: &World, out: &mut Out, exec: &mut crate::exec::E
     let fresh: Vec<(String, String, u64)> = w.pms.iter().filter(|p| p.2 > c.pm_mark || (c.pm_mark == 0 && p.2 == 0)).cloned().collect();
     if let Some(f) = w.pms.back().map(|p| p.2) { c.pm_mark = c.pm_mark.max(f).max(1); }
     if !fresh.is_empty() {
-        let s = sh.lock().unwrap();
+        let s = sh.lock();
         for (from, text, f) in &fresh {
             // (a hot reload re-reads the whole PM buffer: an ask older than the asker's wait is stale)
             if w.frames.saturating_sub(*f) > PM_WAIT.as_millis() as u64 / 600 { continue; }
@@ -536,7 +537,7 @@ pub fn meet_tick(name: &str, w: &World, out: &mut Out, exec: &mut crate::exec::E
             // answered "no lobster (holding 0)" with 15k at her desk, 2026-11-26)
             let stock = (if w.bank_seen { w.bank.count(obj) } else { 0 } + w.inv.count(obj)).max(crate::courier::food::book_stock(name, obj));
             // a food courier travels, not the Steel: the bank nearest the wanter
-            let at = { let s = sh.lock().unwrap(); crate::courier::food::is_courier_name(&s, name).then(|| s.live.get(&who).and_then(|l| l.pos)).flatten() };
+            let at = { let s = sh.lock(); crate::courier::food::is_courier_name(&s, name).then(|| s.live.get(&who).and_then(|l| l.pos)).flatten() };
             let (text, bank) = holder_answer(item, n, stock, at.map(|(x, z, _)| nearest_bank_to(x, z)).or_else(|| meet_bank(w)));
             c.outbox.push_back((who.clone(), text.clone()));
             events.push(format!("PM {name} → {who}: {text} (holding {stock})"));
@@ -549,8 +550,8 @@ pub fn meet_tick(name: &str, w: &World, out: &mut Out, exec: &mut crate::exec::E
     // our want: the chat side
     if let Some(mut wt) = c.want.take() {
         let holders: Vec<(String, u32)> = if crate::courier::food::is_kind(wt.obj) { crate::courier::food::meet_holders(wt.obj) } else {
-            let s = sh.lock().unwrap();
-            let stock = STOCK.lock().unwrap();
+            let s = sh.lock();
+            let stock = STOCK.lock();
             let (x, z) = w.pos().map(|(x, z, _)| surface(x, z)).unwrap_or((0, 0));
             let mut v: Vec<(String, u32, i32)> = s.roster.iter().filter(|m| m.job == crate::army::Job::Duelist && !m.retired && m.name != name)
                 .filter_map(|m| { let l = s.live.get(&m.name).filter(|l| l.online)?; let (hx, hz, _) = l.pos?; let k = *stock.get(&m.name)?; let (hx, hz) = surface(hx, hz); Some((m.name.clone(), k, (hx - x).abs().max((hz - z).abs()))) })
@@ -584,8 +585,8 @@ pub fn meet_tick(name: &str, w: &World, out: &mut Out, exec: &mut crate::exec::E
     if w.frames > c.pm_frame {
         if let Some((to, text)) = c.outbox.pop_front() { out.pm(&to, &text); c.pm_frame = w.frames; }
     }
-    MEETS.lock().unwrap().insert(name.to_string(), c);
-    if !events.is_empty() { let mut s = sh.lock().unwrap(); for e in events { s.event(if e.starts_with(name) { e } else { format!("{name}: {e}") }); } }
+    MEETS.lock().insert(name.to_string(), c);
+    if !events.is_empty() { let mut s = sh.lock(); for e in events { s.event(if e.starts_with(name) { e } else { format!("{name}: {e}") }); } }
 }
 
 /// standing at the meeting bank (within the desk's reach of the booth)

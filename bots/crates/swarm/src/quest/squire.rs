@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn steel_trains_toward_the_quest() {
-        let _g = super::super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = super::super::SHOP_OUT_TEST.lock();
         // Mining first: a pickaxe, then copper/tin (the seed picks the rock set), a full pack drops only the ore
         let mut w = with(&[], &[(STAT_MINING, 2), (STAT_COOKING, 4), (STAT_SMITHING, 1)]);
         let (l, d) = train(&w, 0).expect("trains");

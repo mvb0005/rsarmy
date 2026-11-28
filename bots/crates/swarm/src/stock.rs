@@ -12,7 +12,8 @@
 //! the steel and mithril kits the recruits will wear at Defence 5 and 20, and keep levelling toward the adamant armour (77-88),
 //! instead of idling at 67-75.
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::army::{Job, Member, Shared};
@@ -170,14 +171,14 @@ pub fn bars_wanted(level: u8, have: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
 /// what each Smith is smithing for the stock (the anvil menu click reads it, fleet.rs smith_ui)
 static MAKING: LazyLock<Mutex<HashMap<String, u16>>> = LazyLock::new(Default::default);
 pub fn set_making(smith: &str, obj: Option<u16>) {
-    let mut m = MAKING.lock().unwrap();
+    let mut m = MAKING.lock();
     match obj { Some(o) => { m.insert(smith.to_string(), o); } None => { m.remove(smith); } }
 }
-pub fn making(smith: &str) -> Option<&'static Gear> { MAKING.lock().unwrap().get(smith).and_then(|o| gear::get(*o)) }
+pub fn making(smith: &str) -> Option<&'static Gear> { MAKING.lock().get(smith).and_then(|o| gear::get(*o)) }
 /// when a Smith last withdrew its pieces as notes for the courier
 static HANDING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// The Smith holds notes it withdrew for the courier recently: its bank steps keep them in the pack.
-pub fn keep_certs(smith: &str) -> bool { HANDING.lock().unwrap().get(smith).is_some_and(|t| t.elapsed() < HAND_HOLD) }
+pub fn keep_certs(smith: &str) -> bool { HANDING.lock().get(smith).is_some_and(|t| t.elapsed() < HAND_HOLD) }
 /// A hand-over is due: HAND_MIN pieces or more banked that the Quartermaster wants (`wanted`), none held as notes, a courier stationed at the anvils, and no
 /// withdraw in the last HAND_HOLD.
 pub fn hand_due(smith: &str, w: &World, courier_here: bool, wanted: &dyn Fn(u16) -> bool) -> bool {
@@ -185,7 +186,7 @@ pub fn hand_due(smith: &str, w: &World, courier_here: bool, wanted: &dyn Fn(u16)
 }
 /// The withdraw step of a hand-over (at the booth): every banked piece out noted; starts the HAND_HOLD clock.
 pub fn hand_ops(smith: &str, w: &World, wanted: &dyn Fn(u16) -> bool) -> Vec<BankOp> {
-    HANDING.lock().unwrap().insert(smith.to_string(), Instant::now());
+    HANDING.lock().insert(smith.to_string(), Instant::now());
     STOCK.iter().filter(|s| wanted(s.0) && w.bank.count(s.0) > 0).map(|s| BankOp::Withdraw { obj: s.0, got: s.1, noted: true, min: 1 }).collect()
 }
 /// A Smith holding stock notes at the anvils with a courier stationed there: (the courier, the load). The think runs the
@@ -198,8 +199,8 @@ pub fn handover(smith: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(Stri
     if load.is_empty() { return None; }
     let spec = crate::supply::ware_desk();
     if !w.pos().is_some_and(|(x, z, l)| l == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius) { return None; }
-    let owner = crate::supply::station_courier(&sh.lock().unwrap())?;
-    OFFER.lock().unwrap().insert(smith.to_string(), (Instant::now(), load.clone()));
+    let owner = crate::supply::station_courier(&sh.lock())?;
+    OFFER.lock().insert(smith.to_string(), (Instant::now(), load.clone()));
     Some((owner, load))
 }
 /// each Smith's stock-note load as its last hand-over think saw it (pack + offer): the courier's side reads it while the notes sit
@@ -213,7 +214,7 @@ pub fn ware_load(s: &Shared, partner: &str) -> Option<Vec<(u16, u32)>> {
     let v: Vec<(u16, u32)> = STOCK.iter().filter(|st| l.inv.iter().any(|(o, n)| *o == st.1 && *n > 0)).map(|st| (st.1, 0)).collect();
     if !v.is_empty() { return Some(v); }
     // (mid-window: the notes are in its offer; its hand-over think said so within the last 30 s)
-    OFFER.lock().unwrap().get(partner).filter(|(t, v)| t.elapsed() < Duration::from_secs(30) && !v.is_empty()).map(|(_, v)| v.clone())
+    OFFER.lock().get(partner).filter(|(t, v)| t.elapsed() < Duration::from_secs(30) && !v.is_empty()).map(|(_, v)| v.clone())
 }
 /// The Quartermaster's side of qm_in for a courier's stock notes
 pub fn qm_load(s: &Shared, partner: &str) -> Vec<(u16, u32)> {
@@ -225,8 +226,8 @@ pub fn qm_load(s: &Shared, partner: &str) -> Vec<(u16, u32)> {
 // ---------------------------------------------------------------- the courier's side
 /// couriers on a stock run → when it started
 static RUN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-pub fn on_run(name: &str) -> bool { RUN.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < RUN_MAX) }
-fn end_run(name: &str) { RUN.lock().unwrap().remove(name); }
+pub fn on_run(name: &str) -> bool { RUN.lock().get(name).is_some_and(|t| t.elapsed() < RUN_MAX) }
+fn end_run(name: &str) { RUN.lock().remove(name); }
 /// The courier's stock errands (courier.rs ware_plan, with no book wares to deliver): notes from the Smiths into the Varrock
 /// west bank; with RUN_MIN banked, the run to the Quartermaster (withdraw noted at Falador west, then stand at qm_in: the think
 /// runs the desk). `bank_near_station`: the nearest bank's step, when the courier stands at the anvils. None: nothing to do.
@@ -235,7 +236,7 @@ pub fn courier_plan(m: &Member, w: &World, at_station: bool, bank: &dyn Fn(Vec<B
     let held = has_certs(w);
     let running = on_run(&m.name);
     // (notes held at the anvils go in before any axe run: stock_errand asks axe_plan first)
-    if !running { RUN.lock().unwrap().remove(&m.name); }
+    if !running { RUN.lock().remove(&m.name); }
     // 1. the origin bank: notes from the Smiths go in at Varrock west (deposit un-notes them)
     if held && !running && at_station {
         note("banking the Smiths' stock notes at Varrock west");
@@ -243,7 +244,7 @@ pub fn courier_plan(m: &Member, w: &World, at_station: bool, bank: &dyn Fn(Vec<B
     }
     let banked: u32 = if w.bank_seen { STOCK.iter().map(|s| w.bank.count(s.0)).sum() } else { 0 };
     if !running && !held && banked < RUN_MIN { return None; }
-    if !running { RUN.lock().unwrap().insert(m.name.clone(), Instant::now()); }
+    if !running { RUN.lock().insert(m.name.clone(), Instant::now()); }
     let at_qm = w.pos().is_some_and(|(x, z, l)| l == 0 && z < 6400 && (x - qm.0).abs().max((z - qm.1).abs()) <= 4);
     if !at_qm {
         note(&format!("stock run: {} pieces to the Quartermaster", banked + certs_held(w).len() as u32));
@@ -277,8 +278,8 @@ static AXE_RUN: LazyLock<Mutex<HashMap<String, AxeRun>>> = LazyLock::new(Default
 static CUTLER_FULL: Mutex<Option<Instant>> = Mutex::new(None);
 /// axes the Cutler took (since start)
 static AXES_GIVEN: Mutex<u64> = Mutex::new(0);
-pub fn axe_run(name: &str) -> bool { AXE_RUN.lock().unwrap().get(name).is_some_and(|r| r.since.elapsed() < AXE_RUN_MAX) }
-fn cutler_resting() -> bool { CUTLER_FULL.lock().unwrap().is_some_and(|t| t.elapsed() < CUTLER_REST) }
+pub fn axe_run(name: &str) -> bool { AXE_RUN.lock().get(name).is_some_and(|r| r.since.elapsed() < AXE_RUN_MAX) }
+fn cutler_resting() -> bool { CUTLER_FULL.lock().is_some_and(|t| t.elapsed() < CUTLER_REST) }
 /// The courier's axe run: at the anvils with mithril axes banked (and no other courier on one), take AXE_DROP out, walk up to the
 /// knife spot, drop them, wait RECLAIM, take back what's left. None: no run.
 pub fn axe_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, at_station: bool, bank: &dyn Fn(Vec<BankOp>) -> Option<Vec<Action>>, note: &dyn Fn(&str)) -> Option<Vec<Action>> {
@@ -287,7 +288,7 @@ pub fn axe_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, at_station: bool
     let held = w.inv.count(MITHRIL_AXE);
     let at_spot = w.pos().is_some_and(|p| p.2 == lvl && w.dist(x, z) == 0);
     let on_ground = w.objs.get(&(x, z)).map_or(0, |v| v.iter().filter(|(o, _)| *o == MITHRIL_AXE).count() as u32);
-    let mut runs = AXE_RUN.lock().unwrap();
+    let mut runs = AXE_RUN.lock();
     runs.retain(|_, r| r.since.elapsed() < AXE_RUN_MAX);
     let Some(run) = runs.get_mut(&m.name) else {
         // start: banked axes, room, the Cutler not resting, nobody else on a run
@@ -297,7 +298,7 @@ pub fn axe_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, at_station: bool
         runs.insert(m.name.clone(), AxeRun { since: Instant::now(), dropped: None });
         drop(runs);
         note(&format!("axe run: {n} mithril axes out of the bank for the Cutler"));
-        sh.lock().unwrap().event(format!("{}: STOCK axe run: {n} mithril axes for the Cutler", m.name));
+        sh.lock().event(format!("{}: STOCK axe run: {n} mithril axes for the Cutler", m.name));
         return bank(vec![BankOp::WithdrawN { obj: MITHRIL_AXE, n }]);
     };
     match run.dropped {
@@ -317,16 +318,16 @@ pub fn axe_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, at_station: bool
             let given = n.saturating_sub(held);
             runs.remove(&m.name);
             drop(runs);
-            *AXES_GIVEN.lock().unwrap() += given as u64;
-            if given == 0 { *CUTLER_FULL.lock().unwrap() = Some(Instant::now()); }
+            *AXES_GIVEN.lock() += given as u64;
+            if given == 0 { *CUTLER_FULL.lock() = Some(Instant::now()); }
             let t = format!("axe run over: the Cutler took {given} of {n}{}", if given == 0 { "; no axe run for an hour" } else { "" });
             note(&t);
-            sh.lock().unwrap().event(format!("{}: STOCK {t}", m.name));
+            sh.lock().event(format!("{}: STOCK {t}", m.name));
             None
         }
     }
 }
-pub fn axes_given() -> u64 { *AXES_GIVEN.lock().unwrap() }
+pub fn axes_given() -> u64 { *AXES_GIVEN.lock() }
 
 /// status JSON (fleet status → `stock`): per piece, the Quartermaster's bank, the fleet's stock and the target
 pub fn status(s: &Shared) -> serde_json::Value {
@@ -334,8 +335,8 @@ pub fn status(s: &Shared) -> serde_json::Value {
         (gear::get(*o).map(|g| g.key.clone()).unwrap_or_else(|| o.to_string()), serde_json::json!({ "bank": in_bank(s, *o), "have": have(s, *o), "target": t }))
     }).collect();
     let bank: u32 = STOCK.iter().map(|(o, _, _)| in_bank(s, *o)).sum();
-    serde_json::json!({ "pieces": pieces, "bank_total": bank, "runs": RUN.lock().unwrap().keys().collect::<Vec<_>>(),
-        "axes": { "given": axes_given(), "runs": AXE_RUN.lock().unwrap().keys().collect::<Vec<_>>(), "cutler_resting": cutler_resting() } })
+    serde_json::json!({ "pieces": pieces, "bank_total": bank, "runs": RUN.lock().keys().collect::<Vec<_>>(),
+        "axes": { "given": axes_given(), "runs": AXE_RUN.lock().keys().collect::<Vec<_>>(), "cutler_resting": cutler_resting() } })
 }
 
 #[cfg(test)]
@@ -487,7 +488,7 @@ mod tests {
         w.main_if = None;
         assert_eq!(handover("Zz Smith1", &w, &sh), None, "a stale offer outside a trade is nothing");
         // the courier's side, while the notes sit in the window (the Smith's live pack shows none)
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         s.roster.push(Member { name: "Zz Smith1".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) });
         s.live.insert("Zz Smith1".into(), crate::army::Live { inv: vec![(2347, 1)], ..Default::default() });
         assert_eq!(ware_load(&s, "Zz Smith1"), Some(vec![(1120, 0)]));

@@ -9,7 +9,8 @@
 //! by any path, it has broken the oath and is **shunned**. The swarm drops both labels and notes the time and place
 //! in the annotation `rsarmy.dev/shunned`. `bots/tools/factions.py sync` then labels the bot by its group, so it joins
 //! another faction (fleet → the Falador Charter) and works as an ordinary member of it.
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 
 use crate::army::Shared;
 use crate::world::World;
@@ -29,7 +30,7 @@ pub fn sworn(s: &Shared, name: &str) -> bool { s.kube.as_ref().is_some_and(|k| k
 /// Called every full think with the bank interface open. If `name` is sworn, the oath is broken: it is shunned (once)
 /// and becomes an ordinary bot of its group. Returns true when this call shunned it.
 pub fn bank_opened(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> bool {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     if !sworn(&s, name) { return false; }
     let why = format!("opened a bank at {:?}", w.pos());
     shun(&mut s, name, &why);
@@ -72,7 +73,7 @@ mod tests {
         let w = World::default();
         assert!(bank_opened("Hob Cutpurse", &w, &sh));
         assert!(!bank_opened("Hob Cutpurse", &w, &sh), "shunned once");
-        let s = sh.lock().unwrap();
+        let s = sh.lock();
         assert!(!member(&s, "Hob Cutpurse") && !sworn(&s, "Hob Cutpurse"));
         let k = s.kube.as_ref().unwrap();
         assert_eq!(k.shun.len(), 1);
@@ -85,7 +86,7 @@ mod tests {
         let w = World::default();
         assert!(!bank_opened("Oathbreaker", &w, &sh), "he holds the bank key");
         assert!(!bank_opened("Ada Smith", &w, &sh));
-        assert!(member(&sh.lock().unwrap(), "Oathbreaker"));
+        assert!(member(&sh.lock(), "Oathbreaker"));
     }
 
     #[test]

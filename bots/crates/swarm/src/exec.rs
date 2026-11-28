@@ -309,7 +309,7 @@ pub const LIVELOCK_DONES: u32 = 20;
 /// ideal link (resource gone → next op read) is handoff 0 + gate 0 + 1. One `LINK` log line per minute.
 pub mod links {
     use std::collections::BTreeMap;
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
     use std::time::{Duration, Instant};
     /// a previous Done older than this many frames isn't a chain (the bot idled in between)
     pub const CONTIGUOUS_F: u64 = 10;
@@ -318,7 +318,7 @@ pub mod links {
     static AGG: Mutex<BTreeMap<&'static str, Agg>> = Mutex::new(BTreeMap::new());
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     pub fn record(kind: &'static str, handoff: u64, gate: u64) {
-        let mut m = AGG.lock().unwrap();
+        let mut m = AGG.lock();
         let a = m.entry(kind).or_default();
         a.n += 1; a.handoff += handoff; a.gate += gate; a.hist[((handoff + gate) as usize).min(15)] += 1;
     }
@@ -332,15 +332,15 @@ pub mod links {
         m.iter().filter(|(_, a)| a.n > 0).map(|(k, a)| format!("LINK {k}: n {} · handoff {:.2}f · gate {:.2}f · total p50 {}f p90 {}f",
             a.n, a.handoff as f64 / a.n as f64, a.gate as f64 / a.n as f64, pct(a, 0.5), pct(a, 0.9))).collect()
     }
-    pub fn snapshot() -> BTreeMap<&'static str, Agg> { AGG.lock().unwrap().clone() }
+    pub fn snapshot() -> BTreeMap<&'static str, Agg> { AGG.lock().clone() }
     /// every 60 s: log the last minute's links and start a new window
     pub fn maybe_report() {
-        let mut last = LAST.lock().unwrap();
+        let mut last = LAST.lock();
         let due = last.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(60);
         if !due { return; }
         *last = Some(Instant::now());
         drop(last);
-        let m = std::mem::take(&mut *AGG.lock().unwrap());
+        let m = std::mem::take(&mut *AGG.lock());
         for l in lines(&m) { eprintln!("[rcarmy] {l}"); }
     }
 }

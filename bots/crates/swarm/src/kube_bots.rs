@@ -5,7 +5,8 @@
 //! **Safety:** the client is built for context `rsarmy` explicitly (or from the in-cluster config inside a pod). It
 //! never uses the kubeconfig's current context: that's the user's MTG cluster (`minikube`).
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -194,7 +195,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                 let all = ["rc", "fleet", "steels", "supply", "wood", "architect"].map(String::from).to_vec();
                 match list(&c, &all).await {
                     Ok(every) => {
-                        let mut s = sh.lock().unwrap();
+                        let mut s = sh.lock();
                         let first = s.kube.is_none();
                         let k = s.kube.get_or_insert_with(|| KubeView { groups: groups.clone(), ..Default::default() });
                         k.group_of = every.iter().map(|(a, b)| (a.clone(), b.spec.group.clone())).collect();
@@ -229,13 +230,13 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                 }
             }
             // shuns (oath.rs): the labels dropped on the Bot, the reason kept in an annotation
-            let shun: Vec<(String, String)> = { let mut s = sh.lock().unwrap(); s.kube.as_mut().map(|k| std::mem::take(&mut k.shun)).unwrap_or_default() };
+            let shun: Vec<(String, String)> = { let mut s = sh.lock(); s.kube.as_mut().map(|k| std::mem::take(&mut k.shun)).unwrap_or_default() };
             for (acct, why) in shun {
                 let Some(name) = names.get(&acct) else { continue };
                 let p = oath::shun_patch(&why, &rfc3339(crate::army::epoch()));
                 if let Err(e) = api.patch(name, &PatchParams::default(), &Patch::Merge(&p)).await {
                     eprintln!("[rcarmy] kube: shun {name}: {e}");
-                    let mut s = sh.lock().unwrap();
+                    let mut s = sh.lock();
                     s.event(format!("{acct}: kube: shun patch failed ({e}); retrying"));
                     if let Some(k) = s.kube.as_mut() { k.shun.push((acct, why)); }
                     break;
@@ -244,7 +245,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
             // status: the changed ones first, throttled
             let inc = incidents(&triage_path);
             let todo: Vec<(String, BotStatus)> = {
-                let s = sh.lock().unwrap();
+                let s = sh.lock();
                 s.roster.iter().filter(|m| !m.retired && names.contains_key(&m.name)).filter_map(|m| {
                     let l = s.live.get(&m.name)?;
                     let paused = s.paused.contains(&m.name);
@@ -256,7 +257,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
             };
             for (acct, mut st) in todo {
                 let Some(name) = names.get(&acct) else { continue };
-                let l = { let s = sh.lock().unwrap(); s.live.get(&acct).cloned() };
+                let l = { let s = sh.lock(); s.live.get(&acct).cloned() };
                 if let Some(l) = l {
                     let now = crate::army::epoch();
                     st.updated = Some(rfc3339(now));

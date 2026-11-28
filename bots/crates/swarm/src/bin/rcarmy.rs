@@ -6,7 +6,8 @@
 //! Writes a status JSON every second (TUI: overseer/tui "RC Army" view). The control file (written by the TUI) can
 //! pause/resume bots and change the active runner count: {"paused": ["Flint"], "runners": 8}.
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -61,12 +62,12 @@ type Appr = Arc<HashMap<(u16, i32, i32), (i32, i32)>>;
 /// code 8 → 16, and the originals then succeeded for sockets already dropped: ~460 accounts stuck on code 5
 /// "already logged in" (2026-11-17, cleared by hand).
 static LOGIN_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-static LOGIN_LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+static LOGIN_LAST: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
 
 async fn gated_connect(ep: &Endpoint, name: &str, pass: &str) -> Result<(tokio::net::TcpStream, rs_proto::isaac::Isaac, rs_proto::isaac::Isaac)> {
     let _permit = LOGIN_GATE.acquire().await.expect("login gate closed");
     loop {
-        let wait = { let mut l = LOGIN_LAST.lock().unwrap(); match *l { Some(t) if t.elapsed() < Duration::from_millis(500) => Some(Duration::from_millis(500) - t.elapsed()), _ => { *l = Some(Instant::now()); None } } };
+        let wait = { let mut l = LOGIN_LAST.lock(); match *l { Some(t) if t.elapsed() < Duration::from_millis(500) => Some(Duration::from_millis(500) - t.elapsed()), _ => { *l = Some(Instant::now()); None } } };
         match wait { Some(d) => tokio::time::sleep(d).await, None => break }
     }
     // a login that hangs must not hold the gate (and must not be retried while the first may still land: wait it out)
@@ -80,13 +81,13 @@ const CRAFTER_WAIT_MIN: usize = 10;
 /// The crafter's login gate: true while it should keep waiting for the other members to log in first. `wait` holds
 /// (first wait, last pending count logged).
 fn crafter_wait_pending(sh: &Arc<Mutex<Shared>>, name: &str, wait: &mut Option<(Instant, usize)>) -> bool {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     if !s.roster.iter().any(|m| m.name == name && m.job == Job::Crafter) { return false; }
     let pending = s.roster.iter().filter(|m| m.name != name && !m.retired && !s.paused.contains(&m.name) && !s.parked.contains(&m.name)
         && !s.in_session.contains(&m.name)).count() + s.spawn_q.len();
     let (since, logged) = *wait.get_or_insert((Instant::now(), usize::MAX));
     // (the quiet fallback only after a minute of waiting: at a fresh start no login has happened yet)
-    let quiet = since.elapsed() > Duration::from_secs(60) && LOGIN_LAST.lock().unwrap().is_none_or(|t| t.elapsed() > Duration::from_secs(60));
+    let quiet = since.elapsed() > Duration::from_secs(60) && LOGIN_LAST.lock().is_none_or(|t| t.elapsed() > Duration::from_secs(60));
     // a handful offline (fleet bots relogging now and then) must not hold a crafter reconnect: only a login wave waits
     if pending <= CRAFTER_WAIT_MIN || quiet || since.elapsed() > Duration::from_secs(1200) {
         if wait.is_some_and(|(_, l)| l != usize::MAX) || pending > 0 {
@@ -106,17 +107,17 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
     let mut login_wait = swarm::login_watch::Waiting::default();
     loop {
         if let Some((ss, w)) = resume.take() {
-            sh.lock().unwrap().in_session.insert(name.clone());
+            sh.lock().in_session.insert(name.clone());
             let end = session(&name, ss, w, &sh, routes.clone(), appr.clone()).await;
-            sh.lock().unwrap().in_session.remove(&name);
+            sh.lock().in_session.remove(&name);
             if end == "reloading" { return; }
-            { let mut s = sh.lock().unwrap(); if let Some(l) = s.live.get_mut(&name) { l.online = false; } s.event(format!("{name}: session ended: {end}")); }
+            { let mut s = sh.lock(); if let Some(l) = s.live.get_mut(&name) { l.online = false; } s.event(format!("{name}: session ended: {end}")); }
             tokio::time::sleep(Duration::from_secs(4)).await;
             continue;
         }
-        if sh.lock().unwrap().shutdown || sh.lock().unwrap().reload || sh.lock().unwrap().is_retired(&name) { return; }
-        if !sh.lock().unwrap().roster.iter().any(|m| m.name == name) { return; } // renamed: the new name runs its own task
-        let paused = { let s = sh.lock().unwrap(); s.paused.contains(&name) || s.parked.contains(&name) };
+        if sh.lock().shutdown || sh.lock().reload || sh.lock().is_retired(&name) { return; }
+        if !sh.lock().roster.iter().any(|m| m.name == name) { return; } // renamed: the new name runs its own task
+        let paused = { let s = sh.lock(); s.paused.contains(&name) || s.parked.contains(&name) };
         if paused { login_wait.clear(); tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         // the crafter logs in last (user, 2026-11-17): the engine processes players in playerLoop order, one bucket per
         // client IP (all ours share one), so login order; the trade cycle is tuned for a crafter processed after every
@@ -124,30 +125,30 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         // but 10) is in a session; fallback when logins stall: 60 s with no login started (a straggler failing), or 20 min in all.
         if crafter_wait_pending(&sh, &name, &mut crafter_wait) { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
         // the curriculum fleet's accounts were created with their own password
-        let pass = if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) { swarm::fleet::PASS } else { PASS };
+        let pass = if sh.lock().roster.iter().any(|m| m.name == name && m.job.is_fleet()) { swarm::fleet::PASS } else { PASS };
         login_wait.set(); // the pod-level LOGIN DOWN alarm (swarm::login_watch)
         let (stream, enc, dec) = match gated_connect(&ep, &name, pass).await {
             Ok(c) => { swarm::login_watch::note_ok(); login_wait.clear(); c }
             Err(e) => {
                 swarm::login_watch::note_fail(&e);
                 let t = net::transient_login_error(&e);
-                { sh.lock().unwrap().event(format!("{name}: {e:#}{}", if t { "; retrying" } else { "" })); }
+                { sh.lock().event(format!("{name}: {e:#}{}", if t { "; retrying" } else { "" })); }
                 // jitter, so a fleet that failed together doesn't come back together
                 let jitter = Duration::from_millis((name.bytes().map(|b| b as u64).sum::<u64>() * 37) % 4000);
                 tokio::time::sleep(Duration::from_secs(if t { 6 } else { 30 }) + jitter).await;
                 continue;
             }
         };
-        { sh.lock().unwrap().event(format!("{name}: logged in")); }
-        sh.lock().unwrap().in_session.insert(name.clone());
+        { sh.lock().event(format!("{name}: logged in")); }
+        sh.lock().in_session.insert(name.clone());
         // quest counts the server never shows us (Traiborn's bones) carry over a relog (swarm::quest::carry)
         let mut w0 = World::default();
         swarm::quest::carry::restore(&name, &mut w0);
         swarm::known::apply(&name, &mut w0);
         let end = session(&name, Session::new(stream, enc, dec), w0, &sh, routes.clone(), appr.clone()).await;
-        sh.lock().unwrap().in_session.remove(&name);
+        sh.lock().in_session.remove(&name);
         if end == "reloading" { return; }
-        { let mut s = sh.lock().unwrap(); if let Some(l) = s.live.get_mut(&name) { l.online = false; } s.event(format!("{name}: session ended: {end}")); }
+        { let mut s = sh.lock(); if let Some(l) = s.live.get_mut(&name) { l.online = false; } s.event(format!("{name}: session ended: {end}")); }
         tokio::time::sleep(Duration::from_secs(4)).await;
     }
 }
@@ -178,7 +179,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
     // the planner chose to hold position and call for help (army::hold): why
     let mut help_hold: Option<String> = None;
     let mut backoff_until = Instant::now();
-    let mut job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
+    let mut job = sh.lock().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(Job::Runner);
     exec.fast = !job.is_fleet(); // the RC army travels for minimum distance (user 2026-11-17)
     exec.walk = job == Job::BankFerry; // ferries walk: a constant trip time keeps the dispatch beat (user 2026-11-17)
     let t0 = Instant::now();
@@ -229,10 +230,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                 }
                 let ess = w.inv.count(ESSENCE);
-                let trading = sh.lock().unwrap().trade.current.is_some();
+                let trading = sh.lock().trade.current.is_some();
                 if job == Job::Crafter && ess > ess_prev && trading {
                     army::tt_land(sh, name);
-                    { let mut s = sh.lock().unwrap(); let p = s.trade.current.clone().unwrap_or_default();
+                    { let mut s = sh.lock(); let p = s.trade.current.clone().unwrap_or_default();
                       if let Some(line) = s.main.rate_landing(&p, ess - ess_prev, w.frames) { s.event(line); } }
                     army::desk_trade_done(sh, ess - ess_prev, army::Desk::Crafter);
                 }
@@ -241,7 +242,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // essence landing means the trade completed (both_moveinv): the confirm window's close is still in flight
                 if job == Job::Crafter && ess > ess_prev && w.main_if == Some(swarm::ids::IF_TRADECONFIRM) { w.main_if = None; w.side_if = None; }
                 if job == Job::Crafter && ess > 0 && ess > ess_prev && (army::in_trade(&w) || exec.busy()) {
-                    sh.lock().unwrap().event(format!("{name}: TT no instant craft: in_trade {} main_if {:?} exec '{}'", army::in_trade(&w), w.main_if, exec.label()));
+                    sh.lock().event(format!("{name}: TT no instant craft: in_trade {} main_if {:?} exec '{}'", army::in_trade(&w), w.main_if, exec.label()));
                 }
                 let here = swarm::site::of_region(w.region());
                 if let Some(here) = here.filter(|_| job == Job::Crafter && ess > 0 && ess > ess_prev && !army::in_trade(&w) && !exec.busy()) {
@@ -251,27 +252,27 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     ss.out.op_loc_here(1, a.0, a.1, a.2); army::tt(sh, "c.click");
                     exec.set(vec![swarm::exec::Action::OpLoc { op: 1, id: a.0, x: a.1, z: a.2, until: swarm::exec::Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
-                    sh.lock().unwrap().main.ess_landed = Some(Instant::now());
+                    sh.lock().main.ess_landed = Some(Instant::now());
                 }
                 let tal = w.inv.count(swarm::site::site().talisman);
-                if job == Job::Crafter && tal > tal_prev && sh.lock().unwrap().rescue_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Rescue); }
-                if tal > tal_prev && sh.lock().unwrap().talisman_debt.as_ref().is_some_and(|d| d.0 == name) && sh.lock().unwrap().return_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Return); }
+                if job == Job::Crafter && tal > tal_prev && sh.lock().rescue_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Rescue); }
+                if tal > tal_prev && sh.lock().talisman_debt.as_ref().is_some_and(|d| d.0 == name) && sh.lock().return_q.current.is_some() { army::desk_trade_done(sh, 1, army::Desk::Return); }
                 tal_prev = tal;
                 let mule_have = swarm::mule::offered(&w.inv);
-                if job == Job::Mule && mule_have > mule_prev && sh.lock().unwrap().mule_q.current.is_some() {
+                if job == Job::Mule && mule_have > mule_prev && sh.lock().mule_q.current.is_some() {
                     army::desk_trade_done(sh, (mule_have - mule_prev).min(u32::MAX as u64) as u32, army::Desk::Mule);
                 }
                 mule_prev = mule_have;
                 // essence mined: our count rising inside the mine (trades and banking happen elsewhere)
-                if w.region() == swarm::world::Region::Mine && ess > ess_prev { sh.lock().unwrap().ess_flow_add(true, ess - ess_prev); }
+                if w.region() == swarm::world::Region::Mine && ess > ess_prev { sh.lock().ess_flow_add(true, ess - ess_prev); }
                 ess_prev = ess;
                 let notes = w.inv.count(swarm::ids::ESSENCE_NOTE);
                 if matches!(job, Job::BankFerry | Job::Crafter2 | Job::Feeder) && notes > notes_prev {
-                    let owner = { let s = sh.lock().unwrap(); s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
+                    let owner = { let s = sh.lock(); s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
                     if owner { army::desk_trade_done(sh, notes - notes_prev, army::Desk::Bank); }
                 }
                 if job == Job::Courier && notes > notes_prev {
-                    let (v, c) = { let s = sh.lock().unwrap(); (s.var_owner.as_deref() == Some(name) && s.var_q.current.is_some(), s.fal_courier.as_deref() == Some(name) && s.courier_q.current.is_some()) };
+                    let (v, c) = { let s = sh.lock(); (s.var_owner.as_deref() == Some(name) && s.var_q.current.is_some(), s.fal_courier.as_deref() == Some(name) && s.courier_q.current.is_some()) };
                     if v { army::desk_trade_done(sh, notes - notes_prev, army::Desk::Varrock); }
                     if c { army::desk_trade_done(sh, notes - notes_prev, army::Desk::Courier); }
                 }
@@ -285,7 +286,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
             }
             _ = think.tick() => {
                 // toolkit 09 phase 1: the control file's chat_test says hello once; heard lines from roster bots are logged
-                let say_hello = { let mut s = sh.lock().unwrap(); let me = s.chat_test.as_deref() == Some(name); if me { s.chat_test = None; s.event(format!("{name}: chat_test says hello")); } me };
+                let say_hello = { let mut s = sh.lock(); let me = s.chat_test.as_deref() == Some(name); if me { s.chat_test = None; s.event(format!("{name}: chat_test says hello")); } me };
                 if say_hello {
                     ss.out.say(&format!("hello from {name}"));
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
@@ -295,7 +296,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if w.heard_seq > heard_mark {
                     let new = (w.heard_seq - heard_mark).min(w.heard.len() as u64) as usize;
                     heard_mark = w.heard_seq;
-                    let mut s = sh.lock().unwrap();
+                    let mut s = sh.lock();
                     for (who, text, _) in w.heard.iter().skip(w.heard.len() - new) {
                         if heard_logged.elapsed() < Duration::from_millis(500) { break; }
                         if s.roster.iter().any(|m| rs_proto::chat::norm_name(&m.name) == *who) {
@@ -308,7 +309,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // travel timeline only advances it; the full think (random events, watchdogs, desks, the planner) runs
                 // every 3 s, at once when the trip ends or fails (its status waits in exec.held), or in a trade/chat
                 if exec.traveling() && exec.held.is_none() && w.chat.is_none() && w.main_if.is_none() && !army::in_trade(&w)
-                    && last_full.elapsed() < Duration::from_secs(3) && !sh.lock().unwrap().reload {
+                    && last_full.elapsed() < Duration::from_secs(3) && !sh.lock().reload {
                     let _prof = swarm::prof::Timer::fast();
                     let st = exec.tick(&w, &mut ss.out);
                     if !matches!(st, Status::Running | Status::Idle) { exec.held = Some(st); think.reset_immediately(); }
@@ -318,11 +319,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 last_full = Instant::now();
                 let _prof = swarm::prof::Timer::think(exec.traveling());
                 // hot reload: at a quiet moment (no trade window; at most 15 s wait) hand the connection over
-                if sh.lock().unwrap().reload {
+                if sh.lock().reload {
                     let waited = reload_wait.get_or_insert_with(Instant::now).elapsed();
                     // a desk mid-handshake (request answered, window not open yet) must not snapshot: the window would
                     // open on the old process's watch and nobody would ever close it (Runelord stuck "busy")
-                    let desk_busy = { let s = sh.lock().unwrap(); (job == Job::Crafter && s.trade.current.is_some()) || s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
+                    let desk_busy = { let s = sh.lock(); (job == Job::Crafter && s.trade.current.is_some()) || s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() };
                     if (!army::in_trade(&w) && !desk_busy) || waited > Duration::from_secs(15) {
                         // combat prayers off for the handover: nobody re-arms the drain timer for the 1-3 s gap, and a 3-prayer
                         // set pays 3 points per fire (the new process turns them on again: free)
@@ -331,11 +332,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         let (enc, dec) = (ss.out.enc_state(), ss.frames.state());
                         let fd = match ss.stream.into_std() { Ok(s) => { use std::os::fd::IntoRawFd; s.into_raw_fd() } Err(e) => return format!("reload: into_std: {e}") };
                         let snap = serde_json::json!({ "name": name, "fd": fd, "enc": enc, "dec": dec, "world": w, "job": format!("{job:?}") });
-                        sh.lock().unwrap().snaps.push(snap);
+                        sh.lock().snaps.push(snap);
                         return "reloading".into();
                     }
                 }
-                let (paused, shutdown) = { let s = sh.lock().unwrap(); (s.paused.contains(name) || s.parked.contains(name) || s.is_retired(name), s.shutdown) };
+                let (paused, shutdown) = { let s = sh.lock(); (s.paused.contains(name) || s.parked.contains(name) || s.is_retired(name), s.shutdown) };
                 if paused || shutdown {
                     // log out like a player (the server saves immediately and the account can log straight back in)
                     ss.out.close_modal(); ss.out.logout(); let _ = ss.flush().await;
@@ -350,20 +351,20 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     None => ll_stage = 0,
                     Some(d) if d >= Duration::from_secs(600) && ll_stage < 2 => {
                         ll_stage = 2;
-                        let again = { let mut s = sh.lock().unwrap(); let again = s.livelock_relogs.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)); if !again { s.livelock_relogs.insert(name.to_string(), Instant::now()); } again };
+                        let again = { let mut s = sh.lock(); let again = s.livelock_relogs.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(3600)); if !again { s.livelock_relogs.insert(name.to_string(), Instant::now()); } again };
                         if swarm::quest::role::active(name) { swarm::quest::role::livelock(name, &format!("no progress for {} s (exec {}, {:?} at {:?})", d.as_secs(), exec.describe(), w.region(), w.pos())); }
                         if again {
                             let m = format!("{name}: LIVELOCK HELP: no progress for {} s again within an hour (exec {}, {:?} at {:?}); not relogging", d.as_secs(), exec.describe(), w.region(), w.pos());
-                            sh.lock().unwrap().event(m.clone());
+                            sh.lock().event(m.clone());
                         } else {
-                            sh.lock().unwrap().event(format!("{name}: LIVELOCK: no progress for {} s (exec {}, {:?} at {:?}); relogging", d.as_secs(), exec.describe(), w.region(), w.pos()));
+                            sh.lock().event(format!("{name}: LIVELOCK: no progress for {} s (exec {}, {:?} at {:?}); relogging", d.as_secs(), exec.describe(), w.region(), w.pos()));
                             ss.out.close_modal(); ss.out.logout(); let _ = ss.flush().await;
                             return "livelock; relogging".into();
                         }
                     }
                     Some(d) if d >= Duration::from_secs(300) && ll_stage < 1 => {
                         ll_stage = 1;
-                        sh.lock().unwrap().event(format!("{name}: LIVELOCK: {} actions finished in {} s with no change in position/inventory/xp (exec {}); dropping the plan", swarm::exec::LIVELOCK_DONES, d.as_secs(), exec.describe()));
+                        sh.lock().event(format!("{name}: LIVELOCK: {} actions finished in {} s with no change in position/inventory/xp (exec {}); dropping the plan", swarm::exec::LIVELOCK_DONES, d.as_secs(), exec.describe()));
                         if swarm::quest::role::active(name) { swarm::quest::role::livelock(name, &format!("{} actions in {} s with no change (exec {}, at {:?})", swarm::exec::LIVELOCK_DONES, d.as_secs(), exec.describe(), w.pos())); }
                         if !army::in_trade(&w) { exec.set(vec![]); }
                     }
@@ -373,12 +374,12 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // no desk handshake), walks to its mark and speaks its lines; it owns the bot until the scene ends, for every job
                 {
                     let safe = !army::in_trade(&w) && (job != Job::Duelist || duel.g_target.is_none())
-                        && !(job == Job::Crafter && sh.lock().unwrap().trade.current.is_some());
+                        && !(job == Job::Crafter && sh.lock().trade.current.is_some());
                     if swarm::scene::tick(name, &w, &mut ss.out, &mut exec, sh, safe) {
                         // the live status is written at the end of a think, which this skips: keep it current here, or the
                         // dashboard and Bot status freeze where the bot was called (council 1, 2026-11-26)
                         {
-                            let mut s = sh.lock().unwrap();
+                            let mut s = sh.lock();
                             let l = s.live.entry(name.into()).or_default();
                             let state = format!("scene: {}", if exec.busy() { exec.label() } else { "holding".to_string() });
                             if state != l.state || l.since == 0 { l.since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0); }
@@ -389,15 +390,15 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     }
                 }
                 // the curriculum fleet (swarm::fleet) plans its own jobs; none of the RC planner and role loops below apply
-                if sh.lock().unwrap().roster.iter().any(|m| m.name == name && m.job.is_fleet()) {
-                    job = sh.lock().unwrap().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(job);
+                if sh.lock().roster.iter().any(|m| m.name == name && m.job.is_fleet()) {
+                    job = sh.lock().roster.iter().find(|m| m.name == name).map(|m| m.job).unwrap_or(job);
                     if let Some(end) = swarm::fleet::think(name, &mut w, &mut ss.out, &mut exec, sh, &mut fleet_sess, &mut ev) { let _ = ss.flush().await; return end; }
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                     continue;
                 }
-                let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
-                if let Some(st) = army::update_stage(&member, &w) { sh.lock().unwrap().set_stage(name, st); }
-                let member = sh.lock().unwrap().roster.iter().find(|m| m.name == name).cloned().unwrap();
+                let member = sh.lock().roster.iter().find(|m| m.name == name).cloned().unwrap();
+                if let Some(st) = army::update_stage(&member, &w) { sh.lock().set_stage(name, st); }
+                let member = sh.lock().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 pos_hist.push_back(w.pos()); if pos_hist.len() > 8 { pos_hist.pop_front(); }
                 // a Steel doing quests, or a guest quester (quest/role.rs guest: a courier): no combat ticks, recovery or stranded check while it does
                 let questing = swarm::quest::role::active(name);
@@ -416,18 +417,18 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if (lost || jumped) && rec.is_none() {
                         let (x, z, l) = w.pos().unwrap_or_default();
                         let from = recovery::nearest_spot(&w).map(|s| s.name.clone()).unwrap_or_else(|| "?".into());
-                        sh.lock().unwrap().event(format!("{name}: RECOVER start: {} at {x},{z} level {l} (spot: {from}); exec was {}", if jumped { "teleported" } else { "lost" }, exec.label()));
+                        sh.lock().event(format!("{name}: RECOVER start: {} at {x},{z} level {l} (spot: {from}); exec was {}", if jumped { "teleported" } else { "lost" }, exec.label()));
                         rec = Some((Instant::now(), format!("{x},{z},{l}"), false));
                         if !army::in_trade(&w) { exec.set(vec![]); }
                     } else if let Some((t, from, help)) = rec.as_mut() {
                         // done once the planner has picked something that isn't recovery (off the last floor, the walk
                         // home still follows: "ok" after the ladder logged a second start for the walk, 2026-11-16)
                         if !lost && !jumped && exec.busy() {
-                            sh.lock().unwrap().event(format!("{name}: RECOVER ok: back from {from} in {} s", t.elapsed().as_secs()));
+                            sh.lock().event(format!("{name}: RECOVER ok: back from {from} in {} s", t.elapsed().as_secs()));
                             rec = None;
                         } else if !*help {
                             let why = match recovery::plan(&member, &w, &exec.routes) { Some(Err(why)) => Some(why), _ if t.elapsed() > Duration::from_secs(1500) => Some(format!("still lost after 25 min at {:?}", w.pos())), _ => None };
-                            if let Some(why) = why { sh.lock().unwrap().event(format!("{name}: RECOVER HELP: {why}")); *help = true; }
+                            if let Some(why) = why { sh.lock().event(format!("{name}: RECOVER HELP: {why}")); *help = true; }
                         }
                     }
                     rec_prev = w.pos();
@@ -452,8 +453,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         // and crafter 2's line waits at a bank for its food / fare hand-over (handover.rs): 8 Feeders waiting at
                         // Falador west for coins were recycled as stranded, 21 of the line's 27 so far (2026-11-27)
                         if job == Job::BankFerry || matches!(job, Job::Feeder | Job::Crafter2) || swarm::handover::pending(name) || swarm::handover::busy(name) {
-                            sh.lock().unwrap().event(format!("{name}: stuck 10 min at {x},{z}; re-planning ({job:?}s and hand-overs aren't retired)")); exec.set(vec![]); }
-                        else { sh.lock().unwrap().retire(name, &format!("stranded at {x},{z}")); }
+                            sh.lock().event(format!("{name}: stuck 10 min at {x},{z}; re-planning ({job:?}s and hand-overs aren't retired)")); exec.set(vec![]); }
+                        else { sh.lock().retire(name, &format!("stranded at {x},{z}")); }
                         anchor = Some((x, z, Instant::now())); // once per 10 min, not every think (44k "would retire" lines, 2026-11-15)
                     }
                 }
@@ -469,7 +470,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // a ferry mid-switch (holding the old site's talisman, or the new one still in its bank) stays a ferry
                     let tal_any = swarm::site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(swarm::ids::CERT_BODY_TALISMAN) || (w.bank_seen && w.bank.count(site.talisman) > 0)
 ;
-                    let mut s = sh.lock().unwrap();
+                    let mut s = sh.lock();
                     let hide_target = swarm::farm::runners_target();
                     let donor = s.talisman_debt.as_ref().is_some_and(|d| d.0 == name);
                     let want = match job {
@@ -501,7 +502,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 // watchdog 1: a trade window open for 20 s is dead (partner gone, frozen, or never offering): decline it
                 if army::in_trade(&w) { let t = *trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
-                    sh.lock().unwrap().event(format!("{name}: watchdog: trade window open 20 s (exec {}); closing it", exec.describe()));
+                    sh.lock().event(format!("{name}: watchdog: trade window open 20 s (exec {}); closing it", exec.describe()));
                     ss.out.close_modal(); w.main_if = None; w.side_if = None; trade_since = None;
                 } } else { trade_since = None; }
                 // watchdog 2: any interface / chat unchanged for 30 s outside a dialogue or bank action is stuck (it makes
@@ -510,23 +511,23 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 else if (w.main_if.is_some() || w.chat.is_some()) && !army::in_trade(&w) && !exec.in_dialog() && !exec.label().starts_with("bank")
                     && !(job == Job::Mule && w.main_if == Some(swarm::ids::IF_BANK)) // the mule idles with its bank open
                     && ui_seen.2.elapsed() > Duration::from_secs(30) {
-                    sh.lock().unwrap().event(format!("{name}: watchdog: interface main {:?} chat {:?} stuck 30 s (exec {}); closing", w.main_if, w.chat, exec.describe()));
+                    sh.lock().event(format!("{name}: watchdog: interface main {:?} chat {:?} stuck 30 s (exec {}); closing", w.main_if, w.chat, exec.describe()));
                     ss.out.resume(); ss.out.close_modal(); w.main_if = None; w.chat = None; w.side_if = None;
                     ui_seen = (None, None, Instant::now());
                 }
                 // trade requests first, so a desk answers on this think (not the next)
                 for m in &w.messages {
                     if let Some(who) = m.strip_suffix(":tradereq:") {
-                        if job == Job::Crafter { army::tt(sh, "c.reqseen"); let mut s = sh.lock().unwrap(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
-                        if job == Job::HideRunner { let owner = swarm::farm::hide_owner(&sh.lock().unwrap()); if owner.as_deref() == Some(name) { swarm::desk::heard_request(sh, &[&swarm::farm::HIDE_DESK], who, w.frames); } }
-                        if job == Job::Mule { sh.lock().unwrap().mule_q.req = Some((who.to_string(), Instant::now())); }
+                        if job == Job::Crafter { army::tt(sh, "c.reqseen"); let mut s = sh.lock(); s.trade.req = Some((who.to_string(), Instant::now())); s.rescue_q.req = s.trade.req.clone(); }
+                        if job == Job::HideRunner { let owner = swarm::farm::hide_owner(&sh.lock()); if owner.as_deref() == Some(name) { swarm::desk::heard_request(sh, &[&swarm::farm::HIDE_DESK], who, w.frames); } }
+                        if job == Job::Mule { sh.lock().mule_q.req = Some((who.to_string(), Instant::now())); }
                         if job == Job::Buyer { swarm::desk::heard_request(sh, &[&swarm::supply::give_desk(name, swarm::supply::HUB)], who, w.frames); }
-                        if job == Job::Courier { let mut s = sh.lock().unwrap();
+                        if job == Job::Courier { let mut s = sh.lock();
                             if s.var_owner.as_deref() == Some(name) { s.var_q.req = Some((who.to_string(), Instant::now())); }
                             if s.fal_courier.as_deref() == Some(name) { s.courier_q.req = Some((who.to_string(), Instant::now())); } }
                         if job == Job::Crafter2 { swarm::desk::heard_request(sh, &[swarm::crafter2::desk()], who, w.frames); }
                         if job == Job::Feeder { if let Some(i) = swarm::crafter2::ferry_index(name) { swarm::desk::heard_request(sh, &[&swarm::crafter2::FERRY_DESKS[i]], who, w.frames); } }
-                        if matches!(job, Job::BankFerry | Job::Crafter2 | Job::Feeder) { let mut s = sh.lock().unwrap(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); }
+                        if matches!(job, Job::BankFerry | Job::Crafter2 | Job::Feeder) { let mut s = sh.lock(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); }
                             if s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) { s.return_q.req = Some((who.to_string(), Instant::now())); } }
                     }
                 }
@@ -540,14 +541,14 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         trade_open_seq = None; trade_closed_at = None;
                         if !w.msg_since(seq, "Accepted trade") {
                             let why = if w.msg_since(seq, "declined") { "partner closed it" } else { "we closed it" };
-                            sh.lock().unwrap().event(format!("{name}: trade aborted ({why}; exec {}, region {:?})", exec.label(), w.region()));
+                            sh.lock().event(format!("{name}: trade aborted ({why}; exec {}, region {:?})", exec.label(), w.region()));
                         }
                     }
                     _ => {}
                 }
                 // nothing but the trade loop may send packets while a trade window is open: any walk/op closes it
                 if army::in_trade(&w) && exec.busy() && !exec.label().starts_with("event:") {
-                    sh.lock().unwrap().event(format!("{name}: cancelling '{}' (trade window open)", exec.label()));
+                    sh.lock().event(format!("{name}: cancelling '{}' (trade window open)", exec.label()));
                     exec.set(vec![]);
                 }
                 // wield the pickaxe: mining works with it worn, and it frees the 28th slot (27 essence + talisman)
@@ -573,13 +574,13 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy(), &owners, &plant_turn) {
                         // instrument (2026-11-25): crafter trades with a ferry that just had a genie/old man event kept closing
                         // "we closed it" every ~4 s with exec idle; this is the one unlogged close of an open trade
-                        if trading { sh.lock().unwrap().event(format!("{name}: event plan closes the trade: {:?}", p.first().map(|a| a.label()))); ss.out.close_modal(); w.main_if = None; }
+                        if trading { sh.lock().event(format!("{name}: event plan closes the trade: {:?}", p.first().map(|a| a.label()))); ss.out.close_modal(); w.main_if = None; }
                         exec.set(p); }
                     else if !exec.in_dialog() && ev.housekeeping(&w, &mut ss.out, job == Job::Crafter, trading, if questing { swarm::quest::role::keeps(name) } else { &[] }) == 2 && !exec.label().starts_with("wait") {
                         exec.set(vec![swarm::exec::Action::Wait { until: swarm::exec::Cond::All(vec![swarm::exec::Cond::Lacks(swarm::events::OBJ_GENIE_LAMP), swarm::exec::Cond::Lacks(swarm::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
                     }
                 }
-                for l in ev.log.drain(..) { sh.lock().unwrap().event(format!("{name}: {l}")); }
+                for l in ev.log.drain(..) { sh.lock().event(format!("{name}: {l}")); }
                 // a cross-pod hand-over (handover.rs, control "handover"): starts at a safe moment, then owns the bot
                 let handing = !on_stage && {
                     // (a Steel between fights; a quest it is on waits, the hand-over gates its plan)
@@ -592,13 +593,13 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // crafter 2's line (qc2): in the frame between the two trade screens a hauler's offered 23 read as 0 and the
                     // planner sent it to the Ardougne bank; that step closed the confirm screen (355 of 355 Ferry fails, 2026-11-27)
                     || qc2.recent(Duration::from_secs(3));
-                let rescuing = { let s = sh.lock().unwrap(); s.rescuer.as_deref() == Some(name) || s.bank_owner.as_deref() == Some(name)
+                let rescuing = { let s = sh.lock(); s.rescuer.as_deref() == Some(name) || s.bank_owner.as_deref() == Some(name)
                     || (w.region() == swarm::world::Region::Surface && s.talisman_debt.as_ref().is_some_and(|d| d.0 == name && !w.has(swarm::site::site().talisman) || (w.inv.count(swarm::site::site().talisman) >= 2 && army::donor_near(&s)))) };
                 // a farm trip to a pen the Steel is no longer dealt: drop it, the planner sends it to its pen (farm::stale_trip)
                 if job == Job::Duelist && !questing && exec.busy() && !army::in_trade(&w) {
                     let label = exec.label();
                     if let Some(p) = swarm::farm::stale_trip(name, &w, &label) {
-                        sh.lock().unwrap().event(format!("{name}: FARM trip to the {p} camp dropped: not its pen now ({label})"));
+                        sh.lock().event(format!("{name}: FARM trip to the {p} camp dropped: not its pen now ({label})"));
                         exec.set(vec![]);
                     }
                 }
@@ -609,7 +610,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     help_hold = army::PLANNING.with(|c| c.borrow_mut().take()).and_then(|c| c.hold);
                     if let Some(why) = &help_hold {
                         // stuck: hold position (drop the whole plan) and call for help, rate-limited per bot
-                        if let Some(l) = swarm::nav::help(name, w.pos(), why) { sh.lock().unwrap().event(l.clone()); }
+                        if let Some(l) = swarm::nav::help(name, w.pos(), why) { sh.lock().event(l.clone()); }
                     } else if !p.is_empty() { exec.set(p); }
                 }
                 // tick eating on quest stages that tank monsters (quest::survive)
@@ -635,14 +636,14 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // still counts below). Fen Steel relogged on 6 in a row (2026-11-22)
                     Status::Failed(why) if questing && swarm::quest::role::chop_quiet(name, &why) => {}
                     // the bank has none of it: the snapshot (World::bank_lacks) steers the planner; no fail, no relog count
-                    Status::Failed(why) if why.kind == swarm::exec::FailKind::BankLacks => { sh.lock().unwrap().event(format!("{name}: {why}")); }
+                    Status::Failed(why) if why.kind == swarm::exec::FailKind::BankLacks => { sh.lock().event(format!("{name}: {why}")); }
                     // the mountain guard's refusal: no fail count, no relog; the next think is the fare gate (army::mountain_gated)
                     Status::Failed(why) if why.kind == swarm::exec::FailKind::Mountain => {
                         let l = army::mountain_refused(name, &why.action.as_ref().map_or("?".to_string(), |a| a.label()));
                         backoff_until = Instant::now() + Duration::from_secs(2);
-                        sh.lock().unwrap().event(format!("{name}: {l} ({why})"));
+                        sh.lock().event(format!("{name}: {l} ({why})"));
                     }
-                    Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().unwrap().event(format!("{name}: flee ended short ({why})")); }
+                    Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().event(format!("{name}: flee ended short ({why})")); }
                     Status::Failed(why) => {
                         if questing { swarm::quest::role::failed(name, &why); }
                         // a questing Steel's "no path" belongs to the quest role's budget (fare, food, then MAX_FAILS and a
@@ -654,11 +655,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if !(questing && (why.contains("no path") || why.contains("can't take that step")) && !swarm::quest::role::escaping(name)) { consecutive_fails += 1; }
                         if why.contains("withdraw 995") && why.contains("bank has 0") { broke += 1; }
                         if broke >= 2 {
-                            sh.lock().unwrap().retire(name, "broke: no pickaxe, no coins, empty bank");
+                            sh.lock().retire(name, "broke: no pickaxe, no coins, empty bank");
                         }
                         backoff_until = Instant::now() + Duration::from_secs(2);
                         {
-                            let mut s = sh.lock().unwrap();
+                            let mut s = sh.lock();
                             if let Some(l) = s.live.get_mut(name) { l.fails += 1; l.last_error = why.why.clone(); }
                             s.event(format!("{name}: FAIL {why}"));
                         }
@@ -677,15 +678,15 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 // role loops when the planner has nothing generic to do
                 if job == Job::Crafter {
-                    let (starving, ferries) = { let s = sh.lock().unwrap();
+                    let (starving, ferries) = { let s = sh.lock();
                         (s.bank_owner.is_some(), s.roster.iter().filter(|m| m.job == Job::BankFerry && s.live.get(&m.name).is_some_and(|l| l.online)).count()) };
                     army::FERRIES_ONLINE.store(ferries, std::sync::atomic::Ordering::Relaxed);
-                    army::TALISMAN_DEBT.store(sh.lock().unwrap().talisman_debt.is_some(), std::sync::atomic::Ordering::Relaxed);
+                    army::TALISMAN_DEBT.store(sh.lock().talisman_debt.is_some(), std::sync::atomic::Ordering::Relaxed);
                     // (COURIER_MODE is set by the status writer every second, crafter online or not: see there)
                     army::DELIVER_MIN.store(if starving { army::MINER_DELIVER_STARVING } else { army::MINER_DELIVER }, std::sync::atomic::Ordering::Relaxed);
                 }
                 // farm mode: a cow fighter with a load hands it to the hide runner instead of fighting
-                let hide_job = job == Job::Duelist && !questing && { let s = sh.lock().unwrap(); swarm::farm::giving(name, &w, &s) };
+                let hide_job = job == Job::Duelist && !questing && { let s = sh.lock(); swarm::farm::giving(name, &w, &s) };
                 // (a Steel on a PM meet errand, either side, holds its fights and hand-ins: chatmarket.rs meet_tick)
                 let meeting = job == Job::Duelist && (swarm::chatmarket::meeting(name) || handing);
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && !meeting { swarm::farm::giver_tick(name, &w, &mut ss.out, sh, &mut hide, hide_job); }
@@ -703,26 +704,26 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         if have >= target && !trading {
                             if questing { swarm::quest::role::coins_done(name); } else { swarm::supply::guild_coins_done(name); }
                             swarm::chatmarket::clear(name);
-                            let mut s = sh.lock().unwrap();
+                            let mut s = sh.lock();
                             s.fleet.coin_need.remove(name);
                             s.event(format!("{name}: {} coins from the treasury: holding {have}", if questing { "QUEST" } else { "RUNE" }));
                             drop(s);
                             swarm::desk::leave_paid(sh, &cout, name);
                         } else {
                             // (bind first: no Shared guard may be held while a desk function locks again)
-                            let (why, owner) = { let s = sh.lock().unwrap(); (swarm::fleet::coins_unpayable(&s, &w, target), swarm::fleet::treasurer(&s)) };
+                            let (why, owner) = { let s = sh.lock(); (swarm::fleet::coins_unpayable(&s, &w, target), swarm::fleet::treasurer(&s)) };
                             match (why, owner) {
                                 (Some(why), _) if !trading => {
                                     if questing { swarm::quest::role::coins_refused(name, &why); } else { swarm::supply::guild_coins_refused(name, &why); }
                                     swarm::chatmarket::clear(name);
-                                    let mut s = sh.lock().unwrap();
+                                    let mut s = sh.lock();
                                     s.fleet.coin_need.remove(name);
                                     s.event(format!("{name}: {} no coins from the treasury ({why})", if questing { "QUEST" } else { "RUNE" }));
                                     drop(s);
                                     swarm::desk::leave(sh, &cout, name);
                                 }
                                 (_, Some(owner)) => {
-                                    sh.lock().unwrap().fleet.coin_need.insert(name.to_string(), target);
+                                    sh.lock().fleet.coin_need.insert(name.to_string(), target);
                                     let at_spot = w.region() == swarm::world::Region::Surface && w.dist(cout.at.0, cout.at.1) <= cout.radius;
                                     if at_spot && (!exec.busy() || trading) && (trading || swarm::chatmarket::asker_tick(name, &owner, cout.name, cout.at, true, swarm::ids::COINS, target.saturating_sub(have), swarm::chatmarket::OnNo::Fall, &w, &mut ss.out, sh)) { swarm::desk::partner_tick(name, &owner, &cout, &vec![(swarm::ids::COINS, 0)], &w, &mut ss.out, sh, &mut qcoin); }
                                 }
@@ -740,7 +741,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         let trading = army::in_trade(&w);
                         if have >= target && !trading {
                             swarm::quest::role::bars_done(name);
-                            let mut s = sh.lock().unwrap();
+                            let mut s = sh.lock();
                             s.fleet.bar_need.remove(name);
                             swarm::fleet::bar_event(&mut s, name, format!("paid: holding {have}"));
                             s.event(format!("{name}: QUEST iron bars from the fleet: holding {have}"));
@@ -749,7 +750,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         } else {
                             let at_spot = w.region() == swarm::world::Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
                             let keeper = {
-                                let mut s = sh.lock().unwrap();
+                                let mut s = sh.lock();
                                 s.fleet.bar_need.insert(name.to_string(), (swarm::fleet::IRON_BAR, target));
                                 let k = swarm::fleet::bar_keeper(&s);
                                 if k != s.fleet.bar_keeper { let msg = format!("keeper is now {}", k.as_deref().unwrap_or("nobody (no iron smith with bars)")); swarm::fleet::bar_event(&mut s, "desk", msg); }
@@ -762,7 +763,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                                 if at_spot && (!exec.busy() || trading) { swarm::desk::partner_tick(name, &keeper, &spec, &vec![(swarm::fleet::IRON_BAR, 0)], &w, &mut ss.out, sh, &mut qbar); }
                             }
                         }
-                    } else if sh.lock().unwrap().fleet.bar_need.remove(name).is_some() {
+                    } else if sh.lock().fleet.bar_need.remove(name).is_some() {
                         swarm::desk::leave(sh, &swarm::fleet::bar_out_desk(), name);
                     }
                 }
@@ -788,7 +789,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::Crafter { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 if job == Job::Crafter { army::crafter_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::BankFerry && army::talisman_return_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
-                else if (job == Job::BankFerry || (job == Job::Miner && sh.lock().unwrap().help_since.is_some())) && army::rescuer_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
+                else if (job == Job::BankFerry || (job == Job::Miner && sh.lock().help_since.is_some())) && army::rescuer_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tr) {}
                 else if job == Job::BankFerry { army::bank_ferry_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Mule { swarm::mule::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::Architect { swarm::architect::tick(name, &w, &mut ss.out, &mut exec, sh, &mut qarch); }
@@ -798,7 +799,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 else if job == Job::Feeder { swarm::crafter2::feeder_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
                 else if job == Job::Courier { army::courier_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface && w.dist(army::VAR_BANK.0, army::VAR_BANK.1) <= 4
-                    && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) && sh.lock().unwrap().var_owner.is_some() {
+                    && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) && sh.lock().var_owner.is_some() {
                     army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Varrock); // miner → Varrock courier
                 }
                 // at the CURRENT site's bank (Edgeville for body runes): miner_plan sends note carriers to site().bank, but this
@@ -807,7 +808,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface
                     && { let b = swarm::site::site().bank; w.dist(b.0, b.1) <= 4 }
                     && (w.has(swarm::ids::ESSENCE_NOTE) || army::in_trade(&w)) {
-                    if sh.lock().unwrap().bank_owner.is_some() { army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Bank); } // miner → bank desk
+                    if sh.lock().bank_owner.is_some() { army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Bank); } // miner → bank desk
                 }
                 else if !exec.busy() && w.region() == swarm::site::site().region && (w.inv.count(ESSENCE) > 0 || army::in_trade(&w)) && member.stage == army::stage::DONE {
                     army::runner_trade(name, &w, &mut ss.out, sh, &mut tc, army::Desk::Crafter);
@@ -817,7 +818,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     // every session parked 8 min after the roster record shipped, 2026-11-19; cause unproven)
                     let task = if questing { swarm::quest::role::current(name).unwrap_or("").to_string() } else { String::new() };
                     let training = if questing { swarm::quest::role::training(name) } else { None };
-                    let mut s = sh.lock().unwrap();
+                    let mut s = sh.lock();
                     let l = s.live.entry(name.into()).or_default();
                     l.online = true;
                     let state = if exec.busy() { exec.label() } else if let Some(why) = &help_hold { format!("HELP: {why}") } else if swarm::site::in_altar(&w) { "trading/crafting".into() } else { "thinking".into() };
@@ -847,10 +848,10 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 let msgs: Vec<String> = w.messages.drain(..).collect();
                 for m in msgs {
-                    if (job == Job::Crafter || swarm::site::in_altar(&w)) && !m.contains(":tradereq:") { sh.lock().unwrap().event(format!("{name} msg: \"{m}\"")); }
-                    if m.contains("dead") { let p = pos_hist.front().copied().flatten(); sh.lock().unwrap().event(format!("{name}: DIED near {p:?} (~2 s before; now {:?}; nearest npc {:?})", w.pos(), w.killer_npc())); }
+                    if (job == Job::Crafter || swarm::site::in_altar(&w)) && !m.contains(":tradereq:") { sh.lock().event(format!("{name} msg: \"{m}\"")); }
+                    if m.contains("dead") { let p = pos_hist.front().copied().flatten(); sh.lock().event(format!("{name}: DIED near {p:?} (~2 s before; now {:?}; nearest npc {:?})", w.pos(), w.killer_npc())); }
                     if m.contains(":tradereq:") || m.contains("Congratulations") || m.contains("advanced") || m.contains("can't reach") || m.contains("You need") || m.contains("pickaxe") {
-                        sh.lock().unwrap().event(format!("{name}: \"{m}\""));
+                        sh.lock().event(format!("{name}: \"{m}\""));
                     }
                 }
             }
@@ -863,17 +864,17 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
 /// the sockets left open. The server never sees a logout.
 async fn hot_reload(sh: &Arc<Mutex<Shared>>, a: &Args) -> Result<()> {
     let t0 = Instant::now();
-    while !sh.lock().unwrap().in_session.is_empty() && t0.elapsed() < Duration::from_secs(30) { tokio::time::sleep(Duration::from_millis(200)).await; }
-    let snaps = std::mem::take(&mut sh.lock().unwrap().snaps);
+    while !sh.lock().in_session.is_empty() && t0.elapsed() < Duration::from_secs(30) { tokio::time::sleep(Duration::from_millis(200)).await; }
+    let snaps = std::mem::take(&mut sh.lock().snaps);
     let path = ".tui/rcarmy-resume.json";
     std::fs::write(path, serde_json::to_vec(&snaps)?)?;
-    sh.lock().unwrap().save_roster();
+    sh.lock().save_roster();
     // clear the reload request, or the new process would reload again at once
     if let Ok(t) = std::fs::read_to_string(&a.control) {
         if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&t) { v["reload"] = serde_json::Value::Null; let _ = std::fs::write(&a.control, serde_json::to_vec_pretty(&v)?); }
     }
     let fds: Vec<i32> = snaps.iter().filter_map(|s| s["fd"].as_i64().map(|f| f as i32)).collect();
-    let pending: Vec<String> = sh.lock().unwrap().in_session.iter().cloned().collect();
+    let pending: Vec<String> = sh.lock().in_session.iter().cloned().collect();
     if HANDOVER.load(std::sync::atomic::Ordering::SeqCst) {
         if let Some(kp) = swarm::keeper::path() {
             let items: Vec<(String, i32)> = snaps.iter().filter_map(|s| Some((s["name"].as_str()?.to_string(), s["fd"].as_i64()? as i32))).collect();
@@ -908,7 +909,7 @@ fn spawn_bot(args: (String, Endpoint, Arc<Mutex<Shared>>, Arc<HashMap<String, Ro
                 Err(e) if e.is_panic() => {
                     let msg = { let p = e.into_panic(); p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_else(|| "?".into()) };
                     let stop = {
-                        let mut s = sh.lock().unwrap();
+                        let mut s = sh.lock();
                         s.in_session.remove(&name);
                         if let Some(l) = s.live.get_mut(&name) { l.online = false; }
                         s.event(format!("{name}: PANIC ({msg}); restarting the bot"));
@@ -933,7 +934,7 @@ static RELOAD_REQ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// Any failure there after the exec would drop every handed-over socket, so the old process refuses the reload
 /// and keeps running instead (2026-11-18: one "Connection reset by peer" on /crc0 logged out all 487 bots).
 async fn reload_gate(sh: &Arc<Mutex<Shared>>, a: &Args) {
-    if !RELOAD_REQ.load(std::sync::atomic::Ordering::SeqCst) || sh.lock().unwrap().reload { return; }
+    if !RELOAD_REQ.load(std::sync::atomic::Ordering::SeqCst) || sh.lock().reload { return; }
     let mut args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|x| x == "--resume") { args.drain(i..(i + 2).min(args.len())); }
     let exe = args.remove(0);
@@ -945,7 +946,7 @@ async fn reload_gate(sh: &Arc<Mutex<Shared>>, a: &Args) {
         Ok(Err(e)) => Err(format!("spawn: {e}")),
         Err(_) => Err("timed out after 150 s".into()),
     };
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     match verdict {
         Ok(()) => { s.reload = true; s.event(format!("control: preflight ok in {:.1} s; sessions handing over", t0.elapsed().as_secs_f32())); }
         Err(e) => {
@@ -962,7 +963,7 @@ async fn reload_gate(sh: &Arc<Mutex<Shared>>, a: &Args) {
 fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let Ok(txt) = std::fs::read_to_string(path) else { return };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else { return };
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     if v["reload"] == true && !s.reload && !RELOAD_REQ.swap(true, std::sync::atomic::Ordering::SeqCst) { s.event("control: hot reload requested; preflighting the new binary".into()); }
     if v["shutdown"] == true && !s.shutdown { s.shutdown = true; s.event("control: shutdown requested; logging everyone out".into()); }
     // "chat_test": "<bot name>" → that bot says "hello from <name>" once per new value (toolkit 09 phase 1)
@@ -1125,7 +1126,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "combat_shifts": {"Fisher": N, "Digger": M} (or N: the Fishers) → the first N of each job take a daily 2 h combat shift at the
     // recruit pens (farm.rs; 0 / absent = off)
     let cs = swarm::farm::parse_shifts(&v["combat_shifts"]);
-    if std::mem::replace(&mut *swarm::farm::SHIFT_PILOTS.lock().unwrap(), cs.clone()) != cs { s.event(format!("control: combat shift pilots → {cs:?}")); }
+    if std::mem::replace(&mut *swarm::farm::SHIFT_PILOTS.lock(), cs.clone()) != cs { s.event(format!("control: combat shift pilots → {cs:?}")); }
     swarm::farm::shift_refresh(&s);
     swarm::farm::refresh(&s);
     // "steel_quests": N → up to N of the combat family do quests (quest/role.rs); 0 / absent = off
@@ -1133,7 +1134,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if swarm::quest::role::TARGET.swap(sq, std::sync::atomic::Ordering::Relaxed) != sq { s.event(format!("control: steel quests → {sq}")); }
     // "quest_hold": ["troll", …] → no Steel takes those quests (a Steel on one drops it); empty / absent = none
     let hold: std::collections::HashSet<String> = v["quest_hold"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-    if std::mem::replace(&mut *swarm::quest::role::HOLD.lock().unwrap(), hold.clone()) != hold { s.event(format!("control: quest hold → {hold:?}")); }
+    if std::mem::replace(&mut *swarm::quest::role::HOLD.lock(), hold.clone()) != hold { s.event(format!("control: quest hold → {hold:?}")); }
     swarm::quest::role::refresh(&s);
     for l in swarm::quest::role::events() { s.event(l); }
     for l in swarm::supply::events() { s.event(l); }
@@ -1194,15 +1195,15 @@ async fn main() -> Result<()> {
         for m in roster.iter_mut() { if m.name == b && !m.retired { m.job = Job::Buyer; } }
     }
     let sh = Arc::new(Mutex::new(Shared { roster: roster.clone(), roster_path: a.roster.clone(), started: army::epoch(), ..Default::default() }));
-    sh.lock().unwrap().save_roster();
-    { let mut s = sh.lock().unwrap(); s.samples_path = ".tui/rcarmy-xp.log".into(); s.load_samples();
+    sh.lock().save_roster();
+    { let mut s = sh.lock(); s.samples_path = ".tui/rcarmy-xp.log".into(); s.load_samples();
       s.main.muled = std::fs::read_to_string(".tui/rcarmy-muled.txt").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0); s.load_ess_flow(); s.load_mining();
       army::plan_renames(&mut s); }
     swarm::metrics::init(&a.status);
     swarm::login_watch::spawn();
     if a.kube && !KUBE_ON.swap(true, std::sync::atomic::Ordering::SeqCst) { swarm::kube_bots::spawn(sh.clone(), a.groups.clone(), swarm::kube_bots::owner(), ".tui/triage.json".into()); }
     read_control(&a.control, &sh, a.runners);
-    sh.lock().unwrap().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles, sha {}{}", roster.len(), a.runners, routes.len(), appr.len(), swarm::locks::SHA, if a.kube { format!(", kube groups {:?}", a.groups) } else { String::new() }));
+    sh.lock().event(format!("army up: {} members ({} runners), {} routes, {} approach tiles, sha {}{}", roster.len(), a.runners, routes.len(), appr.len(), swarm::locks::SHA, if a.kube { format!(", kube groups {:?}", a.groups) } else { String::new() }));
 
     // status writer + control poller + periodic summary line
     {
@@ -1257,10 +1258,10 @@ async fn main() -> Result<()> {
                 // where miners take their notes (0 = no couriers: the site bank; 1/2 = Varrock, to the courier). Set here,
                 // every second, not in the crafter's loop: with the crafter offline (he logs in last: 12 min after the
                 // split) the default 0 sent ~60 miners to Edgeville with their notes (2026-11-19)
-                { let s = sh.lock().unwrap(); let mode = if s.job_count(Job::Courier) == 0 { 0 } else if s.var_owner.is_some() { 2 } else { 1 };
+                { let s = sh.lock(); let mode = if s.job_count(Job::Courier) == 0 { 0 } else if s.var_owner.is_some() { 2 } else { 1 };
                   army::COURIER_MODE.store(mode, std::sync::atomic::Ordering::Relaxed); }
-                { let s = sh.lock().unwrap(); swarm::handover::want_local("food", swarm::crafter2::food_want(&s)); swarm::handover::want_local("fare", swarm::crafter2::fare_want(&s)); }
-                let j = sh.lock().unwrap().status_json();
+                { let s = sh.lock(); swarm::handover::want_local("food", swarm::crafter2::food_want(&s)); swarm::handover::want_local("fare", swarm::crafter2::fare_want(&s)); }
+                let j = sh.lock().status_json();
                 let tmp = format!("{status}.tmp");
                 if std::fs::write(&tmp, serde_json::to_vec_pretty(&j).unwrap()).is_ok() { let _ = std::fs::rename(&tmp, &status); }
                 swarm::locks::beat();
@@ -1285,7 +1286,7 @@ async fn main() -> Result<()> {
                 Some(_) => swarm::kube_bots::pod_deleting().await == Some(false),
                 None => false,
             };
-            let mut s = sh.lock().unwrap();
+            let mut s = sh.lock();
             if handover && !s.reload {
                 HANDOVER.store(true, std::sync::atomic::Ordering::SeqCst);
                 s.reload = true; s.event("signal: container restart (deploy): handing the sessions to the keeper".into());
@@ -1313,31 +1314,31 @@ async fn main() -> Result<()> {
             resumed.insert(name.clone());
             handles.push(spawn_bot((name, ep.clone(), sh.clone(), routes.clone(), appr.clone(), Some((ss, w)))));
         }
-        sh.lock().unwrap().event(format!("hot reload: resumed {} sessions on their existing connections", resumed.len()));
+        sh.lock().event(format!("hot reload: resumed {} sessions on their existing connections", resumed.len()));
     }
     // with kube: no fresh login before the first Bot list (another group's pod may own an account in the roster file).
     // After the resume: resumed sessions are ours by definition and must not wait (the server's no-response logout)
     if KUBE_ON.load(std::sync::atomic::Ordering::SeqCst) {
         let t = Instant::now();
-        while sh.lock().unwrap().kube.is_none() && t.elapsed() < Duration::from_secs(90) { tokio::time::sleep(Duration::from_millis(500)).await; }
-        if sh.lock().unwrap().kube.is_none() { anyhow::bail!("kube: no Bot list in 90 s; refusing to log in without knowing which accounts are ours"); }
+        while sh.lock().kube.is_none() && t.elapsed() < Duration::from_secs(90) { tokio::time::sleep(Duration::from_millis(500)).await; }
+        if sh.lock().kube.is_none() { anyhow::bail!("kube: no Bot list in 90 s; refusing to log in without knowing which accounts are ours"); }
         read_control(&a.control, &sh, a.runners);
     }
     for m in roster.iter().filter(|m| !m.retired && !resumed.contains(&m.name)) {
-        if sh.lock().unwrap().shutdown { break; }
+        if sh.lock().shutdown { break; }
         handles.push(spawn_bot((m.name.clone(), ep.clone(), sh.clone(), routes.clone(), appr.clone(), None)));
         // a paused account (another group's: every pod's roster file lists them all) never logs in: no stagger. The new
         // wood pod's 105 woodcutters waited behind 385 foreign accounts at 1.5 s each, ~13 min (2026-11-20)
-        let paused = { let s = sh.lock().unwrap(); s.paused.contains(&m.name) || s.parked.contains(&m.name) };
+        let paused = { let s = sh.lock(); s.paused.contains(&m.name) || s.parked.contains(&m.name) };
         if !paused { tokio::time::sleep(Duration::from_millis(1500)).await; }
         reload_gate(&sh, &a).await;
-        if sh.lock().unwrap().reload { break; }
+        if sh.lock().reload { break; }
     }
     // replacements for recycled members
     loop {
         reload_gate(&sh, &a).await;
         // at most 2 new logins per 2 s (an imported fleet is hundreds at once; bcrypt runs on every login)
-        let (fresh, shutdown, reload) = { let mut s = sh.lock().unwrap(); let k = s.spawn_q.len().min(2); (s.spawn_q.drain(..k).collect::<Vec<_>>(), s.shutdown, s.reload) };
+        let (fresh, shutdown, reload) = { let mut s = sh.lock(); let k = s.spawn_q.len().min(2); (s.spawn_q.drain(..k).collect::<Vec<_>>(), s.shutdown, s.reload) };
         if shutdown { break; }
         if reload { return hot_reload(&sh, &a).await; }
         for n in fresh { handles.push(spawn_bot((n, ep.clone(), sh.clone(), routes.clone(), appr.clone(), None))); }

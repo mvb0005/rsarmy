@@ -14,7 +14,8 @@
 //! - pink skirt: Thessalia, Varrock. Rope: Ned, 15 coins. 3 beers (Joe): the Jolly Boar, Varrock.
 //! Coins: ~60 all told, plus Al Kharid's toll gate (webwalk pays it).
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 
 use super::{Do, Done, Link, Quest, Until};
 use crate::world::World;
@@ -114,17 +115,17 @@ static OFFERED_OSMAN: LazyLock<Mutex<HashMap<u16, u64>>> = LazyLock::new(Default
 const LEELA_AGAIN_F: u64 = 1000;
 fn asked_leela(w: &World) -> bool {
     let pid = w.pid.unwrap_or(0);
-    ASKED_LEELA.lock().unwrap().get(&pid).is_some_and(|f| w.frames.saturating_sub(*f) < LEELA_AGAIN_F)
+    ASKED_LEELA.lock().get(&pid).is_some_and(|f| w.frames.saturating_sub(*f) < LEELA_AGAIN_F)
 }
-fn mark_leela(w: &World) { ASKED_LEELA.lock().unwrap().insert(w.pid.unwrap_or(0), w.frames); }
+fn mark_leela(w: &World) { ASKED_LEELA.lock().insert(w.pid.unwrap_or(0), w.frames); }
 fn offered_osman(w: &World) -> bool {
-    OFFERED_OSMAN.lock().unwrap().get(&w.pid.unwrap_or(0)).is_some_and(|f| w.frames.saturating_sub(*f) < LEELA_AGAIN_F)
+    OFFERED_OSMAN.lock().get(&w.pid.unwrap_or(0)).is_some_and(|f| w.frames.saturating_sub(*f) < LEELA_AGAIN_F)
 }
 fn mark_osman(w: &World) {
     let pid = w.pid.unwrap_or(0);
-    OFFERED_OSMAN.lock().unwrap().insert(pid, w.frames);
+    OFFERED_OSMAN.lock().insert(pid, w.frames);
     // whatever he did with them, the key (if any) is with Leela now
-    ASKED_LEELA.lock().unwrap().remove(&pid);
+    ASKED_LEELA.lock().remove(&pid);
 }
 
 /// a jug of water: Hassan's (stage 0), else an empty jug from the Lumbridge general store filled at the castle sink

@@ -3,7 +3,8 @@
 //! danger layer (hostile spawns, planning no-go boxes, the wilderness) and what a bot can use (`Caps`).
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 
 use super::map::{expand, pack, Map};
 use super::pathfinder::Flags;
@@ -295,7 +296,7 @@ impl Danger {
     pub fn view(&self, c: &Caps) -> Arc<View> {
         let key = self.key(c);
         match key { 1 => return self.fragile.clone(), 0 => return self.none.clone(), _ => {} }
-        if let Some(v) = self.views.lock().unwrap().get(&key) { return v.clone(); }
+        if let Some(v) = self.views.lock().get(&key) { return v.clone(); }
         let mut grid = Grid::new();
         let mut boxes = vec![c.fragile; AVOID.len()];
         for &[sx, sz, r, id] in &self.spawns {
@@ -313,7 +314,7 @@ impl Danger {
             }
         }
         let v = Arc::new(View { empty: grid.is_empty() && !boxes.iter().any(|b| *b), grid, boxes, key });
-        self.views.lock().unwrap().insert(key, v.clone());
+        self.views.lock().insert(key, v.clone());
         v
     }
 }

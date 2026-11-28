@@ -1,7 +1,8 @@
 // Fleet site workers never loop on a node they can't work (2026-11-17: woodcutters and Diggers re-clicked one tree or
 // rock for 30+ minutes with no xp: no axe and no coins, a level under the site's after an xp rollback, a home rock they
 // couldn't mine). What fleet::plan does in each case, no server needed.
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::Instant;
 
 use swarm::army::{stage, Job, Member, Shared};
@@ -36,7 +37,7 @@ fn bot(at: [i32; 2], stats: &[(u8, u8)], inv: &[(u16, u32)]) -> World {
 fn center(site: &str) -> [i32; 2] { fleet::sites().site(site).unwrap().center }
 fn locs(site: &str) -> Vec<(u16, i32, i32)> { fleet::sites().site(site).unwrap().locs.iter().map(|l| (l[0] as u16, l[1], l[2])).collect() }
 fn oploc(p: &[Action]) -> Option<(u16, i32, i32)> { match p.first() { Some(Action::OpLoc { id, x, z, .. }) => Some((*id, *x, *z)), _ => None } }
-fn site_of(sh: &Arc<Mutex<Shared>>, name: &str) -> Option<String> { sh.lock().unwrap().roster.iter().find(|m| m.name == name).and_then(|m| m.site.clone()) }
+fn site_of(sh: &Arc<Mutex<Shared>>, name: &str) -> Option<String> { sh.lock().roster.iter().find(|m| m.name == name).and_then(|m| m.site.clone()) }
 
 const PICK: (u16, u32) = (swarm::ids::BRONZE_PICKAXE, 1);
 const MINING: u8 = swarm::ids::STAT_MINING;
@@ -67,10 +68,10 @@ fn digger_home_rock_falls_back() {
         assert_eq!(ra.gather.home, None, "not home while it's skipped");
     }
     // one bot's "can't reach" is no proof (a click mid-walk): A still works its rock
-    assert!(!sh.lock().unwrap().fleet.claims.refuse("X", rocks[0]));
+    assert!(!sh.lock().fleet.claims.refuse("X", rocks[0]));
     assert_eq!(oploc(&fleet::plan(&a, &w, &rt, &mut Rot::default(), &sh)), Some(rocks[0]));
     // a second bot's too: out of reach fleet-wide, A works another rock, and B keeps its own
-    assert!(sh.lock().unwrap().fleet.claims.refuse("Y", rocks[0]));
+    assert!(sh.lock().fleet.claims.refuse("Y", rocks[0]));
     let r = oploc(&fleet::plan(&a, &w, &rt, &mut Rot::default(), &sh)).unwrap();
     assert!(rocks[2..].contains(&r), "{r:?}");
     assert_eq!(oploc(&fleet::plan(&b, &w, &rt, &mut Rot::default(), &sh)), Some(rocks[1]), "a mark shifted B's rock");
@@ -98,7 +99,7 @@ fn site_with_every_loc_marked_tries_them_all() {
     let site = "iron_fight_arena";
     let m = member("D Digger", Job::Digger, site);
     let sh = shared(vec![m.clone()], "empty");
-    { let mut s = sh.lock().unwrap(); for l in locs(site) { s.fleet.claims.refuse("X", l); s.fleet.claims.refuse("Y", l); } }
+    { let mut s = sh.lock(); for l in locs(site) { s.fleet.claims.refuse("X", l); s.fleet.claims.refuse("Y", l); } }
     let p = fleet::plan(&m, &bot(center(site), &[(MINING, 20)], &[PICK]), &rt, &mut Rot::default(), &sh);
     assert!(oploc(&p).is_some_and(|l| locs(site).contains(&l)), "{p:?}");
     assert_eq!(site_of(&sh, "D Digger").as_deref(), Some(site));

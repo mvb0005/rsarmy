@@ -4,7 +4,7 @@
 //!   `YIELD wc 1276: n 212 · items 212 · p50 6t p90 14t per item · 600/h per bot`
 //! These are the measured yields the item planner (TOOLKIT.md slice 2) costs sources with.
 use std::collections::HashMap;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -16,7 +16,7 @@ const EVERY: Duration = Duration::from_secs(60);
 /// one finished gather step: `items` gained over `ticks` server ticks from source `src` (a loc or npc type)
 pub fn record(task: &str, src: u16, items: u32, ticks: u64) {
     if items == 0 { return; }
-    let mut g = AGG.lock().unwrap();
+    let mut g = AGG.lock();
     let (_, m) = g.get_or_insert_with(|| (Instant::now(), HashMap::new()));
     let a = m.entry((task.to_string(), src)).or_default();
     a.n += 1; a.items += items as u64; a.ticks += ticks;
@@ -26,7 +26,7 @@ pub fn record(task: &str, src: u16, items: u32, ticks: u64) {
 
 /// the lines for the past minute, once a minute (empty otherwise); resets the window
 pub fn take_due() -> Vec<String> {
-    let mut g = AGG.lock().unwrap();
+    let mut g = AGG.lock();
     let Some((t, m)) = g.as_mut() else { return vec![] };
     if t.elapsed() < EVERY { return vec![]; }
     let mut keys: Vec<_> = m.keys().cloned().collect();

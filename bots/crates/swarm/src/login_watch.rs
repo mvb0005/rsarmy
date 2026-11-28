@@ -7,7 +7,7 @@
 //! WINDOW_S) was an outage error: a timeout, code 8 (login server offline) or the server closing the socket (EOF).
 //! bots/tools/triage.py classes the line as `login-down` (severity 5, never quiet-suppressed).
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::time::Duration;
 
 pub const WINDOW_S: u64 = 120;
@@ -41,7 +41,7 @@ pub fn note_fail(e: &anyhow::Error) {
     let m = format!("{e:#}");
     LAST_FAIL.store(crate::army::epoch(), Relaxed);
     LAST_FAIL_OUTAGE.store(outage_error(&m), Relaxed);
-    if let Ok(mut l) = LAST_ERR.lock() { *l = m.chars().take(120).collect(); }
+    *LAST_ERR.lock() = m.chars().take(120).collect();
 }
 
 /// What the monitor sees each round.
@@ -77,7 +77,7 @@ impl Watch {
 
 fn sample() -> Sample {
     Sample { now: crate::army::epoch(), waiting: WAITING.load(Relaxed), last_ok: LAST_OK.load(Relaxed), last_fail: LAST_FAIL.load(Relaxed),
-        last_fail_outage: LAST_FAIL_OUTAGE.load(Relaxed), last_err: LAST_ERR.lock().map(|l| l.clone()).unwrap_or_default() }
+        last_fail_outage: LAST_FAIL_OUTAGE.load(Relaxed), last_err: LAST_ERR.lock().clone() }
 }
 
 /// The monitor: every 10 s, to the log and the metrics events (no Shared lock).

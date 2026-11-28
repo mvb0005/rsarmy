@@ -73,7 +73,7 @@ fn tier_woodcutters_claim_their_own_trees() {
     let mk = |n: &str| Member { name: n.into(), job: Job::Woodcutter, stage: swarm::army::stage::DONE, retired: false, site: Some("trees_normal".into()), anvil: None };
     let (a, b) = (mk("Ada Hewer"), mk("Bo Hewer"));
     s.roster = vec![a.clone(), b.clone()];
-    let sh = std::sync::Arc::new(std::sync::Mutex::new(s));
+    let sh = std::sync::Arc::new(parking_lot::Mutex::new(s));
     let w = |x: i32, z: i32| { let mut w = swarm::world::World::default(); w.me.pos = Some((x, z, 0)); w.inv.slots = vec![None; 28];
         w.inv.slots[0] = Some((1353, 1)); /* steel axe: the best Woodcutting 10 can use, else the real map plans the upgrade trip to the Draynor bank */ w.stats.insert(fleet::STAT_WOODCUTTING, (0, 10)); w.stats.insert(fleet::STAT_FISHING, (0, 1));
         // their poison food held (fleet::food_trip): else the plan is the trip to the Rimmington cooks
