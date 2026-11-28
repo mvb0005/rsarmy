@@ -121,6 +121,9 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
     up past a 5-minute tick (a weed regrew), the plant refused ("This patch needs weeding first.") and nothing re-sent
     the view, so the player still saw clear soil until the soft timer, up to a minute later. The engine was not at
     fault; Farming now re-sends from inside its catch-up. Reproduction: `farmingtest --phase stale`.
+  - **`p_oploc(n)` checks op n against the base loc, not the child the player is shown**, and fails silently when the
+    base lacks it. A continuation that the shown child offers (the wild trees' hidden op3 chop loop) never runs on a
+    viewed base: give the base that op, or loop with `p_delay` inside the script (what `farming_tree.rs2` does).
 - **Tests:** `npx tsx --test src/engine/zone/PlayerLocViews.test.ts` (bookkeeping); end to end, `farmingtest` on
   `tw-farming` (two accounts at one allotment see different stages; ops on the shown stage reach the base).
 - **Freshness while nearby** is content's job: Farming arms a soft timer at the next 5-minute farming tick while the
@@ -165,8 +168,9 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
 - **F2 not built: fruit trees, bushes, hops.** Their placements are on the map (inert), but the Farming varp range
   has two ids left (398, 399) for 11 more patches (4 fruit trees, 3 bushes, 4 hops). Packing state and clock in one
   varp per patch, as the trees do, needs 11 more perm varps: a range extension from the orchestrator.
-- **F1 / F2 split:** content commits up to `farming F1: a growth-tick catch-up ...` are the F1 release set; the F2
-  placements follow in their own commit.
+- **F1 / F2 split (content):** up to `b2bfa4588` (`farming F1: a growth-tick catch-up ...`) is the F1 release set.
+  Then the tree placements with every F2 loc config, the tree scripts and fixes (to `59d114735`: F2 trees, shippable
+  alone), then the hops, bush and fruit-tree placements (`72192d5d8`), whose inert parents block tiles.
 
 **F0 (engine) built and proven:** the per-player loc views above. **F1 (content) built and proven on `tw-farming`**
 with `bots/crates/swarm/src/bin/farmingtest.rs`. **Bots: built (below). F2: patch placements imported only (see the second-shift report).** Content layout:
