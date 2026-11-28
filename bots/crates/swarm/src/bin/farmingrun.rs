@@ -55,7 +55,8 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     // --thief: no seeds by cheat; Thieving 45, so the bot's own seed step pickpockets the Draynor Master Farmer
     if thief { setup.retain(|c| !c.starts_with("give obj377_5318") && !c.starts_with("give obj377_5096") && !c.starts_with("give obj377_5291")); setup.insert(0, "setstat thieving 45".into()); setup.insert(0, "setstat hitpoints 40".into()); }
     // --trees (F2): oak saplings and secateurs, Woodcutting for the oak; the run plants Falador Park's tree patch
-    if trees_on { for c in ["setstat woodcutting 30", "give obj377_5370 3", "give obj377_5329 1"] { setup.push(c.to_string()); } }
+    // (first: the compost and cures fill the pack)
+    if trees_on { for c in ["setstat woodcutting 30", "give obj377_5370 2", "give obj377_5329 1"] { setup.insert(0, c.to_string()); } }
     if kit { for t in ["obj377_5341", "obj377_5343", "spade", "obj377_5340"] { setup.insert(0, format!("give {t} 1")); } }
     let (mut ci, mut next) = (0usize, Instant::now() + Duration::from_secs(2));
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
@@ -66,6 +67,9 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     // bot must see it in its view and come back to cure it before the next growth tick kills it
     let mut sick_sent = false;
     let mut sick_seq: Option<u64> = None;
+    // after a disease the harness's clock waits (up to 90 s) for the bot to notice: on the wall clock an allotment
+    // dies 10 minutes later, a herb 20, while the harness ages a tick every 10 s
+    let mut hold: Option<Instant> = None;
     let t0 = Instant::now();
     let keep: Vec<u16> = vec![1351, swarm::ids::COINS];
     let g = Gather { task: "wc", source: Source::Locs { locs: trees.to_vec(), per: 2, home: None }, full: Full::Drop { keep: keep.iter().copied().chain(d.kit()).collect(), process: None } };
@@ -129,7 +133,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
             if ex.busy() { break; }
             let was = fst.on_run;
             match farming::step(d, &sp, &w, &mut fst) {
-                Some(v) => { chop_since = None; ex.set(v); }
+                Some(v) => { chop_since = None; hold = None; ex.set(v); }
                 None => {
                     if let Some(r) = fst.report.take() {
                         println!("{name}: {r}");
@@ -162,7 +166,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                     let since = *chop_since.get_or_insert_with(Instant::now);
                     if let Some(q) = sick_seq {
                         if w.msg_since(q, "can't be diseased now") { sick_sent = false; sick_seq = None; }
-                        else if w.msg_since(q, "is diseased") { sick_seq = None; }
+                        else if w.msg_since(q, "is diseased") { sick_seq = None; hold = Some(Instant::now()); }
                     }
                     if disease && !sick_sent && since.elapsed() > Duration::from_secs(5) {
                         // the first patch growing (planted, not yet due) by the bot's own memory: patch ids are the site's order
@@ -176,7 +180,8 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                             chop_since = None;
                         }
                     }
-                    if since.elapsed() > Duration::from_secs(10) {
+                    if hold.is_some_and(|h| h.elapsed() > Duration::from_secs(90)) { hold = None; }
+                    if since.elapsed() > Duration::from_secs(10) && hold.is_none() {
                         if let Some(due) = fst.next_due().filter(|t| *t > now) {
                             let n = (due - now).min(5);
                             ss.out.cheat(&format!("~farmadvance {n}"));

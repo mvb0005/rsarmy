@@ -767,6 +767,21 @@ mod tests {
         assert!(matches!(step(d, &spec(200), &w, &mut st).unwrap().as_slice(), [Action::PatchOp { op: 1, obj: None, timeout: 300, .. }]));
     }
 
+    /// a disease in view starts a cure run at once (the crops not yet due)
+    #[test]
+    fn disease_in_view_starts_a_run() {
+        let d = data().unwrap();
+        let mut w = bot((3053, 3319));
+        kit(d, &mut w);
+        give(&mut w, d.objs.cure, 1);
+        let mut st = State { looked: true, ..Default::default() };
+        st.site = Some("falador".into());
+        st.mem = vec![Mem { crop: Some("potato".into()), due: Some(1040), composted: false }, Mem::default(), Mem::default(), Mem::default()];
+        let sick = d.children.iter().find(|(_, s)| s.ptype == "allotment" && s.kind == "diseased").map(|(k, _)| k.parse::<u16>().unwrap()).unwrap();
+        show_all(d, &mut w, |p| if p.patch == 0 { sick } else { child(d, &p.ptype, if p.ptype == "herb" { "growing" } else { "watered" }, None) });
+        assert!(step(d, &spec(1000), &w, &mut st).is_some(), "a diseased crop in view should start a run");
+    }
+
     /// no tools held, none stored: Sarah's shop (with the coins), else the run is skipped
     #[test]
     fn tools_from_sarah() {
