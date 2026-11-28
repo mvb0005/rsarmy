@@ -724,7 +724,7 @@ async fn trees(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()> {
     a.wait("the sapling (next 5-minute tick)", 320, move |b| b.count(sapling) == 1).await?;
     pass("sapling: the watered seedling grew into an oak sapling at the farming tick");
     // the wait spanned a 5-minute tick: a weed may have grown back on the empty patch (Weeds); rake it again
-    a.pump(1200).await?;
+    a.pump(2500).await?;
     if is(&a, "weeds") {
         let seq = a.use_on(tx, tz, tbase, rake).await?;
         a.wait_msg(seq, "successfully clear", 40).await?;
