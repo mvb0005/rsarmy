@@ -152,6 +152,19 @@ async fn main() -> Result<()> {
         println!("PASS chest: the lobby chest took the logs and the tickets {before:?} -> {after:?} in {:.1} s", t0.elapsed().as_secs_f32());
         return Ok(());
     }
+    // CW_BANKPEEK="<account>": after a run, look in that account's bank (the lobby chest) and print what it holds
+    if let Ok(n) = std::env::var("CW_BANKPEEK") {
+        let mut b = vec![Bot::login_pw(&ep, &n, "rsarmy-rc").await?];
+        step(&mut b, 1500).await?;
+        b[0].tele(0, 2443, 3084);
+        step(&mut b, 2500).await?;
+        op_until(&mut b, 0, 20, "bank chest", |o| o.op_loc(1, cw::LOC_BANKCHEST, cw::BANKCHEST.0, cw::BANKCHEST.1, true), |bt| bt.w.main_if == Some(swarm::ids::IF_BANK)).await?;
+        step(&mut b, 1500).await?;
+        println!("BANK {n}: tickets {} coins {} logs {} rings {:?}; pack {:?}", b[0].w.bank.count(cw::OBJ_TICKET), b[0].w.bank.count(995), b[0].w.bank.count(1511),
+            cw::RINGS.iter().map(|r| b[0].w.bank.count(*r)).collect::<Vec<_>>(), b[0].w.inv.slots.iter().flatten().collect::<Vec<_>>());
+        b[0].ss.out.close_modal(); b[0].ss.out.logout(); let _ = b[0].ss.flush().await;
+        return Ok(());
+    }
     if let Some(n) = setup_name {
         let mut b = vec![Bot::login_pw(&ep, &n, "rsarmy-rc").await?];
         step(&mut b, 1500).await?;

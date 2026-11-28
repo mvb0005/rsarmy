@@ -756,6 +756,8 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
                 // the payout lands in the same tick as the teleport: wait for its message (10 s at most)
                 let over = *t.over.get_or_insert_with(std::time::Instant::now);
                 if !t.paid && over.elapsed() < std::time::Duration::from_secs(10) { return true; }
+                // the tickets' inventory update follows the message: give it 3 s to land
+                if w.inv.count(OBJ_TICKET) == t.tickets0 && over.elapsed() < std::time::Duration::from_secs(3) { return true; }
                 event(format!("CASTLEWARS: game over: role {:?}, captures {}, deaths {}, tickets {} -> {}", t.brain.role, t.brain.captures, t.brain.deaths, t.tickets0, w.inv.count(OBJ_TICKET)));
                 t.stage = Stage::Tickets;
                 return true;
