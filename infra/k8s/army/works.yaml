@@ -291,7 +291,7 @@
     "aspect": "the law rift's seal",
     "item": "lawrune",
     "qty": 5,
-    "note": "keystone. Runecraft 54 (Runelord 99) at the law altar on Entrana (2857,3380): the monks bar any weapon or armour (no 'carry no armour' predicate yet, no Entrana boat in webwalk), and the law talisman comes from Dunstan after Troll Stronghold (open on 2 Steels: a trade ask to the Oath). 5, not the candidate 25: keystones are 1-5 items (STEWARDS.md); the gate is reaching the altar, not the count"
+    "note": "keystone. Runecraft 54 (Runelord 99) at the law altar on Entrana (2857,3380): the monks bar any weapon or armour (no 'carry no armour' predicate yet, no Entrana boat in webwalk), and the law talisman comes from Dunstan after Troll Stronghold (open on 2 Steels: a trade ask to the Oath). 5, not the candidate 25: keystones are 1-5 items (STEWARDS.md). Drops count too: 15 law runes sit in packs world-wide today, none with the Altar"
    },
    {
     "house": "ninth-altar",
@@ -299,7 +299,7 @@
     "aspect": "the cosmic rift's seal",
     "item": "cosmicrune",
     "qty": 5,
-    "note": "keystone. Runecraft 27 at the cosmic altar (ruins placed at 3175,9496) behind Zanaris: Lost City is not in the quester and the Zanaris door has no webwalk transport; cosmic talismans also come from fishing caskets (memberfish.rs2, 8/128). 5, not the candidate 25 (keystones are 1-5)"
+    "note": "keystone. Runecraft 27 at the cosmic altar (ruins placed at 3175,9496) behind Zanaris: Lost City is not in the quester and the Zanaris door has no webwalk transport; cosmic talismans also come from fishing caskets (memberfish.rs2, 8/128). 5, not the candidate 25 (keystones are 1-5). 6 cosmic runes sit in Steels' packs from drops, none with the Altar"
    },
    {
     "house": "falador-charter",
@@ -406,10 +406,10 @@
    {
     "house": "ninth-altar",
     "kind": "keystone",
-    "aspect": "chaos runes from the Wilderness altar for the portals",
-    "item": "chaosrune",
-    "qty": 5,
-    "note": "keystone. A first craft at the chaos altar in the Wilderness (ruins at 3059,3590, level 9): Runecraft 35 and a chaos talisman (the rare drop table, drop tables/shared_droptables.rs2). Replaces the death-rune candidate: rev 274 has the death altar inside, but its ruins (deathtemple_ruined, loc 2462) are placed nowhere on the map. The Altar crafts body, air and nature today"
+    "aspect": "the key to the Wilderness altar, for the portals",
+    "item": "chaos_talisman",
+    "qty": 1,
+    "note": "keystone. The chaos talisman, the key to the chaos altar in the Wilderness (ruins at 3059,3590, level 9; Runecraft 35, Runelord 99): a gem-table drop only below ground (drop tables/shared_droptables.rs2, 3 in 128 of a gem roll where z > 6400), such as the Edgeville dungeon giants the Oath already farms, so it is an ask to the Oath. Nobody holds one today. Replaces the death-rune candidate: rev 274 has the death altar inside, but its ruins (deathtemple_ruined, loc 2462) are placed nowhere, and death runes come only from drops (336 sit in packs). Chaos runes were the first pick, but 610 sit in packs from drops, so 5 would not gate anything. The Altar crafts body, air and nature today"
    },
    {
     "house": "iron-oath",

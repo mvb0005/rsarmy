@@ -54,7 +54,7 @@ pub const ITEMS: &[(&str, u16, bool)] = &[
     // tolls v2 (docs/factions/STEWARDS.md): the bulk shafts and mithril bars, and the keystones (cert = obj + 1, checked in obj.pack)
     ("arrow_shaft", 52, false), ("mithril_bar", 2359, true), ("runite_bar", 2363, true), ("runite_ore", 451, true),
     ("magic_logs", 1513, true), ("magic_longbow", 859, true), ("yew_longbow", 855, true), ("dragon_bones", 536, true),
-    ("rune_scimitar", 1333, true),
+    ("rune_scimitar", 1333, true), ("chaos_talisman", 1452, true),
 ];
 /// `obj995` names any obj as itself (a gift: the Architect takes whatever it is given)
 pub fn obj_of(item: &str) -> Option<u16> { ITEMS.iter().find(|i| i.0 == item).map(|i| i.1).or_else(|| item.strip_prefix("obj").and_then(|n| n.parse().ok())) }
