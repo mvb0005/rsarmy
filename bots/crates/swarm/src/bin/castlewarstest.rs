@@ -437,14 +437,23 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     println!("PASS 9 (draw): 0-0, tickets {got:?}");
 
     }
-    // ---- 10. the exchange: a red decorative helm for 4 tickets
+    // ---- 10. the scoreboard (rev 377's interface) and the exchange (the shop frame): a red decorative helm, 4 tickets
+    let (sx, sz) = (2437, 3086);
+    op_until(&mut b, a1, 20, "scoreboard", |o| o.op_loc(1, cw::LOC_SCOREBOARD, sx, sz, true), |bt| bt.w.main_if == Some(cw::IF_SCOREBOARD)).await?;
+    let board = (b[a1].w.texts.get(&cw::COM_SCOREBOARD_SARA).cloned().unwrap_or_default(), b[a1].w.texts.get(&cw::COM_SCOREBOARD_ZAM).cloned().unwrap_or_default());
+    anyhow::ensure!(board.0.starts_with("Saradomin: ") && board.1.starts_with("Zamorak: "), "FAIL 10: scoreboard {board:?}");
+    println!("PASS 10a (scoreboard): {board:?}");
+    b[a1].ss.out.close_modal();
     let tickets = b[a1].w.inv.count(cw::OBJ_TICKET);
     let nid = lanthus(&b[a1].w).context("FAIL 10: Lanthus not in view")?;
     b[a1].ss.out.op_npc(4, nid);
-    choose(&mut b, a1, "Red decorative").await?;
-    choose(&mut b, a1, "Helm").await?;
+    wait(&mut b, a1, 10, "the exchange", |bt| bt.w.main_if == Some(swarm::ids::IF_SHOP)).await?;
+    let title = b[a1].w.texts.get(&cw::COM_SHOP_TITLE).cloned().unwrap_or_default();
+    anyhow::ensure!(title == "Castle Wars Ticket Exchange", "FAIL 10: exchange title {title:?}");
+    b[a1].ss.out.inv_button(2, cw::OBJ_RED_HELM, 0, swarm::ids::COM_SHOP_INV);
     wait(&mut b, a1, 10, "the helm", |bt| bt.has(cw::OBJ_RED_HELM)).await?;
     anyhow::ensure!(b[a1].w.inv.count(cw::OBJ_TICKET) == tickets - 4, "FAIL 10: tickets {} -> {}", tickets, b[a1].w.inv.count(cw::OBJ_TICKET));
+    b[a1].ss.out.close_modal();
     println!("PASS 10 (exchange): a red decorative helm for 4 tickets ({} -> {})", tickets, b[a1].w.inv.count(cw::OBJ_TICKET));
     for x in b.iter_mut() { x.ss.out.resume(); x.ss.out.logout(); x.ss.flush().await?; }
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -489,10 +498,10 @@ async fn full_game(ep: &Endpoint, prefix: &str, n: usize) -> Result<()> {
         if !started && waiting == total { println!("all {total} waiting ({} Saradomin, {} Zamorak)", b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::SARA).count(), b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::ZAM).count()); started = true; }
         if last_log.elapsed() > Duration::from_secs(30) {
             last_log = Instant::now();
-            // the raw overlay texts of two bots (one a side) and when they last changed, and the controller's own view
+            // the raw overlay varps of two bots (one a side), and the controller's own view
             for x in b.iter().take(2) {
-                let tx = |c: u16| format!("{:?}@{}", x.w.texts.get(&c).cloned().unwrap_or_default(), x.w.text_frame.get(&c).copied().unwrap_or(0));
-                println!("    {} frame {} title {} sara {} time {}", x.name, x.w.frames, tx(cw::COM_TITLE), tx(cw::COM_SARA), tx(cw::COM_TIME));
+                let var = |id: u16| x.w.varps.get(&id).copied().unwrap_or(0);
+                println!("    {} frame {} hud sara {:#010x} zam {:#010x} mins {}", x.name, x.w.frames, var(cw::VARP_HUD_SARA), var(cw::VARP_HUD_ZAM), var(cw::VARP_HUD_MINS));
             }
             b[0].ss.out.cheat("~cwstate");
             let v = b.iter().map(|x| x.view()).find(|v| v.team != 0).unwrap_or_default();

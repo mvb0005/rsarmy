@@ -1,7 +1,7 @@
 //! Castle Wars (docs/factions/features/castle-wars.md, content `scripts/minigames/game_castlewars/`). Every house's
 //! bot can be sent on it: bank what isn't allowed in, travel to the lobby (Ring of Duelling), enter through the Guthix
-//! (autofill) portal, and play for its own points. The bot reads only what a client is sent: the score overlay's
-//! text (IF_SETTEXT), the hint arrow, its own inventory and worn items, the other players' worn items (their team
+//! (autofill) portal, and play for its own points. The bot reads only what a client is sent: the rev 377 overlay's
+//! varps (the scores, flags and minutes its CS1 draws), the hint arrow, its own inventory and worn items, the other players' worn items (their team
 //! cloak, a carried standard) from their APPEARANCE blocks, the npcs and locs in view, and chat messages.
 //!
 //! The rules live in the content; this file is the player. `Brain::tick` is called every frame (the test harness
@@ -10,13 +10,25 @@ use crate::net::Out;
 use crate::world::World;
 
 // ---- ids (server/content pack files; the castle-wars content branch)
-pub const COM_TITLE: u16 = 11402; // castlewars_overlay:title "Castle Wars: Saradomin" / "Castle Wars: waiting (Guthix)"
-pub const COM_SARA: u16 = 11403; // "Saradomin: N" (score in a game, players while waiting)
-pub const COM_SARA_FLAG: u16 = 11404; // "Flag: Safe|Taken|Dropped"
-pub const COM_ZAM: u16 = 11405;
-pub const COM_ZAM_FLAG: u16 = 11406;
-pub const COM_TIME: u16 = 11407; // "Time left: N min" / "Next game: N min" / "Game on: N min left"
+/// the overlay's transmitted varps (rev 377's 378, 377 and 380): one side's state each, and the minutes
+pub const VARP_HUD_SARA: u16 = 503;
+pub const VARP_HUD_ZAM: u16 = 504;
+pub const VARP_HUD_MINS: u16 = 505;
+/// the bits of a side's varp, as rev 377 laid them out (content configs/castlewars.varbit)
+pub mod hud {
+    pub fn door(v: i32) -> u32 { (v & 0x7f) as u32 }
+    pub fn side_unlocked(v: i32) -> bool { v >> 7 & 1 == 1 }
+    pub fn rocks_cleared(v: i32, i: u8) -> bool { v >> (8 + i) & 1 == 1 }
+    pub fn catapult_destroyed(v: i32) -> bool { v >> 10 & 1 == 1 }
+    pub fn flag(v: i32) -> u32 { (v >> 21 & 3) as u32 }
+    pub fn score(v: i32) -> u32 { (v >> 24 & 0xff) as u32 }
+}
 pub const COM_WORN: u16 = 1688; // wornitems:wear
+pub const IF_SCOREBOARD: u16 = 11450; // castlewars_scoreboard (rev 377 interface 11333)
+pub const COM_SCOREBOARD_SARA: u16 = 11452; // "Saradomin: N" wins
+pub const COM_SCOREBOARD_ZAM: u16 = 11453;
+pub const COM_SHOP_TITLE: u16 = 3901; // shop_template:com_76 (the exchange opens in the shop frame)
+pub const LOC_SCOREBOARD: u16 = 4484; // castlewars_scoreboard
 
 pub const LOC_SARA_PORTAL: u16 = 4387;
 pub const LOC_ZAM_PORTAL: u16 = 4388;
@@ -112,6 +124,8 @@ pub const ZAM_STAIRS_UP: [(u8, i32, i32, u16); 3] = [(0, 2380, 3127, 4418), (1, 
 pub const FIELD: (i32, i32) = (2400, 3103);
 
 pub fn in_arena(x: i32, z: i32) -> bool { (2368..=2434).contains(&x) && (3072..=3135).contains(&z) }
+/// the tunnels under the arena (square 37,148, not the waiting rooms)
+pub fn in_tunnels(x: i32, z: i32) -> bool { (2368..=2431).contains(&x) && (9472..=9535).contains(&z) && in_waiting(x, z) == 0 }
 pub fn in_lobby(x: i32, z: i32) -> bool { (2435..=2452).contains(&x) && (3076..=3106).contains(&z) }
 /// the waiting rooms under the arena (rev 377): Saradomin's south-west, Zamorak's north-east
 pub fn in_waiting(x: i32, z: i32) -> u8 {
@@ -132,37 +146,36 @@ pub fn in_castle(team: u8, x: i32, z: i32, level: u8) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
 pub enum Flag { #[default] Safe, Taken, Dropped }
 
-/// the game as the overlay shows it
+/// the game as the player sees it: the overlay (its varps), our worn team cloak and where we stand
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct View {
-    /// our team in a game (from the overlay title), 0 = not in a game
+    /// our team in a game (the team cloak we wear, inside the arena or its tunnels), 0 = not in a game
     pub team: u8,
-    /// waiting in the lobby: the side we picked (1, 2, 3 = Guthix)
+    /// the waiting room we stand in (1 Saradomin, 2 Zamorak), 0 = none
     pub waiting: u8,
     pub score: [u32; 2],
     pub flag: [Flag; 2],
+    /// game minutes left in a game; minutes to the next game in a waiting room
     pub minutes: u32,
-}
-
-fn num_after(s: &str, key: &str) -> Option<u32> {
-    let i = s.find(key)? + key.len();
-    s[i..].trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    /// the large doors' health %
+    pub door: [u32; 2],
 }
 
 impl View {
     pub fn read(w: &World) -> View {
-        let t = |c: u16| w.texts.get(&c).map(String::as_str).unwrap_or("");
-        let title = t(COM_TITLE);
         let mut v = View::default();
-        if let Some(rest) = title.strip_prefix("Castle Wars: ") {
-            if let Some(side) = rest.strip_prefix("waiting (") {
-                v.waiting = if side.starts_with("Saradomin") { SARA } else if side.starts_with("Zamorak") { ZAM } else { 3 };
-            } else if rest.starts_with("Saradomin") { v.team = SARA; } else if rest.starts_with("Zamorak") { v.team = ZAM; }
+        let Some((x, z, _)) = w.pos() else { return v };
+        let var = |id: u16| w.varps.get(&id).copied().unwrap_or(0);
+        let (s, zm) = (var(VARP_HUD_SARA), var(VARP_HUD_ZAM));
+        let flag = |f: u32| match f { 1 => Flag::Taken, 2 => Flag::Dropped, _ => Flag::Safe };
+        v.score = [hud::score(s), hud::score(zm)];
+        v.flag = [flag(hud::flag(s)), flag(hud::flag(zm))];
+        v.door = [hud::door(s), hud::door(zm)];
+        v.minutes = var(VARP_HUD_MINS).max(0) as u32;
+        v.waiting = in_waiting(x, z);
+        if in_arena(x, z) || in_tunnels(x, z) {
+            v.team = match my_worn(w, 1) { OBJ_SARA_CLOAK => SARA, OBJ_ZAM_CLOAK => ZAM, _ => 0 };
         }
-        let flag = |s: &str| if s.contains("Taken") { Flag::Taken } else if s.contains("Dropped") { Flag::Dropped } else { Flag::Safe };
-        v.score = [num_after(t(COM_SARA), "Saradomin:").unwrap_or(0), num_after(t(COM_ZAM), "Zamorak:").unwrap_or(0)];
-        v.flag = [flag(t(COM_SARA_FLAG)), flag(t(COM_ZAM_FLAG))];
-        v.minutes = num_after(t(COM_TIME), ":").unwrap_or(0);
         v
     }
     pub fn flag_of(&self, team: u8) -> Flag { self.flag[(team.max(1) - 1) as usize] }
