@@ -63,4 +63,4 @@ for ip in 127.0.0.1 "$TS_IP"; do
         exit 1
     fi
 done
-log "dashboard: http://mvb-desktop:8899/   (map: http://mvb-desktop:8899/?view=map)"
+log "site: http://mvb-desktop:8899/   (dashboard: /spectate, map: /spectate?view=map)"
