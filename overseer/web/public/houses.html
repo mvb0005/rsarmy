@@ -55,6 +55,7 @@
     // the Muster Hall thread of each Work (bots/tools/works.py THREAD)
     const THREAD = { 'blast-furnace': 'build-blast', farming: 'build-farming', slayer: 'build-slayer', 'abyss-essence-pouches': 'build-abyss', 'castle-wars': 'build-castle-wars' };
     let data = null, bots = [], online = new Set(), board = null;
+    const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
     const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
 
     // a cape in the house colour, 8x10 pixels
@@ -136,7 +137,7 @@
                 }).join('') : `<div class="faint">${s.season1 ? esc(s.season1) + ' (no Work yet)' : 'none'}</div>`}
                 ${owes.length ? `<div class="kicker" style="margin-top:12px">Fittings for the other houses</div><div class="owes">${owes.map(({ w, a }) => {
                     const d = w.status?.delivered?.[`${a.house}/${a.item}`] ?? 0;
-                    return `<span class="k" title="${esc(a.aspect)} (${esc(w.spec.title)})"><a href="/works#${esc(w.id)}" style="text-decoration:none"><span class="swatch" style="background:var(--h-${house(w.spec.owner)?.key ?? 'chronicle'})"></span></a> ${esc(a.item.replace(/_/g, ' '))}${a.kind === 'keystone' ? ' <span class="pill gold">keystone</span>' : ''}</span>
+                    return `<span class="k" title="${esc(a.aspect)} (${esc(w.spec.title)})"><a href="/works#${esc(w.id)}" style="text-decoration:none"><span class="swatch" style="background:var(--h-${house(w.spec.owner)?.key ?? 'chronicle'})"></span></a> ${esc(item(a.item))} <span class="faint">for ${esc((w.spec.title ?? w.id).replace(/ \(.*\)$/, '').replace(/^The /, ''))}</span>${a.kind === 'keystone' ? ' <span class="pill gold">keystone</span>' : ''}</span>
                         <div class="meter"><i style="width:${Math.min(100, 100 * d / a.qty)}%;--fill:var(--hcol)"></i></div>
                         <span class="n num">${kfmt(d)} / ${kfmt(a.qty)}</span>`;
                 }).join('')}</div>` : ''}

@@ -12,7 +12,13 @@
 - Requirements: the engine binds `0.0.0.0` (check web and game listeners), and Windows Firewall allows
   inbound 8888 and 43594 (WebSocket game traffic goes over the web port; check). Verify with
   `scripts/check-access.sh` from the MBP. Don't assume it works.
-- **`http://mvb-desktop:8899/`** (no login, `overseer/web`, its own pod): the spectate dashboard, plus a **map view**
+- **`http://mvb-desktop:8899/`** (no login, `overseer/web`, its own pod) is **the army's site**. Every page shares one
+  shell: a nav banner, light and dark themes, and the house cape colours. It has these pages: Spectate (`/`), Map
+  (`/?view=map`), the Muster Board (`/board`), **Houses** (`/houses`: leader, creed, motto, members online/total by job,
+  Works and toll progress), **Works** (`/works`: paid, stage posts, keystones, aspects by kind, the Architect's thread),
+  **Bots** (`/bots`: the roster with filters) and **Incidents** (`/incidents`: triage clusters). JSON from the CRs:
+  `/api/houses`, `/api/works`, `/api/bots` (`overseer/web/kube.mjs`, a read-only ServiceAccount). Page list:
+  `overseer/web/README.md`. The Spectate page is the dashboard, plus a **map view**
   (`?view=map`, `m`) that shows every online bot on the game's world map, coloured by job. The dots follow the
   list's search and filter. Click a dot for that bot's stats, or pick one in the list to centre on it. Deploy it with
   `scripts/spectate-web.sh`, which never restarts the world (see `overseer/web/README.md`). The same dashboard

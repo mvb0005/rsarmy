@@ -34,6 +34,7 @@
         #tri .c { padding: 3px 8px; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; gap: 0 6px; }
         #tri .c:hover { background: rgba(255,255,255,.06); }
         #tri .c .d { grid-column: 1 / -1; opacity: .65; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #tri .c .inc { align-self: start; }
         .inc { font-size: 10px; padding: 0 4px; border-radius: 3px; margin-left: 4px; background: rgba(224,80,80,.18); color: var(--bad); }
         .inc.s1, .inc.s0 { background: rgba(255,200,0,.12); color: var(--warn); }
         .msgs { font-size: 11px; opacity: .8; margin: 2px 0 0; padding-left: 14px; }
@@ -263,7 +264,7 @@
             html, body { height: auto; overflow: visible; }
             body { display: block; }
             #app { display: block; height: auto; padding: 0 16px 16px; }
-            #strip { padding: 6px 0; }
+            #strip { padding: 6px 0; align-items: flex-start; }
             #list { border: 0; }
             #rows { max-height: 40vh; }
             #view { padding: 6px 0; }
