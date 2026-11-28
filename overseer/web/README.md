@@ -47,9 +47,10 @@ Faction CR ids (`falador-charter`) to the board's short keys (`charter`).
 
 ## Local dev
 ```
-cp ../../server/webclient/out/mapview.js public/ && mkdir -p public/client && \
-  cp ../../server/webclient/out/{client.js,ondemandworker.js,tinymidipcm.wasm} public/client/ && \
-  cp ../../server/engine/data/pack/mapview/worldmap.jag public/
+# from the repo root (in a worktree, server/ is the main checkout's: /home/mvb/rsarmy/server)
+cp server/webclient/out/mapview.js overseer/web/public/ && mkdir -p overseer/web/public/client && \
+  cp server/webclient/out/{client.js,ondemandworker.js,tinymidipcm.wasm} overseer/web/public/client/ && \
+  cp server/engine/data/pack/mapview/worldmap.jag overseer/web/public/
 kubectl --context rsarmy proxy --port 18001 &          # the CRs, for /api/*
 PORT=18899 WORLD_URL=http://127.0.0.1:8888 KUBE_API=http://127.0.0.1:18001 \
   BOARD_DB=/tmp/board.db BOARD_TOKEN=localtest node overseer/web/server.mjs

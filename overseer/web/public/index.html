@@ -135,6 +135,7 @@
         #view { grid-area: view; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 6px 4px 4px; }
         #viewbar { display: flex; gap: 8px; align-items: center; padding: 0 2px 4px; color: var(--dim); white-space: nowrap; overflow: hidden; }
         #viewbar button { width: auto; padding: 3px 9px; cursor: pointer; }
+        #viewbar .keys { margin-left: auto; font-size: 11.5px; cursor: help; }
         #viewbar button.on { border-color: var(--accent); color: var(--accent); }
 
         #grid {
@@ -314,6 +315,7 @@
             <button id="triBtn" title="one bot from each of the top 4 incident clusters (bots/tools/triage.py)">triage 4</button>
             <button id="mapBtn" title="every bot on the world map (m)">map</button>
             <span id="viewinfo"></span>
+            <span class="keys faint" title="keys: / search · ↑ ↓ step through the list · m map · 1–4 zoom a pane · Esc back">/ ↑↓ m 1–4 Esc</span>
         </div>
         <div id="grid"></div>
     </main>
