@@ -254,6 +254,7 @@ def main():
     os.makedirs(OUT_RS, exist_ok=True)
     open(os.path.join(OUT_RS, 'farming_gen.rs2'), 'w').write('\n'.join(rs))
     trees_gen(hdr)
+    f2_gen(hdr)
     bots_json()
     print(f'wrote {OUT}: {len(PATCHES)} patches, {len(CROPS)} crops, {len(TREE_PATCHES)} tree patches; {BOTS_JSON}')
 
@@ -275,6 +276,96 @@ TREES = [
     ('yew', 60, 810, 70699, 35, 10, 5315, 5361, 5367, 5373, 6049, 'yew_tree_table', 6016, 10),
     ('magic', 75, 1455, 137683, 48, 12, 5316, 5362, 5368, 5374, 6051, 'magic_tree_table', 5974, 25),
 ]
+
+
+# ---- F2: fruit trees, bushes, hops (farming_f2.rs2). Kinds: 1 fruit tree, 2 bush, 3 hops ----
+FRUIT, BUSH, HOPS = 1, 2, 3
+KIND_NAME = {FRUIT: 'fruit', BUSH: 'bush', HOPS: 'hops'}
+# (patch, kind, site, later base loc, square, gardener later npc). Varps farming_f2_<patch> = 520 + patch.
+F2_PATCHES = [
+    (0, FRUIT, 'gnome_stronghold', 7962, (38, 53), 2343),   # Bolongo
+    (1, FRUIT, 'tree_gnome_village', 7963, (38, 49), 2344), # Gileth
+    (2, FRUIT, 'brimhaven', 7964, (43, 50), 2330),          # Garth
+    (3, FRUIT, 'catherby', 7965, (44, 53), 2331),           # Ellena
+    (4, BUSH, 'champions_guild', 7577, (49, 52), 2335),     # Dreven
+    (5, BUSH, 'rimmington', 7578, (45, 50), 2336),          # Taria
+    (6, BUSH, 'ardougne', 7580, (40, 50), 2338),            # Torrell
+    (7, HOPS, 'yanille', 8173, (40, 48), 2332),             # Selena
+    (8, HOPS, 'entrana', 8174, (43, 52), 2327),             # Francis
+    (9, HOPS, 'lumbridge', 8175, (50, 51), 2333),           # Vasquen
+    (10, HOPS, 'mcgrubors', 8176, (41, 55), 2334),          # Rhonen
+]
+# Crops: (kind, name, level, seeds per patch, plant xp x10, check xp x10, harvest xp x10, 377 base value, ticks, cycle,
+#  seed, product (ours name or later id), payment (ours name or later id or None), payment count,
+#  seedling, watered seedling, sapling (fruit trees only)).
+# Sources: OSRS wiki Fruit_tree_patch + each seed page (Apple_tree_seed: 22 / 1,199.5 / 8.5; the others the same
+# infobox fields), Bush_patch, Hops_patch (levels, seeds, xp, stages, payments). Growth: fruit trees 6 x 160 min,
+# bushes 20-minute stages, hops 10 (Farming_tick).
+F2_CROPS = [
+    (FRUIT, 'apple', 27, 1, 220, 11995, 85, 8, 6, 160, 5283, 'cooking_apple', 5986, 9, 5480, 5488, 5496),
+    (FRUIT, 'banana', 33, 1, 280, 17505, 105, 35, 6, 160, 5284, 'banana', 5386, 4, 5481, 5489, 5497),
+    (FRUIT, 'orange', 39, 1, 355, 24702, 137, 72, 6, 160, 5285, 'orange', 5406, 3, 5482, 5490, 5498),
+    (FRUIT, 'curry', 42, 1, 400, 29069, 150, 99, 6, 160, 5286, 5970, 5416, 5, 5483, 5491, 5499),
+    (FRUIT, 'pineapple', 51, 1, 570, 46057, 215, 136, 6, 160, 5287, 'pineapple', 5982, 10, 5484, 5492, 5500),
+    (FRUIT, 'papaya', 57, 1, 720, 61464, 270, 163, 6, 160, 5288, 5972, 'pineapple', 10, 5485, 5493, 5501),
+    (FRUIT, 'palm', 68, 1, 1105, 101501, 415, 200, 6, 160, 5289, 5974, 5972, 15, 5486, 5494, 5502),
+    (BUSH, 'redberry', 10, 1, 115, 640, 45, 5, 5, 20, 5101, 'redberries', 5478, 4, None, None, None),
+    (BUSH, 'cadavaberry', 22, 1, 180, 1025, 70, 15, 6, 20, 5102, 'cadavaberries', 5968, 3, None, None, None),
+    (BUSH, 'dwellberry', 36, 1, 315, 1775, 120, 26, 7, 20, 5103, 'dwellberries', 5406, 3, None, None, None),
+    (BUSH, 'jangerberry', 48, 1, 505, 2845, 190, 38, 8, 20, 5104, 'jangerberries', 5982, 6, None, None, None),
+    (BUSH, 'whiteberry', 59, 1, 780, 4375, 290, 51, 8, 20, 5105, 'white_berries', None, 0, None, None, None),
+    (BUSH, 'poison ivy', 70, 1, 1200, 6750, 450, 197, 8, 20, 5106, 6018, None, 0, None, None, None),
+    (HOPS, 'barley', 3, 4, 85, 0, 95, 49, 4, 10, 5305, 6006, 6032, 3, None, None, None),
+    (HOPS, 'hammerstone', 4, 4, 90, 0, 100, 4, 4, 10, 5307, 5994, 6010, 1, None, None, None),
+    (HOPS, 'asgarnian', 8, 4, 109, 0, 120, 11, 5, 10, 5308, 5996, 5458, 1, None, None, None),
+    (HOPS, 'jute', 13, 3, 130, 0, 145, 56, 5, 10, 5306, 5931, 6008, 6, None, None, None),
+    (HOPS, 'yanillian', 16, 4, 145, 0, 160, 19, 6, 10, 5309, 5998, 5968, 1, None, None, None),
+    (HOPS, 'krandorian', 21, 4, 175, 0, 195, 28, 7, 10, 5310, 6000, 5478, 3, None, None, None),
+    (HOPS, 'wildblood', 28, 4, 230, 0, 260, 38, 8, 10, 5311, 6002, 6012, 1, None, None, None),
+]
+
+
+def f2_gen(hdr):
+    locs = pack('loc')
+    nm = lambda x: x if isinstance(x, str) else later_name('obj', x)
+    enum = [hdr]
+    for k in (FRUIT, BUSH, HOPS):
+        kids = children(next(p[3] for p in F2_PATCHES if p[1] == k))
+        enum.append(f'[farming_children_{KIND_NAME[k]}]\ninputtype=int\noutputtype=loc\ndefault=null')
+        enum += [f'val={v},{kids[v]}' for v in sorted(kids) if kids[v]]
+        enum += ['', f'[farming_child_ids_{KIND_NAME[k]}]\ninputtype=int\noutputtype=int\ndefault=-1']
+        enum += [f'val={v},{locs[kids[v]]}' for v in sorted(kids) if kids[v]]
+        enum.append('')
+    open(os.path.join(OUT, 'farming_f2_gen.enum'), 'w').write('\n'.join(enum))
+    rows = [hdr]
+    for (pid, k, site, base, sq, gar) in F2_PATCHES:
+        bn = later_name('loc', base)
+        ts = tiles(bn, sq)
+        if not ts:
+            sys.exit(f'F2 patch {pid} ({site}): no {bn} in maps/m{sq[0]}_{sq[1]}.jm2')
+        rows.append(f'[farming_f2_patch_{pid}]\ntable=farming_f2_patch\ndata=patch,{pid}\ndata=kind,{k}\ndata=base,{bn}')
+        rows += [f'data=tile,{lv}_{mx}_{mz}_{x}_{z}' for (lv, mx, mz, x, z) in ts]
+        rows.append(f'data=site,{site}\ndata=gardener,{later_name("npc", gar)}\n')
+    for idx, c in enumerate(F2_CROPS, 1):
+        (k, name, lvl, seeds, pxp, cxp, hxp, base, ticks, cyc, seed, prod, pay, payn, sdl, wsdl, sap) = c
+        rows.append(f'[farming_f2_crop_{idx}]\ntable=farming_f2_crop\ndata=crop,{idx}\ndata=kind,{k}\ndata=name,{name}')
+        rows.append(f'data=level,{lvl}\ndata=seeds,{seeds}\ndata=plantxp,{pxp}\ndata=checkxp,{cxp}\ndata=harvestxp,{hxp}')
+        rows.append(f'data=base,{base}\ndata=ticks,{ticks}\ndata=cycle,{cyc}\ndata=seed,{nm(seed)}\ndata=product,{nm(prod)}')
+        if pay is not None:
+            rows.append(f'data=payment,{nm(pay)},{payn}')
+        if sap:
+            rows.append(f'data=seedling,{nm(sdl)}\ndata=watered,{nm(wsdl)}\ndata=sapling,{nm(sap)}')
+            rows.append(f'data=seedling_n,{nm(sdl)}\ndata=watered_n,{nm(wsdl)}\ndata=sapling_n,{nm(sap)}')
+        rows.append('')
+    open(os.path.join(OUT, 'farming_f2_gen.dbrow'), 'w').write('\n'.join(rows))
+    varps = [hdr] + [f'[farming_f2_{p[0]}]\nscope=perm\nprotect=no\n' for p in F2_PATCHES]
+    open(os.path.join(OUT, 'farming_f2_gen.varp'), 'w').write('\n'.join(varps))
+    rs = [hdr, '[proc,farming_f2_get](int $patch)(int)\nswitch_int ($patch) {']
+    rs += [f'    case {p[0]} : return(%farming_f2_{p[0]});' for p in F2_PATCHES]
+    rs += ['}\nreturn(0);\n', '[proc,farming_f2_set](int $patch, int $s)\nswitch_int ($patch) {']
+    rs += [f'    case {p[0]} : %farming_f2_{p[0]} = $s;' for p in F2_PATCHES]
+    rs.append('}\n')
+    open(os.path.join(OUT_RS, 'farming_f2_gen.rs2'), 'w').write('\n'.join(rs))
 
 
 def trees_gen(hdr):
@@ -437,6 +528,46 @@ def bots_json():
         tput(base + ticks + 2, 'stump', ticks, name)
     for k, v in tshows.items():
         shows[k] = v
+    # F2: fruit trees, bushes, hops, by farming_f2.rs2's farming_f2_value
+    for kind in (FRUIT, BUSH, HOPS):
+        kk = children(next(p[3] for p in F2_PATCHES if p[1] == kind))
+        fs = {}
+        def fput(value, what, stage=None, crop=None):
+            child = kk.get(value)
+            if not child:
+                return
+            e = fs.setdefault(locs[child], {'type': KIND_NAME[kind], 'kind': what, 'stage': stage, 'crops': []})
+            if crop and crop not in e['crops']:
+                e['crops'].append(crop)
+        for w in range(4):
+            fput(w, 'weeds' if w < 3 else 'empty', stage=w)
+        for ci, c in enumerate(F2_CROPS):
+            (k, name, _l, _s, _p, _c, _h, base, ticks, *_r) = c
+            if k != kind:
+                continue
+            for st in range(ticks):
+                fput(base + st, 'growing', st, name)
+                if 0 < st:
+                    if kind == FRUIT:
+                        fput(base + 12 + st, 'diseased', st, name); fput(base + 18 + st, 'dead', st, name)
+                    else:
+                        fput(base + st + (128 if kind == HOPS else 64), 'diseased', st, name)
+                        fput(base + st + (192 if kind == HOPS else 128), 'dead', st, name)
+                if kind == HOPS:
+                    fput(base + st + 64, 'watered', st, name)
+            if kind == FRUIT:
+                fput(base + 26, 'check', ticks, name); fput(base + 25, 'stump', ticks, name)
+                for f in range(7):
+                    fput(base + ticks + f, 'fruit', f, name)
+            elif kind == BUSH:
+                bi = [x[1] for x in F2_CROPS if x[0] == BUSH].index(name)
+                fput(250 + bi, 'check', ticks, name)
+                for f in range(5):
+                    fput(base + ticks + f, 'fruit', f, name)
+            else:
+                fput(base + ticks, 'grown', ticks, name)
+        for k2, v in fs.items():
+            shows.setdefault(k2, v)
     tree_sites = {}
     for (pid, site, base, sq, gar) in TREE_PATCHES:
         (_lv, mx, mz, x, z) = tiles(later_name('loc', base), sq)[0]

@@ -2141,6 +2141,3758 @@
     "limpwurt"
    ]
   },
+  "5035": {
+   "type": "bush",
+   "kind": "weeds",
+   "stage": 0,
+   "crops": []
+  },
+  "5036": {
+   "type": "bush",
+   "kind": "weeds",
+   "stage": 1,
+   "crops": []
+  },
+  "5037": {
+   "type": "bush",
+   "kind": "weeds",
+   "stage": 2,
+   "crops": []
+  },
+  "5038": {
+   "type": "bush",
+   "kind": "empty",
+   "stage": 3,
+   "crops": []
+  },
+  "5039": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5040": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5041": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5042": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5043": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5044": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5045": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5046": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5047": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5048": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5049": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5050": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5051": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5052": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5053": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5054": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5055": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5056": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5057": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5058": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5059": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5060": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5061": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5062": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5063": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5064": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5065": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5066": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 6,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5067": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5068": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5069": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5070": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5071": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5072": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5073": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5074": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5075": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5076": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5077": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5078": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 6,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5079": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 7,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5080": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5081": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5082": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5083": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5084": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5085": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5086": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5087": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5088": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5089": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5090": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5091": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 6,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5092": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 7,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5093": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5094": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5095": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5096": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5097": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5098": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5099": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5100": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5101": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5103": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5104": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5105": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5106": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5107": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5109": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5110": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5111": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5112": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5113": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5114": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 6,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5116": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5117": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5118": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5119": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5120": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5121": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 6,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5122": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 7,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5124": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5125": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5126": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5127": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5128": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5129": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 6,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5130": {
+   "type": "bush",
+   "kind": "diseased",
+   "stage": 7,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5132": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5133": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5134": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5135": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5137": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5138": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5139": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5140": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5141": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5143": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5144": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5145": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5146": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5147": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5148": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 6,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5150": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5151": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5152": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5153": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5154": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5155": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 6,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5156": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 7,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5158": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5159": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5160": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5161": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5162": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5163": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 6,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5164": {
+   "type": "bush",
+   "kind": "dead",
+   "stage": 7,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5166": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5167": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5168": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5169": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5170": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5171": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5172": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 6,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5173": {
+   "type": "bush",
+   "kind": "growing",
+   "stage": 7,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5174": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5175": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5176": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5177": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5178": {
+   "type": "bush",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5195": {
+   "type": "bush",
+   "kind": "check",
+   "stage": 5,
+   "crops": [
+    "redberry"
+   ]
+  },
+  "5196": {
+   "type": "bush",
+   "kind": "check",
+   "stage": 6,
+   "crops": [
+    "cadavaberry"
+   ]
+  },
+  "5197": {
+   "type": "bush",
+   "kind": "check",
+   "stage": 7,
+   "crops": [
+    "dwellberry"
+   ]
+  },
+  "5198": {
+   "type": "bush",
+   "kind": "check",
+   "stage": 8,
+   "crops": [
+    "jangerberry"
+   ]
+  },
+  "5199": {
+   "type": "bush",
+   "kind": "check",
+   "stage": 8,
+   "crops": [
+    "whiteberry"
+   ]
+  },
+  "5200": {
+   "type": "bush",
+   "kind": "check",
+   "stage": 8,
+   "crops": [
+    "poison ivy"
+   ]
+  },
+  "5204": {
+   "type": "fruit",
+   "kind": "weeds",
+   "stage": 0,
+   "crops": []
+  },
+  "5205": {
+   "type": "fruit",
+   "kind": "weeds",
+   "stage": 1,
+   "crops": []
+  },
+  "5206": {
+   "type": "fruit",
+   "kind": "weeds",
+   "stage": 2,
+   "crops": []
+  },
+  "5207": {
+   "type": "fruit",
+   "kind": "empty",
+   "stage": 3,
+   "crops": []
+  },
+  "5208": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5209": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5210": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5211": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5212": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5213": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5214": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5215": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5216": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5217": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5218": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5219": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 5,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5220": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 6,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5221": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5222": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5223": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5224": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5225": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5227": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5228": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5229": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5230": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5231": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5233": {
+   "type": "fruit",
+   "kind": "stump",
+   "stage": 6,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5234": {
+   "type": "fruit",
+   "kind": "check",
+   "stage": 6,
+   "crops": [
+    "apple"
+   ]
+  },
+  "5235": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5236": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5237": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5238": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5239": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5240": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5241": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5242": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5243": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5244": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5245": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5246": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 5,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5247": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 6,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5248": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5249": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5250": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5251": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5252": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5254": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5255": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5256": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5257": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5258": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5260": {
+   "type": "fruit",
+   "kind": "stump",
+   "stage": 6,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5261": {
+   "type": "fruit",
+   "kind": "check",
+   "stage": 6,
+   "crops": [
+    "banana"
+   ]
+  },
+  "5262": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5263": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5264": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5265": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5266": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5267": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5268": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5269": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5270": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5271": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5272": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5273": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 5,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5274": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 6,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5275": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5276": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5277": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5278": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5279": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5281": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5282": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5283": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5284": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5285": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5287": {
+   "type": "fruit",
+   "kind": "stump",
+   "stage": 6,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5288": {
+   "type": "fruit",
+   "kind": "check",
+   "stage": 6,
+   "crops": [
+    "orange"
+   ]
+  },
+  "5289": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5290": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5291": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5292": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5293": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5294": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5295": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5296": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5297": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5298": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5299": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5300": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 5,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5301": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 6,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5302": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5303": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5304": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5305": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5306": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5308": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5309": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5310": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5311": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5312": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5314": {
+   "type": "fruit",
+   "kind": "stump",
+   "stage": 6,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5315": {
+   "type": "fruit",
+   "kind": "check",
+   "stage": 6,
+   "crops": [
+    "curry"
+   ]
+  },
+  "5316": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5317": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5318": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5319": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5320": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5321": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5322": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5323": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5324": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5325": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5326": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5327": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 5,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5328": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 6,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5329": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5330": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5331": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5332": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5333": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5335": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5336": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5337": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5338": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5339": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5341": {
+   "type": "fruit",
+   "kind": "stump",
+   "stage": 6,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5342": {
+   "type": "fruit",
+   "kind": "check",
+   "stage": 6,
+   "crops": [
+    "pineapple"
+   ]
+  },
+  "5343": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5344": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5345": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5346": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5347": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5348": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5349": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5350": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5351": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5352": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5353": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5354": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 5,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5355": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 6,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5356": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5357": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5358": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5359": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5360": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5362": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5363": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5364": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5365": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5366": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5368": {
+   "type": "fruit",
+   "kind": "stump",
+   "stage": 6,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5369": {
+   "type": "fruit",
+   "kind": "check",
+   "stage": 6,
+   "crops": [
+    "papaya"
+   ]
+  },
+  "5370": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5371": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5372": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5373": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5374": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5375": {
+   "type": "fruit",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5376": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 0,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5377": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 1,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5378": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 2,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5379": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 3,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5380": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 4,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5381": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 5,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5382": {
+   "type": "fruit",
+   "kind": "fruit",
+   "stage": 6,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5383": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5384": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5385": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5386": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5387": {
+   "type": "fruit",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5389": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5390": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5391": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5392": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5393": {
+   "type": "fruit",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5395": {
+   "type": "fruit",
+   "kind": "stump",
+   "stage": 6,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5396": {
+   "type": "fruit",
+   "kind": "check",
+   "stage": 6,
+   "crops": [
+    "palm"
+   ]
+  },
+  "5402": {
+   "type": "hops",
+   "kind": "weeds",
+   "stage": 0,
+   "crops": []
+  },
+  "5403": {
+   "type": "hops",
+   "kind": "weeds",
+   "stage": 1,
+   "crops": []
+  },
+  "5404": {
+   "type": "hops",
+   "kind": "weeds",
+   "stage": 2,
+   "crops": []
+  },
+  "5405": {
+   "type": "hops",
+   "kind": "empty",
+   "stage": 3,
+   "crops": []
+  },
+  "5406": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5407": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5408": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5409": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5410": {
+   "type": "hops",
+   "kind": "grown",
+   "stage": 4,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5411": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5412": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5413": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5414": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5415": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5416": {
+   "type": "hops",
+   "kind": "grown",
+   "stage": 5,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5417": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5418": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5419": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5420": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5421": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5422": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5423": {
+   "type": "hops",
+   "kind": "grown",
+   "stage": 6,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5424": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5425": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5426": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5427": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5428": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5429": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5430": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 6,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5431": {
+   "type": "hops",
+   "kind": "grown",
+   "stage": 7,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5432": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5433": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5434": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5435": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5436": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5437": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 5,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5438": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 6,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5439": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 7,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5440": {
+   "type": "hops",
+   "kind": "grown",
+   "stage": 8,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5441": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5442": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5443": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5444": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5445": {
+   "type": "hops",
+   "kind": "grown",
+   "stage": 4,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5446": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 0,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5447": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 1,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5448": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 2,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5449": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 3,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5450": {
+   "type": "hops",
+   "kind": "growing",
+   "stage": 4,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5451": {
+   "type": "hops",
+   "kind": "grown",
+   "stage": 5,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5452": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 0,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5453": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 1,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5454": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 2,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5455": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 3,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5456": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 0,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5457": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 1,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5458": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 2,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5459": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 3,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5460": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 4,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5461": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 0,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5462": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 1,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5463": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 2,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5464": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 3,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5465": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 4,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5466": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 5,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5467": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 0,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5468": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 1,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5469": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 2,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5470": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 3,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5471": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 4,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5472": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 5,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5473": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 6,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5474": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 0,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5475": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 1,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5476": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 2,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5477": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 3,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5478": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 4,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5479": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 5,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5480": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 6,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5481": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 7,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5482": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 0,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5483": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 1,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5484": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 2,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5485": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 3,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5486": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 0,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5487": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 1,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5488": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 2,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5489": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 3,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5490": {
+   "type": "hops",
+   "kind": "watered",
+   "stage": 4,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5491": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5492": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5493": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5494": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5495": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5496": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5497": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5498": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5499": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5500": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5501": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5502": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5503": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5504": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5505": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5506": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5507": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5508": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 6,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5509": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5510": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5511": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5512": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5513": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 5,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5514": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 6,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5515": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 7,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5516": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5517": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5518": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5519": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 1,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5520": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 2,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5521": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 3,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5522": {
+   "type": "hops",
+   "kind": "diseased",
+   "stage": 4,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5523": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5524": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5525": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "hammerstone"
+   ]
+  },
+  "5526": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5527": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5528": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5529": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "asgarnian"
+   ]
+  },
+  "5530": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5531": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5532": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5533": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5534": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "yanillian"
+   ]
+  },
+  "5535": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5536": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5537": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5538": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5539": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5540": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 6,
+   "crops": [
+    "krandorian"
+   ]
+  },
+  "5541": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5542": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5543": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5544": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5545": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 5,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5546": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 6,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5547": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 7,
+   "crops": [
+    "wildblood"
+   ]
+  },
+  "5548": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5549": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5550": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "barley"
+   ]
+  },
+  "5551": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 1,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5552": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 2,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5553": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 3,
+   "crops": [
+    "jute"
+   ]
+  },
+  "5554": {
+   "type": "hops",
+   "kind": "dead",
+   "stage": 4,
+   "crops": [
+    "jute"
+   ]
+  },
   "5559": {
    "type": "tree",
    "kind": "weeds",

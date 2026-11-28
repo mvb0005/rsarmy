@@ -2311,6 +2311,10 @@ def box_locs(imp, mx, mz, box, level, apply, to=None, terrain=False):
                         replaced += 1
                         continue
             out.append(line)
+        # a square whose LOC section is the last one (no NPC/OBJ after it): the rows go at the end
+        if sec == '==== LOC ====':
+            out.extend(f'{r["level"]} {r["x"]} {r["z"]}: ' + loc_tail(r['id'], r['shape'], r['angle'])
+                       for r in rows if r['id'] is not None)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(sort_jm2('\n'.join(out)))
         with open(imp.c.meta_path(f'box_{tmx}_{tmz}_from_{mx}_{mz}_{box[0]}_{box[1]}'), 'w') as f:
