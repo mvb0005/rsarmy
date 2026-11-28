@@ -184,8 +184,12 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - A shift starts inside the window (>= 20 min left) when the Fisher holds no raw fish (right after a fish-desk delivery).
   It keeps `Job::Fisher`; `fleet::think` calls `farm::shift_note` (before the events) and `farm::shift_tick`, and the
   Fisher arm of `fleet::plan` calls `farm::shift_plan`.
+- **Kit (2026-11-28; supply.rs "kits for the combat-shift pilots", doc 11 slice 3):** pilots order house stock on the Steels' book
+  (`farm::kit_tick` → `fighter_tick` `Orderer::Pilot`; ≤ `KIT_ORDERERS` 6 at once, soonest window first); a Smith withdraws banked
+  pieces before smithing (bars only above the toll reserve); the courier delivers only on shift in the pen. `state` → `supply.kit`;
+  logs `SUPPLY kit queue`, `SUPPLY order (shift kit)`, `SUPPLY smith withdraws`, `SHIFT guardian` (once a shift).
 - Way in: food (anchovies, then shrimps: own bank first, else the cooks' food desk, whose owner keeps up to 6 anchovies
-  inside its 20), the nearest bank (junk out, food and own banked kit in: `supply::bank_fetch`), then the recruit pens
+  inside its 20), the nearest bank (junk out, food and the whole banked kit in, one visit: `supply::bank_kit`), then the recruit pens
   (cows/chickens, after the farming Steels; goblins only when full). It fights with `duel::tick`: Attack 5, Defence 5,
   then the lowest; the unarmed buttons when bare-handed. No flee in the pen, no loot, eats below half hp.
 - After the window: unwield the kit, bank it with the leftover food and loot at the nearest bank, then fish.
