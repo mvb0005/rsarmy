@@ -96,8 +96,9 @@ spec:
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
           resources:
-            requests: {cpu: 50m, memory: 64Mi}
-            limits: {memory: 192Mi}
+            # history.mjs keeps every bot's history in memory (players.json): 115 MB RSS once every bot was read
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 256Mi}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

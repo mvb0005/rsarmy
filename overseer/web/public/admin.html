@@ -46,7 +46,7 @@
         const live = m.live ?? {};
         document.getElementById('cards').innerHTML = [
             card('The site', `<span>up</span><span>${age(a.uptimeS)} <span class="faint">since ${esc(new Date(a.started).toLocaleString())}</span></span>
-                <span>memory</span><span>${a.rssMB} MB <span class="faint">(limit 192 MB)</span></span><span>world</span><span>${esc(a.world)}</span>
+                <span>memory</span><span>${a.rssMB} MB <span class="faint">(limit 256 MB)</span></span><span>world</span><span>${esc(a.world)}</span>
                 <span>web-walk paths</span><span>${a.paths?.ageS == null ? '<span class="st warn">▲ none since start</span>' : `${age(a.paths.ageS)} old`}</span>`),
             card('Keys', `<span>configured</span><span>${(a.keys?.roles ?? []).map(r => `<span class="pill">${esc(r)}</span>`).join(' ') || '<span class="st bad">✕ none: read-only</span>'}</span>
                 <span>old key uses</span><span>${a.keys?.legacyUses?.n ?? 0}${a.keys?.legacyUses?.last ? ` <span class="faint">last ${ago(a.keys.legacyUses.last)}</span>` : ''}</span>
