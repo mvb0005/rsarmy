@@ -1121,3 +1121,23 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
 - **`paid`** is the mean over aspects (with a qty) of min(1, delivered/qty); allocation is named Work first, then build
   order; surplus is a gift. Tested live on tw-castle-wars: 5,000 steel notes 5 ticks, three kinds 15 ticks, 700 runes 11 ticks, a
   gift 5 ticks.
+
+## 2026-11-28: a release branch for the server: world-0 runs only what the bots have earned
+**Context:** the user: "Hmm, maybe we need a release branch. I don't want all of our changes to go live just yet because
+the bots haven't earned them." The live world image was built 2026-11-18 from content `432876752`. Content `rsarmy` had
+since gained the teleport tablets, Tele Other and the later-cache proof imports (the Abyss square, a Falador allotment
+with 141 locs), all unearned. Any world deploy, even one for the login-reconnect fix, would have shipped them.
+**Decision:**
+- Each sub-repo gets a **`release`** branch, which is what world-0 runs. It was cut at what was live, plus fixes:
+  engine `4da6c7ca` (= rsarmy: spectate tooling, the flo packer fix, the InternalClient reconnect fix); content
+  `432876752` (= live); webclient `5a12c57` (spectate/map tooling only).
+- The main checkouts `server/{engine,content,webclient}` sit on `release`. `rsarmy` (integration) moves to
+  `wt/<repo>-rsarmy`. `scripts/up.sh` refuses to build unless both checkouts are clean on `release`, and
+  `gen-webwalk.sh` reads them, so the bots' map is the live map.
+- Fixes go to `release` first, then are merged forward into `rsarmy`. A feature merges into `release` only when its Work
+  is Unlocked (toll paid and the user's OK). `rsarmy` is never merged into `release` whole.
+- `pins.lock` gains `<repo>_release=` lines.
+**Proof:** the release source builds (`docker build`, a separate tag) and boots standalone: World ready, 7322 static
+NPCs, the same as live.
+**Not the same as the bot side:** bots run main, with no deploy branches (deploy-from-main, 2026-11-28). The bots'
+code isn't earned; the world's content is.

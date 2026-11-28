@@ -28,7 +28,9 @@ How that's applied:
   current xp or throughput per hour, turned into the stretch item (each aspect's `note` gives the basis). Paying a toll
   therefore means building the new capability first: new routes, quests (Lost City for cosmic, Entrana for law), smelting
   and fletching lines.
-- **A feature unlocks when its toll is paid and its build has shipped.** The deploy waits for the toll.
+- **A feature unlocks when its toll is paid and its build has shipped.** The deploy waits for the toll. Mechanically, the
+  unlock is merging the feature's branch into each sub-repo's `release` and deploying the world (skill `engine-change`
+  §1). Until then it lives on `rsarmy` and its test world only.
 
 ## Rates (measured 2026-11-26, `bots/tools/xph.py --secs 120` over swarm, swarm-wood, swarm-rc)
 | house | item | rate/h | from |

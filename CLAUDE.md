@@ -41,8 +41,10 @@ infra/             Dockerfiles + k8s manifests (kustomize) for the `rsarmy` mini
 scripts/           bootstrap.sh (clone pinned upstream), check-access.sh (MBP reachability)
 pins.lock          Upstream SHAs the workspace was built against
 ```
-`server/**` holds independent upstream git repos and is ignored by the root repo. Do our engine and
-content changes on a branch named `rsarmy` inside each sub-repo, and keep `pins.lock` updated.
+`server/**` holds independent upstream git repos and is ignored by the root repo. In each sub-repo, **`release` is
+what world-0 runs** (the main checkout; `scripts/up.sh` builds only from it), `rsarmy` is integration (`wt/<repo>-rsarmy`),
+and each feature has its own branch. A feature reaches `release` only when the bots have earned it (its Work is Unlocked;
+user, 2026-11-28). Skill `engine-change` has the flow. Keep `pins.lock` updated.
 **Upstream is a source, not a target:** take useful upstream changes (merge or cherry-pick), but never design for
 upstream adoptability. Our `rsarmy` branches may diverge freely. This root repo pushes to the private GitHub repo
 `mvb0005/rsarmy`; the sub-repos' `rsarmy` branches push to private mirrors `mvb0005/rsarmy-<repo>` (plain repos, not forks).

@@ -56,7 +56,14 @@ fi
 
 # ---------- 2. image ----------
 if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
-    log "building rsarmy/engine:dev inside the $PROFILE node"
+    # The live world ships only what the bots have earned: server/{engine,content} must be clean checkouts of `release`
+    # (docs/DEVELOPMENT.md "Release branch"; integration is `rsarmy` in wt/<repo>-rsarmy, features in wt/content-<f>).
+    for r in engine content; do
+        b=$(git -C "server/$r" branch --show-current)
+        [[ "$b" == release ]] || { echo "up.sh: server/$r is on '$b', not 'release'; the world builds only from release" >&2; exit 1; }
+        [[ -z "$(git -C "server/$r" status --porcelain --untracked-files=no)" ]] || { echo "up.sh: server/$r has uncommitted changes" >&2; exit 1; }
+    done
+    log "building rsarmy/engine:dev inside the $PROFILE node (engine $(git -C server/engine rev-parse --short HEAD), content $(git -C server/content rev-parse --short HEAD))"
     before=$( (eval "$(minikube -p "$PROFILE" docker-env --shell bash)"; docker image inspect -f '{{.Id}}' rsarmy/engine:dev 2>/dev/null) || true)
     (
         eval "$(minikube -p "$PROFILE" docker-env --shell bash)"
