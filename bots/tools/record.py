@@ -27,13 +27,16 @@ first use; the login server auto-creates the account with it). Playwright lives 
   python3 -m venv ~/.cache/rsarmy/recorder-venv && ~/.cache/rsarmy/recorder-venv/bin/pip install playwright
   ~/.cache/rsarmy/recorder-venv/bin/playwright install chromium-headless-shell
 This script re-execs itself under that venv when run with the system python.
+In the cluster it runs as the `recorder` Deployment (infra/k8s/ops/recorder.yaml, image infra/docker/recorder.Dockerfile):
+RSARMY_VIDEOS is scratch, RECORD_PRUNE=1 deletes each video once uploaded, and the state file is on the ops-state PVC.
 """
 import argparse, asyncio, base64, datetime, hashlib, json, os, re, secrets, signal, string, subprocess, sys, time
 import urllib.parse, urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 VENV = os.path.expanduser("~/.cache/rsarmy/recorder-venv")
-VIDEOS = os.path.expanduser("~/rsarmy-videos")
+VIDEOS = os.environ.get("RSARMY_VIDEOS") or os.path.expanduser("~/rsarmy-videos")  # in-cluster: scratch (emptyDir)
+PRUNE = os.environ.get("RECORD_PRUNE") == "1"  # in-cluster: delete the mp4 + sidecar once the site has them
 STATE = os.path.expanduser("~/.local/state/rsarmy/recorder.json")
 PASSFILE = os.path.expanduser("~/.config/rsarmy/camera.pass")
 PROFILES = os.path.expanduser("~/.cache/rsarmy/recorder-profile")
@@ -394,6 +397,10 @@ async def shoot(a, scene=None):
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             import site_push
             log("uploaded:", site_push.push_video(out))
+            if PRUNE:
+                for f in (out, side):
+                    os.remove(f)
+                log(f"pruned {out} and its sidecar (RECORD_PRUNE=1: the site holds them)")
         except BaseException as e:
             log(f"upload failed ({e}); retry: bots/tools/site_push.py videos {out}")
     return out

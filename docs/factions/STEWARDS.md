@@ -101,9 +101,11 @@ The verified keystones, the re-sized tolls and the replaced candidates are in do
   - The text comes from templates plus a per-house voice (no LLM). Each post is checked with the council
     validator's proper-noun rule, and a post naming anything outside the canon is printed as REJECTED and not posted.
   - Each event posts once (`posted` in the record). `--fresh` plans now and previews, and never writes.
-- **Cron:** `scripts/steward-run.sh [--apply]` runs `run` and then `post` under flock, like works-sync. It is **not
-  installed**, which is the suspended state. Its header holds the crontab line, at :05 past each ten minutes. Install
-  it after toll-plumbing (the `deliver` `to` field and the `reserve` key) is live.
+- **Cron:** `scripts/steward-run.sh [--apply]` runs `run` and then `post` under flock, like works-sync. Since
+  2026-11-28 it runs in the cluster as the CronJob `steward` (:07 past each ten; docs/K8S.md "Ops jobs"), as a **dry
+  run** (no args, as the host line ran it). Going live is `args: [--apply]` in `infra/k8s/ops/cronjobs.yaml`, after
+  toll-plumbing (the `deliver` `to` field and the `reserve` key) is live. One run now: `scripts/ops.sh run steward`
+  (`scripts/ops.sh run steward --apply` writes). Records and the `posted` book are on the PVC `ops-state`.
 - Tests: `python3 bots/tools/test_steward.py`, `python3 bots/tools/test_works.py`, and `cargo test -p swarm --lib
   architect` (every works.yaml item can be booked).
 

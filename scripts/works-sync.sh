@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Run `works.py sync` on a timer, the way the Muster Board poster runs (host crontab, flock so runs never overlap).
-# Install (the orchestrator, once):
-#   */10 * * * * cd /home/mvb/rsarmy && PATH=/usr/local/bin:/usr/bin:/bin:/home/mvb/.local/bin scripts/works-sync.sh >> /home/mvb/.local/state/rsarmy/works-sync.log 2>&1
+# Run `works.py sync` on a timer (flock so runs never overlap). It runs in the cluster as the CronJob works-sync
+# (infra/k8s/ops/cronjobs.yaml, docs/K8S.md "Ops jobs"; one run now: scripts/ops.sh run works-sync). On the host it
+# still works by hand for dev.
 # Posts stage crossings to the live Muster Board; run `bots/tools/works.py sync --dry-run` first.
 set -euo pipefail
 cd "$(dirname "$0")/.."

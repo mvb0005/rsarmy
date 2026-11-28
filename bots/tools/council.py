@@ -33,7 +33,7 @@ VOICES = {}  # voice -> the leader it speaks for; set in main
 # the council stands outside the Edgeville bank, where the Muster was held (LORE.md). Marks checked walkable by webwalk.
 VENUE = (3094, 3496)
 MARKS = [(3092, 3497), (3094, 3498), (3096, 3497), (3094, 3495), (3092, 3495), (3096, 3495)]
-CHRONICLE = os.path.join(ROOT, "bots", "data", "chronicle.jsonl")
+CHRONICLE = os.environ.get("RSARMY_CHRONICLE") or os.path.join(ROOT, "bots", "data", "chronicle.jsonl")  # site_push.py: merge-only push
 # WordPack (bots/crates/rs-proto/src/chat.rs CHAR_LOOKUP): anything else becomes a space in game
 CHARSET = set(" etaoihnsrdlumwcyfgpbvkxjqz0123456789!?.,:;()-&*\\'@#+=£$%\"[]")
 MAX_LEN = 80

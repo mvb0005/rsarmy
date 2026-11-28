@@ -1,0 +1,15 @@
+# The ops jobs and the recorder (docs/K8S.md "Ops jobs"). Applied by scripts/ops.sh apply, not by up.sh (like the
+# swarm and the test worlds): the images are built separately (scripts/ops.sh image) and the Secrets come from the
+# host's files (scripts/ops.sh secrets), never from git.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rsarmy
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: rsarmy
+    includeSelectors: false
+resources:
+  - rbac.yaml
+  - state.yaml
+  - cronjobs.yaml
+  - recorder.yaml

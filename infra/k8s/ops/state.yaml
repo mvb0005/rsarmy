@@ -1,0 +1,11 @@
+# The ops jobs' state, what was ~/.local/state/rsarmy on the host: works' architect-stamps.json, the steward records
+# (steward-<house>.json, its `posted` book), recorder.json, chronicle.jsonl (seed: the repo's), the posters' logs.
+# Mounted at /home/ops/.local/state/rsarmy, so the tools' ~/.local/state/rsarmy paths hold unchanged. One node, so
+# ReadWriteOnce is shared by the CronJob pods and the recorder. Seeded from the host by `scripts/ops.sh seed`.
+# The keys (what was ~/.config/rsarmy) are the Secret ops-keys (`scripts/ops.sh secrets`), never committed.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: ops-state}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}

@@ -1,0 +1,43 @@
+# The scene recorder (bots/tools/record.py watch; skill `record`) as a pod. It replaced the host systemd unit (ADR
+# "Scene recorder runs in the cluster", 2026-11-28). It polls the swarm pods' control files (`scripts/swarm.sh ctl`, no
+# argument = read), and shoots each new scene with headless Chromium on world-0's in-cluster web port. Each video goes to
+# scratch (an emptyDir), is uploaded to the site's Scenes page (the spectate-web-media PVC), then pruned
+# (RECORD_PRUNE=1). State (recorder.json) is on the ops-state PVC; the camera password is the Secret ops-keys.
+# One replica, Recreate: there is one camera account. Image: infra/docker/recorder.Dockerfile (scripts/ops.sh image).
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: recorder, labels: {app.kubernetes.io/component: ops}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: recorder}}
+  template:
+    metadata: {labels: {app: recorder, app.kubernetes.io/component: ops}}
+    spec:
+      serviceAccountName: ops
+      enableServiceLinks: false
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+      # a running shoot logs the camera out on SIGTERM; a 10-minute scene can't finish in any grace period
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: recorder
+          image: rsarmy/recorder:dev
+          imagePullPolicy: IfNotPresent
+          args: [watch, --world, "http://world-0.world.rsarmy.svc:8888"]
+          env:
+            - {name: SITE_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+            - {name: BOARD_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+            - {name: RSARMY_VIDEOS, value: /scratch}
+            - {name: RECORD_PRUNE, value: "1"}
+          # Chromium + the webclient + ffmpeg's transcode at the end (measured 2026-11-28, docs/K8S.md "Ops jobs")
+          resources: {requests: {cpu: 500m, memory: 768Mi}, limits: {cpu: "2", memory: 2Gi}}
+          volumeMounts:
+            - {name: state, mountPath: /home/ops/.local/state/rsarmy}
+            - {name: keys, mountPath: /home/ops/.config/rsarmy, readOnly: true}
+            - {name: scratch, mountPath: /scratch}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - {name: state, persistentVolumeClaim: {claimName: ops-state}}
+        - {name: keys, secret: {secretName: ops-keys, defaultMode: 0440}}
+        - {name: scratch, emptyDir: {sizeLimit: 4Gi}}
+        - {name: shm, emptyDir: {medium: Memory, sizeLimit: 512Mi}}
