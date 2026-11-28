@@ -602,7 +602,10 @@ pub const WAIT_MINUTES: u32 = 2;
 pub const TICKET_MINUTES: u32 = 15;
 /// the Ring of Duelling (8 charges down to 1): rubbed from the inventory, it is the way to the lobby and back
 pub const RINGS: [u16; 8] = [2552, 2554, 2556, 2558, 2560, 2562, 2564, 2566];
-pub fn ring_held(w: &World) -> bool { RINGS.iter().any(|r| w.inv.count(*r) > 0) }
+/// a trip rubs it twice (to the lobby, and back to the Duel Arena: the lobby has no way out on foot), so it needs a ring
+/// with 2 charges or more in the inventory (a worn ring can't be rubbed in 274: opheld4)
+pub const TRIP_RINGS: [u16; 7] = [2552, 2554, 2556, 2558, 2560, 2562, 2564];
+pub fn ring_held(w: &World) -> bool { TRIP_RINGS.iter().any(|r| w.inv.count(*r) > 0) }
 
 pub fn parse_control(v: &serde_json::Value) -> Vec<TripEntry> {
     v.as_array().map(|a| a.iter().filter_map(|e| match e {
@@ -692,7 +695,7 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
             if !ring_held(w) {
                 if t.sworn || t.ring_tried {
                     let why = if t.sworn { "a sworn Unbanked can't fetch one from a bank" } else { "none in its bank" };
-                    let line = format!("CASTLEWARS SKIP: no Ring of Duelling ({why}); the lobby can't be reached on foot");
+                    let line = format!("CASTLEWARS SKIP: no Ring of Duelling with 2 charges ({why}); the lobby can't be reached on foot, nor left");
                     // back to the job first if the bank trip took it away
                     if t.ring_tried && (level != t.home.0 || w.dist(t.home.1, t.home.2) > 3) { event(line); t.stage = Stage::Home; return true; }
                     let t = t.clone();
@@ -702,7 +705,8 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
                 t.ring_tried = true;
                 let b = crate::chatmarket::bank_booth(crate::chatmarket::nearest_bank_to(t.home.1, t.home.2));
                 // one ring, the least-charged first (a full ring is worth more banked)
-                let ops: Vec<BankOp> = RINGS.iter().rev().map(|r| BankOp::WithdrawOne(*r)).collect();
+                // banks are per account, so any booth reaches the ring wherever the job banked it
+                let ops: Vec<BankOp> = TRIP_RINGS.iter().rev().map(|r| BankOp::WithdrawOne(*r)).collect();
                 event(format!("CASTLEWARS: no Ring of Duelling held: to the bank at ({},{}) for one", b.1, b.2));
                 exec.set(vec![Action::Travel(Goal::near(0, b.1, b.2, 3)), Action::BankOps { booth: b, ops, timeout: 60 }]);
                 let _ = exec.tick(w, out);

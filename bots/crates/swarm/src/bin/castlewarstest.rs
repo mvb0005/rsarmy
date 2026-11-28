@@ -536,6 +536,9 @@ async fn full_game(ep: &Endpoint, prefix: &str, n: usize) -> Result<()> {
     let mut last_log = Instant::now();
     let mut final_line = String::new();
     let mut doing: Vec<String> = vec![String::new(); total];
+    // how long each team's flag stays Taken (the stall bound) and the longest seen
+    let mut taken_since: [Option<Instant>; 2] = [None, None];
+    let mut taken_max = [0u64; 2];
     let mut seen_state = 0u64;
     loop {
         anyhow::ensure!(start.elapsed() < Duration::from_secs(40 * 60), "FAIL: the game didn't finish in 40 minutes");
@@ -553,8 +556,22 @@ async fn full_game(ep: &Endpoint, prefix: &str, n: usize) -> Result<()> {
         let playing = b.iter().filter(|x| x.view().team != 0).count();
         // everyone in a waiting room: the controller's own 2-minute countdown starts the game (no cheat)
         if !started && waiting == total { println!("all {total} waiting ({} Saradomin, {} Zamorak)", b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::SARA).count(), b.iter().filter(|x| cw::in_waiting(x.pos().0, x.pos().1) == cw::ZAM).count()); started = true; }
+        {
+            let v = b.iter().map(|x| x.view()).find(|v| v.team != 0).unwrap_or_default();
+            for t in 0..2 {
+                if v.flag[t] == cw::Flag::Taken { let s0 = *taken_since[t].get_or_insert_with(Instant::now); taken_max[t] = taken_max[t].max(s0.elapsed().as_secs()); } else { taken_since[t] = None; }
+            }
+        }
         if last_log.elapsed() > Duration::from_secs(30) {
             last_log = Instant::now();
+            // every standard carrier: ours (where it is, what its brain does) and any other a bot sees (pid, name)
+            for (i, x) in b.iter().enumerate() {
+                let c = cw::my_standard(&x.w);
+                if c != 0 { println!("    CARRIER {} ({:?}) holds the {} standard at {:?} hp {} doing {:?}", x.name, brains[i].role, if c == cw::SARA { "Saradomin" } else { "Zamorak" }, x.pos(), x.hp(), doing[i]); }
+            }
+            let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
+            for x in b.iter() { for p in x.w.others.order.iter() { if cw::standard_of(&x.w, *p) != 0 { *seen.entry(format!("pid {p} {:?}", x.w.others.names.get(p))).or_default() += 1; } } }
+            if !seen.is_empty() { println!("    carriers in view: {seen:?}"); }
             // the raw overlay varps of two bots (one a side), and the controller's own view
             for x in b.iter().take(2) {
                 let var = |id: u16| x.w.varps.get(&id).copied().unwrap_or(0);
@@ -578,6 +595,7 @@ async fn full_game(ep: &Endpoint, prefix: &str, n: usize) -> Result<()> {
         let row: Vec<String> = got.iter().filter(|g| g.2 == team).map(|g| format!("{} {}", g.0, g.1)).collect();
         println!("  {} tickets: {}", if team == cw::SARA { "Saradomin" } else { "Zamorak" }, row.join(", "));
     }
+    println!("longest Taken: Saradomin's {} s, Zamorak's {} s", taken_max[0], taken_max[1]);
     println!("captures by bots: {}; deaths seen: {}", brains.iter().map(|b| b.captures).sum::<u32>(), b.iter().map(|x| x.w.recent.iter().filter(|(_, m)| m.contains("you are dead")).count()).sum::<usize>());
     for x in b.iter_mut() { x.ss.out.logout(); x.ss.flush().await?; }
     Ok(())
