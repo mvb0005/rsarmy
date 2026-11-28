@@ -178,7 +178,10 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
   - the giants loot runner is drafted from the online `iron-oath` Hide Runners (Coral, Tuff), keeping one at the cows;
   - a Charter runner (Bo Chandl) hands the pen over once its pack is empty and goes back to site work;
   - it needs the kube view's `rsarmy.dev/faction` labels: with no labels, nothing changes;
-  - the bones Bo Chandl already banked need a one-off handover (Bo → the Oath steward, `bank: "edgeville"`, obj 532, noted).
+  - On 2026-11-28 Coral and Tuff were not online: their Bot status was last seen 7–8 days earlier, and they are not in swarm-0's
+    live list. So the swap won't fire, and Bo Chandl keeps the pen. Until an Oath Hide Runner is online, the planner must move
+    Bo's banked big bones to the Oath steward with a **recurring** handover: Bo → steward, `bank: "edgeville"`, obj 532,
+    noted, a new tag each run. Do this before any Oath delivery, or the bones count as Charter gifts.
 - **The Architect** banks between turns once fewer than 4 slots are free. Its PM work claims persist in
   `.tui/architect-claims.json`. `works.py sync` merges every swarm pod's `.tui/architect-tally.jsonl`, deduped by row
   content, so moving the `architect` group keeps the rows.

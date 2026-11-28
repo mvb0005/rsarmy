@@ -2833,7 +2833,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
       // a fish-desk window nobody owns (a hot reload reset the desk's partner mid-trade, 2026-11-19: 10 bots sat 20 s): close it at 5 s
       // (a pantry trade is desk.rs's, with its own timeouts: never an orphan)
       let pantry_bot = { let s = sh.lock(); desk_site_of(&s, name).is_some_and(crate::pantry::is_pantry) };
-      let orphan = !pantry_bot && match m.job {
+      // (a delivery or hand-over owns its window: deliver.rs / handover.rs)
+      let orphan = !pantry_bot && !crate::deliver::busy(name) && !crate::handover::busy(name) && match m.job {
         // only a fisher holding raw fish is at the fish desk; empty-handed it is paid at the treasury (coin_out), not orphaned (2026-11-21)
         Job::Fisher => { let s = sh.lock(); serving(&s, name).is_none()
             // a full fisher paid at the treasury (coin_out/coin_in) still holds raw fish: that window is the desk's, not an orphan (Ike Fisher, 2026-11-21)
