@@ -80,6 +80,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
     let mut chop_since: Option<Instant> = None;
     let mut emptied = false;
+    let mut had_items = false;
     let mut kit_told = false;
     let mut nest_seen: Vec<String> = vec![];
     let mut regive = 0;
@@ -96,7 +97,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     // minutes the harness aged the patches since the last run (a disease waits for a crop past its first stage)
     let mut aged: i64 = 0;
     let t0 = Instant::now();
-    let keep: Vec<u16> = vec![1351, swarm::ids::COINS];
+    let keep: Vec<u16> = vec![1351, 1359, swarm::ids::COINS];
     let mut g = Gather { task: "wc", source: Source::Locs { locs: trees.to_vec(), per: 2, home: None }, full: Full::Drop { keep: keep.iter().copied().chain(d.kit()).collect(), process: None } };
     // a tree the bot "can't reach" (behind the farm's fences) is dropped from its list
     let mut unreachable: Vec<(i32, i32)> = vec![];
@@ -123,12 +124,14 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
         }
         // the tutorial's starter pack out first: with it, the setup's gives overflowed the pack under --kit --trees and
         // the flower and herb seeds never arrived (only potatoes were planted)
-        if !emptied && w.inv.slots.len() == 28 {
+        if !emptied {
             // one drop per think (the server takes one inventory op a tick), until the pack is empty
             if Instant::now() < next { continue; }
             match w.inv.slots.iter().enumerate().find_map(|(i, s)| s.map(|(o, _)| (i, o))) {
-                Some((i, o)) => { ss.out.drop_slot(o, i); ss.flush().await?; next = Instant::now() + Duration::from_millis(700); }
-                None => { emptied = true; next = Instant::now(); }
+                Some((i, o)) => { had_items = true; ss.out.drop_slot(o, i); ss.flush().await?; next = Instant::now() + Duration::from_millis(700); }
+                // (the starter pack arrives a moment after login: an empty pack counts only after it had something in it)
+                None if had_items || t0.elapsed() > Duration::from_secs(20) => { emptied = true; next = Instant::now(); }
+                None => {}
             }
             continue;
         }
@@ -144,7 +147,9 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                 if it.next() != Some("give") { return None; }
                 let (nm, n) = (it.next()?, it.next()?.parse::<u32>().ok()?);
                 let id = match nm { "obj377_5318" => d.crop("potato")?.seed, "obj377_5096" => d.crop("marigold")?.seed, "obj377_5291" => d.crop("guam")?.seed,
-                    "obj377_6032" => d.objs.compost, "obj377_6036" => d.objs.cure, _ => return None };
+                    "obj377_6032" => d.objs.compost, "obj377_6036" => d.objs.cure, "rune_axe" => 1359, "bronze_axe" => 1351,
+                    "obj377_5350" => d.pot, "obj377_5325" => d.objs.trowel, "obj377_5341" => d.objs.rake, "obj377_5340" => d.objs.cans[8],
+                    "obj377_5370" => d.trees[0].sapling, "obj377_5329" => d.objs.secateurs, _ => return None };
                 Some((c.clone(), id, n))
             }).collect();
             let lost: Vec<String> = want.iter().filter(|(_, id, n)| w.inv.count(*id) < (*n).min(1)).map(|(c, _, _)| c.clone()).collect();
