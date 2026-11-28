@@ -5,7 +5,7 @@ member with ::spectate, and records the game canvas to MP4 (H.264). No server ch
 existing staff commands (::tele, ::setvis, ::spectate).
 
   record.py shoot --world URL (--at x,z[,level] | --follow NAME | both) [--from now|UNIX|+S] --to UNIX|+S
-                  [--size 1280x720] [--crop full|viewport] [--pitch-ms 450] [--out PATH] [--scene FILE]
+                  [--size 1280x720] [--crop scene|viewport|full] [--pitch-ms 450] [--out PATH] [--scene FILE]
       --at alone: tele the camera to the tile (its own avatar is in the middle of the shot; ::setvis 2 hides it from
       everyone else on a production world). --follow alone: ::spectate NAME (the camera is invisible and sees what
       NAME's client sees). Both: stand at the mark, and switch to ::spectate NAME once NAME is within 10 tiles of it.
@@ -38,7 +38,11 @@ PASSFILE = os.path.expanduser("~/.config/rsarmy/camera.pass")
 PROFILES = os.path.expanduser("~/.cache/rsarmy/recorder-profile")
 PODS = ["swarm", "swarm-rc", "swarm-wood"]
 W, H = 765, 503  # the client canvas
-CROPS = {"full": (0, 0, W, H), "viewport": (4, 4, 512, 334)}  # viewport = the 3D view without the chrome
+# scene (default) = the 3D view + the chatbox: the client has no way to hide its chrome, and the client clips overhead
+# text at the viewport edge (an 80-character line spoken off-centre is cut), so the chatbox is where a line stays for the
+# whole scene. It too cuts a line's tail past ~470 px (an 80-character line after "Actor Cy: " lost 11 characters,
+# 2026-11-28). viewport = the 3D view only; full = the whole client (sidebar and minimap too).
+CROPS = {"viewport": (4, 4, 512, 334), "scene": (0, 0, 519, 462), "full": (0, 0, W, H)}
 FPS = 30
 BITRATE = 8_000_000  # Chrome's default blurs the chat font
 NEAR = 10  # scene.rs VIEW: a cast member this close to the mark is "at the council"
@@ -467,7 +471,7 @@ def watch(a):
                 json.dump(sc, f)
             cmd = [sys.executable, os.path.abspath(__file__), "shoot", "--world", a.world, "--at", "{},{},{}".format(*at),
                    "--from", str(int(max(t0, now))), "--to", str(int(t1)), "--id", sid,
-                   "--scene", scene_file, "--out", out, "--account", a.account] + (["--follow", follow] if follow else [])
+                   "--scene", scene_file, "--out", out, "--account", a.account, "--crop", a.crop] + (["--follow", follow] if follow else [])
             logf = open(out[:-4] + ".log", "a")
             running[sid] = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
             state["scenes"][sid] = {"status": "shooting", "pid": running[sid].pid, "out": out, "from": int(t0),
@@ -548,7 +552,7 @@ def main():
     s.add_argument("--from", dest="start", default="now")
     s.add_argument("--to", required=True)
     s.add_argument("--size", default="1280x720")
-    s.add_argument("--crop", choices=sorted(CROPS), default="full")
+    s.add_argument("--crop", choices=sorted(CROPS), default="scene")
     s.add_argument("--pitch-ms", type=int, default=450)
     s.add_argument("--out")
     s.add_argument("--id")
@@ -564,6 +568,7 @@ def main():
     w.add_argument("--lead", type=float, default=30, help="start this long after gather_at (the cast is walking in)")
     w.add_argument("--tail", type=float, default=15, help="keep rolling this long after end_at")
     w.add_argument("--account", default="Camera One")
+    w.add_argument("--crop", choices=sorted(CROPS), default="scene")
     r = sub.add_parser("prep")
     r.add_argument("--world", default="http://localhost:8888")
     r.add_argument("--account", default="Camera One")

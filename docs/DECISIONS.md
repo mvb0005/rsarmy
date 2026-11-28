@@ -1139,6 +1139,10 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
   speaker's lines, both overhead and in the chatbox, in the first tw test. The cost is that the camera's own avatar
   stands in the middle of the shot. Fixing that needs either a server change (send the CHAT mask to spectated players'
   watchers) or a client change, and both need the user's OK.
+- **The default crop is `scene` (the 3D view plus the chatbox), not the bare viewport the spec names.** The client clips
+  overhead text at the viewport edge: an 80-character line spoken 4 tiles off-centre was cut in the tw test. Only the
+  chatbox keeps a line readable after its 3 s overhead text. The chatbox also cuts past about 470 px (11 characters of
+  an 80-character line were lost), so video scripts read best at about 65 characters. `--crop viewport` remains available.
 - **Camera One is staff 3 on world-0**, not 2. A new account's tutorial chat panel covers the chatbox. The recorder
   skips the tutorial the way the bots do (`::setvar tutorial 1000`), and that command needs admin.
 - **Login is driven blind by the oracle.** It clicks "Existing User" until the username prompt's yellow text shows,

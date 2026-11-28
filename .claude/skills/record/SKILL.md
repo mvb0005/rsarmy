@@ -16,8 +16,10 @@ python3 -m venv ~/.cache/rsarmy/recorder-venv && ~/.cache/rsarmy/recorder-venv/b
 ```
 - **Camera account:** `Camera One`, password in `~/.config/rsarmy/camera.pass` (made on first use). On world-0 it needs
   **staff 3** (skill `rsarmy-db`), so it can skip the tutorial with `::setvar`. A new account's tutorial panel covers
-  the chatbox. The login server creates the account on the first login, so the order is: one shoot (it fails on
-  Tutorial Island and says so), then the UPDATE, then shoot again.
+  the chatbox. The login server creates the account on the first login. So run `bots/tools/record.py prep` first. It
+  stops on Tutorial Island and says so. Then run the UPDATE, then `prep` again. The second run skips the tutorial,
+  parks the camera at the Edgeville council spot and logs out. Verify with
+  `curl -s localhost:8888/spectate/player?name=Camera%20One`: it should return 404 (offline).
 
 ## Shoot one
 ```bash
@@ -27,6 +29,9 @@ bots/tools/record.py shoot --world http://localhost:8888 --follow "Ada Smith" --
 - `--at x,z[,level]` uses world tiles, which the tool converts for `::tele`. `--from` and `--to` accept a unix time,
   `now`, or `+seconds`. A `+` value for `--to` counts from when the camera starts rolling.
 - With a future `--from`, it logs in 75 s early. A cold login is about 10–30 s.
+- `--crop scene` (the default) is the 3D view plus the chatbox. `viewport` is the 3D view only, and `full` is the
+  whole client. Overhead text is clipped at the viewport edge, and the chatbox cuts lines past about 470 px. Keep
+  video scripts to about 65 characters a line.
 - **Don't `--follow` someone who speaks.** The engine never sends a player its own public chat, so the spectated
   player's lines are missing from the video, both overhead and in the chatbox (seen 2026-11-28). `--at` shows
   everyone's lines, but the camera's own avatar is in the middle of the shot.

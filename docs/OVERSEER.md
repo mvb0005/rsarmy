@@ -71,15 +71,26 @@ online, plus the position). It never reads pixels to find out where it is.
   first use; the login server auto-creates the account). On world-0 it needs **staff 3**, because a new account starts
   on Tutorial Island and the tutorial's chat panel covers the chatbox. The recorder skips the tutorial the way the bots
   do (`::setvar tutorial 1000`, staff 3), leaves the island and relogs once. After that, 2 would be enough for
-  `::tele`, `::setvis` and `::spectate`. On tw-* worlds every login is staff 4.
+  `::tele`, `::setvis` and `::spectate`. On tw-* worlds every login is staff 4. The one-time setup is
+  `record.py prep`: run it once (this creates the account, then stops on the island), set staff 3 (`rsarmy-db`), and
+  run it again. It skips the tutorial, parks the camera at the Edgeville council spot, and logs out.
 - **Positioning:** `--at x,z[,level]` uses `::tele` (the level,mx,mz,lx,lz form) and then `::setvis 2` (production only),
   so others don't see the camera. The camera's own avatar is still in the middle of its view. `--follow NAME` uses
-  `::spectate NAME`: the camera is hidden and the view is NAME's own client, including the chatbox. With both flags it
-  stands at the mark and switches to `::spectate` once NAME is within 10 tiles of it. If NAME logs out
-  (`onTargetLost`), it re-follows when NAME comes back.
+  `::spectate NAME`: the camera is hidden and the view is NAME's own client. With both flags it stands at the mark and
+  switches to `::spectate` once NAME is within 10 tiles of it. If NAME logs out (`onTargetLost`), it re-follows when
+  NAME comes back.
+  - **A spectated player's own lines are missing.** The engine never sends a player its own public chat
+    (`rsbuf/info.ts` drops the CHAT mask for the local player; the client echoes it locally), so they appear neither
+    overhead nor in the chatbox. `watch` therefore follows only a cast member who has no lines. Otherwise it just
+    stands at the mark.
 - **Camera:** the client has no zoom. ArrowUp is held for `--pitch-ms` (default 450 ms, about pitch 290 of 128–383),
-  which gives a high three-quarter view. The client has no way to hide its chrome, so the default `--crop full` keeps
-  the chatbox: it holds every script line, while overhead text lasts about 3 s. `--crop viewport` gives the bare 3D view.
+  which gives a high three-quarter view. The client can't hide its chrome.
+  - The default `--crop scene` keeps the 3D view and the chatbox, and drops the sidebar and minimap.
+  - Overhead text lasts about 3 s and is clipped at the viewport edge, so an 80-character line spoken off-centre is
+    cut. The chatbox keeps every line for the whole scene, but it also cuts a line past about 470 px. With an
+    8-character name, the last 11 characters of an 80-character line were lost. **For video, keep lines to about
+    65 characters** (an estimate for a 12-character name; the scene validator allows 80).
+  - `--crop viewport` gives the bare 3D view, and `--crop full` the whole client.
 - **Capture:** `canvas.captureStream(30)` feeds MediaRecorder (VP9 at 8 Mbps, because Chrome's default bitrate blurs the
   chat font). It records the canvas's own 765×503 pixels, independent of the page's scaling, and streams 1 s chunks to
   disk. ffmpeg then does a lanczos scale and pads to `--size` (default 1280×720), as H.264 CRF 18, yuv420p, faststart.
@@ -90,7 +101,7 @@ online, plus the position). It never reads pixels to find out where it is.
   read-only) and shoots every new `scene` once:
   - from `gather_at + 30 s` to `end_at + 15 s`;
   - at the centroid of the cast marks that aren't `remote`;
-  - following the attending cast member nearest that centroid.
+  - following the silent attending cast member nearest that centroid, if there is one.
 
   A scene that has already ended is marked `missed`. A failed shoot gets one retry while the scene is still running.
   State is kept in `~/.local/state/rsarmy/recorder.json`. **Remote voices** (scene `remote`, e.g. Runelord at the
