@@ -44,6 +44,11 @@ const SARAH_SLOT: [(&str, usize); 5] = [("rake", 0), ("dibber", 1), ("spade", 3)
 pub const KIT_COINS: u32 = 6 + 6 + 3 + 8 + 10;
 /// pickpocket until this many seeds of the crop a patch would take are held (two plantings)
 const SEED_TARGET: u32 = 2;
+/// While its crops grow, a Woodcutter chops within this many tiles of the site's leprechaun: the patches stay in its
+/// view (the build area's active zones reach at least 24 tiles; the patches lie within 8 of the leprechaun), so a
+/// disease is seen at the growth tick that brings it and cured before the next one kills the crop (Disease_(Farming)).
+/// Design call (third shift): watch the crops rather than schedule check visits.
+pub const WATCH_RADIUS: i32 = 16;
 /// coins for one plant cure at Sarah's (its value is 40)
 pub const CURE_COINS: u32 = 50;
 /// minutes before a skipped run is tried again

@@ -19,12 +19,13 @@ use swarm::task::gather::{self, Full, Gather, Source};
 use swarm::world::{Region, World};
 use tokio::io::AsyncReadExt;
 
-/// the Falador trees the test Woodcutters chop (fleet-sites.json trees_normal within 30 tiles of the leprechaun)
+/// the Falador trees the test Woodcutters chop: fleet-sites.json trees_normal within view of the patches
+/// (farming::WATCH_RADIUS of the leprechaun: a disease is seen at its tick and cured before the next)
 fn trees(root: &str, at: [i32; 2]) -> Result<Vec<(u16, i32, i32)>> {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{root}/data/fleet-sites.json"))?)?;
     let s = v["sites"].as_array().context("sites")?.iter().find(|s| s["name"] == "trees_normal").context("trees_normal")?;
     Ok(s["locs"].as_array().unwrap().iter().map(|l| (l[0].as_u64().unwrap() as u16, l[1].as_i64().unwrap() as i32, l[2].as_i64().unwrap() as i32))
-        .filter(|l| (l.1 - at[0]).abs().max((l.2 - at[1]).abs()) <= 30).collect())
+        .filter(|l| (l.1 - at[0]).abs().max((l.2 - at[1]).abs()) <= farming::WATCH_RADIUS).collect())
 }
 
 fn wall_min() -> i64 { (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 60) as i64 }
