@@ -46,10 +46,26 @@ pub struct Others {
     /// combat level from the APPEARANCE block
     #[serde(skip)]
     pub combat: HashMap<u16, u8>,
+    /// the npc a transmogrified player is drawn as (APPEARANCE 0xFFFF + npc id; a Castle Wars god's portal), else absent
+    #[serde(skip)]
+    pub npc: HashMap<u16, u16>,
 }
 
 /// worn obj ids by slot from an APPEARANCE block body (server: Player.generateAppearance): gender, headicons, then per
 /// slot 0 (empty), or a u16: 0x200 + obj id, or an idk; a transmogrified player sends 0xFFFF + npc id and stops
+/// the npc id of a transmogrified player's APPEARANCE block (0xFFFF then the npc id, in the first worn slot)
+pub fn appearance_npc(a: &[u8]) -> Option<u16> {
+    let mut p = 2;
+    for _ in 0..12 {
+        let &hi = a.get(p)?;
+        if hi == 0 { p += 1; continue; }
+        let v = ((hi as u16) << 8) | *a.get(p + 1)? as u16;
+        if v == 0xFFFF { return Some(((*a.get(p + 2)? as u16) << 8) | *a.get(p + 3)? as u16); }
+        p += 2;
+    }
+    None
+}
+
 pub fn appearance_worn(a: &[u8]) -> [u16; 12] {
     let mut out = [0u16; 12];
     let mut p = 2;
@@ -139,6 +155,7 @@ impl Others {
                     self.combat.insert(pid, a[n - 3]);
                 }
                 self.worn.insert(pid, appearance_worn(a));
+                match appearance_npc(a) { Some(n) => { self.npc.insert(pid, n); } None => { self.npc.remove(&pid); } }
                 p += 1 + n;
             }
             let mut skip = 0;

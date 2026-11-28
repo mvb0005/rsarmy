@@ -90,6 +90,11 @@ pub const OBJ_BUCKET_WATER: u16 = 1929;
 pub const OBJ_COINS: u16 = 995;
 
 pub const NPC_LANTHUS: u16 = 1360;
+/// a god's portal turns a player wearing another god's items into one of these until the game starts ([OSW])
+pub const NPC_SHEEP: u16 = 1365; // npc377_1529
+pub const NPC_RABBIT: u16 = 1366; // npc377_1530
+pub const NPC_IMP: u16 = 1367; // npc377_1531
+pub const OBJ_UNHOLY_SYMBOL: u16 = 1724; // blessedsnake (Zamorak)
 pub const NPC_BARRICADE_SARA: u16 = 1361;
 pub const NPC_BARRICADE_ZAM: u16 = 1363;
 pub const NPC_BARRICADE_SARA_BURNING: u16 = 1362;

@@ -472,6 +472,18 @@ async fn rules(ep: &Endpoint, prefix: &str) -> Result<()> {
     anyhow::ensure!(b[a1].w.inv.count(cw::OBJ_TICKET) == tickets - 4, "FAIL 10: tickets {} -> {}", tickets, b[a1].w.inv.count(cw::OBJ_TICKET));
     b[a1].ss.out.close_modal();
     println!("PASS 10 (exchange): a red decorative helm for 4 tickets ({} -> {})", tickets, b[a1].w.inv.count(cw::OBJ_TICKET));
+    // ---- 11. a god's portal: Zamorak's unholy symbol worn into Saradomin's portal makes a rabbit until the game starts
+    b[a1].ss.out.cheat("give blessedsnake 1");
+    step(&mut b, 1200).await?;
+    let s = b[a1].w.inv.first_slot(cw::OBJ_UNHOLY_SYMBOL).context("FAIL 11: no unholy symbol")?;
+    b[a1].ss.out.wield_slot(cw::OBJ_UNHOLY_SYMBOL, s);
+    wait(&mut b, a1, 10, "symbol worn", |bt| bt.worn(2) == cw::OBJ_UNHOLY_SYMBOL).await?;
+    op_until(&mut b, a1, 20, "Saradomin portal", |o| o.op_loc(1, cw::LOC_SARA_PORTAL, cw::SARA_PORTAL.0, cw::SARA_PORTAL.1, true), |bt| cw::in_waiting(bt.pos().0, bt.pos().1) != 0).await?;
+    wait(&mut b, a1, 10, "a rabbit", |bt| bt.w.others.npc.get(&0) == Some(&cw::NPC_RABBIT)).await?;
+    let me = b[a1].w.others.npc.get(&0).copied();
+    op_until(&mut b, a1, 20, "waiting-room exit", |o| o.op_loc(1, cw::LOC_SARA_WAIT_EXIT, cw::SARA_WAIT_EXIT.0, cw::SARA_WAIT_EXIT.1, true), |bt| cw::in_lobby(bt.pos().0, bt.pos().1)).await?;
+    wait(&mut b, a1, 10, "a player again", |bt| !bt.w.others.npc.contains_key(&0)).await?;
+    println!("PASS 11 (god items): the unholy symbol into Saradomin's portal: drawn as npc {me:?} (rabbit {}), a player again on leaving", cw::NPC_RABBIT);
     for x in b.iter_mut() { x.ss.out.resume(); x.ss.out.logout(); x.ss.flush().await?; }
     tokio::time::sleep(Duration::from_secs(1)).await;
     println!("ALL PASS");

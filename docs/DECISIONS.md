@@ -1132,3 +1132,25 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
   (runner, defender, killer, barricader, gunner); `Job::CastleWars` in rcarmy travels by the Ring of Duelling
   (a new webwalk transport, gen 15) and banks at the lobby chest; a sworn Unbanked never banks, so it must hand its
   coins and loot to Oathbreaker before it goes.
+
+## 2026-11-27: Castle Wars, second shift (castle-wars)
+- **Rev 377 interfaces, hand-built from the importer's inspect JSON** (the Farming owner's method): the two team
+  overlays (11146 Saradomin, 11344 Zamorak), the waiting-room line (11479) and the scoreboard (11333), ids 11400-11460.
+  They are CS1 on three transmitted varps (`cw_hud_sara/zam/mins`, 503-505) packed bit for bit as 377 packed its varps
+  378/377/380 (varbits 71-84), so the client draws them and a bot reads the same varps. The text stand-in is deleted.
+  Own-castle bits (side door, tunnel rocks, catapult) are set as the events happen and reset at a game's start; the
+  door's health is the controller's door hp, 0 while broken.
+- **The ticket exchange opens in the shop frame:** 377's exchange interface is the shop frame (same tiles, borders and
+  8-wide grid), so it costs no new ids. `shop.rs2` carries four one-line carve-outs (Value and Buy in tickets, nothing
+  sold). Ops are 274's Value/Buy 1/5/10 (377: Value/Buy). Every reward 377 has is stocked; later rewards are out.
+- **The catapult interface stays two number prompts:** 377's (11169) is 164 components, which doesn't fit the
+  100-id range next to the overlays. A 164-id range is asked for.
+- **Team kit:** 377 has only the hooded cloak, so it stays the team kit (today's 2025 split has no 377 asset); helmets
+  may be worn (today's rule). **Tickets need a free slot** (today's rule: none paid without one; was: dropped on the floor).
+- **Job::CastleWars is replaced by a trip from any job** (control key `"castlewars"`, default off; `trip_tick` in the
+  rcarmy session loop before every planner): leave at a safe moment, a Ring of Duelling (fetched from the nearest bank
+  when none is held: the lobby can't be reached on foot), the lobby chest for what may not go in, the Guthix portal, one
+  game, tickets banked, back to where it left; its job resumes. Finished keys persist in `.tui/castlewars.json`.
+- **A sworn Unbanked never banks:** it goes only if everything it carries may go in and it has a slot for tickets;
+  otherwise `CASTLEWARS SKIP` with the reason, and it stays at its job. Every sworn member today is a Thief carrying
+  coins, which may not go in, so none can go until coins are handed to Oathbreaker (a user question).

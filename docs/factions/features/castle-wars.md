@@ -63,17 +63,29 @@ chosen and labelled **ours** in the scripts.
   barriers, bandage tables in the spawn rooms), Lanthus, the barricades, the standards (on the stand and dropped,
   both locs as in 377), the hooded cloaks, every supply and reward obj. Tunnels: Mine (pickaxe), two explosive
   potions, Collapse a cave wall (pickaxe or one potion; the falling rocks kill).
-### Out, or still a stand-in
-- **Interfaces** (377's are inspect-only): the catapult's aiming interface (two number prompts), the score overlay
-  (text), the scoreboard (a message box), the ticket exchange (Lanthus's dialogue).
-- **The team cloak:** 377's *hooded* cloak (one item, cape slot), not today's split hood and cloak (2 Apr 2025):
-  the asset decides it; the split hood and cloak are sold by Lanthus.
+### Out, or still a stand-in (second shift, 2026-11-27)
+- **Interfaces, rebuilt from rev 377** (inspect-only in the importer; hand-built as our `.if`): the two team overlays
+  (377 11146/11344: both scores, both flags, minutes left, the own castle's door health, side door, tunnel rocks and
+  catapult), the waiting-room line (11479), the scoreboard (11333). They are CS1 on three transmitted varps laid out as
+  377's varps 378/377/380, so a client (and a bot) reads the game from what 377 sent. The **ticket exchange** opens in
+  the shop frame, which is what 377's exchange (11367) is. **Still a stand-in:** the catapult's aiming interface
+  (11169, 164 components: it doesn't fit the 100-id range; two number prompts until a range is granted).
+- **Rewards:** every reward rev 377 has: red, white and gold decorative armour (helm, platebody, platelegs,
+  kiteshield, longsword) and the Castlewars hoods and cloaks. Today's later rewards (plateskirts, full helms, boots,
+  magic/ranged sets, halos, the reward banners) aren't in 377: out.
+- **The team cloak:** rev 377 has only the *hooded* cloak (one item, cape slot, with the hood in its model), so that is
+  the team kit; today's split (2 Apr 2025: a hoodless cloak) isn't in 377. Helmets may be worn (today's rule; the 377
+  hood is drawn over them). The separate Castlewars hood and cloak are 377 rewards.
+- **Tickets need a free slot** ([OSW]: "Players will not receive tickets if they have no available inventory slots").
 - **Climbing ropes:** built: the climbable battlements stand on bridged tiles (server level 0), so a rope used on them
   from outside the wall climbs you up (one way); no rope loc is left behind (ours).
 - **Later-era extras left out:** plaudits and supply crates (dedicated worlds, 2025), the cloak's Surrender option
-  (2025), the Castle Wars bracelet, the 500-total-skill barricade rule, dedicated-world barricade limits (10 + 7),
+  (2017), the Castle Wars bracelet, the 500-total-skill barricade rule, dedicated-world barricade limits (10 + 7),
   halos, hybrid helms. The god-item transforms (sheep, imp, rabbit) are last in the order.
 - The [C15] green/white minimap dots and the team-only left-click Attack need the client (section 2): out.
+- **Bots:** any house's bot is sent on one game by the swarm control key `"castlewars"` (default off): it leaves its
+  job, rings to the lobby, banks what may not go in, plays, banks its tickets and goes back to its job
+  (`castlewars::trip_tick`). A sworn Unbanked never banks: it goes only carrying what may go in, with a free slot.
 
 ### Team cap and performance shape
 **20 per side, 40 in the game** (ours). The real rules give no cap on a regular world. Section 3's arithmetic puts
