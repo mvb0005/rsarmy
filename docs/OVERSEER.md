@@ -62,6 +62,42 @@ Because the browser runs on the MBP and the hook dials *out* to the bridge, the 
 what Claude does, and either can take over. A fallback if the hook is too invasive: Playwright-driven
 Chromium on the desktop under Xvfb, viewed from the MBP via noVNC. That gives the same sharing but costs more.
 
-### d) Overseer UI extras (later)
+### d) Recording (scene videos for content)
+`bots/tools/record.py` (spec: `docs/factions/STEWARDS.md` "Scenes and video"; skill `record`) records in-game scenes to
+MP4 with the stock webclient in headless Chromium (Playwright). It needs no server change: only `/rs2.cgi`, the staff
+commands `::tele`, `::setvis` and `::spectate`, and the login-free JSON at `/spectate/player` as its oracle (200 means
+online, plus the position). It never reads pixels to find out where it is.
+- **Camera account:** `Camera One`, on no roster. Its password is in `~/.config/rsarmy/camera.pass` (0600, created on
+  first use; the login server auto-creates the account). On world-0 it needs **staff 3**, because a new account starts
+  on Tutorial Island and the tutorial's chat panel covers the chatbox. The recorder skips the tutorial the way the bots
+  do (`::setvar tutorial 1000`, staff 3), leaves the island and relogs once. After that, 2 would be enough for
+  `::tele`, `::setvis` and `::spectate`. On tw-* worlds every login is staff 4.
+- **Positioning:** `--at x,z[,level]` uses `::tele` (the level,mx,mz,lx,lz form) and then `::setvis 2` (production only),
+  so others don't see the camera. The camera's own avatar is still in the middle of its view. `--follow NAME` uses
+  `::spectate NAME`: the camera is hidden and the view is NAME's own client, including the chatbox. With both flags it
+  stands at the mark and switches to `::spectate` once NAME is within 10 tiles of it. If NAME logs out
+  (`onTargetLost`), it re-follows when NAME comes back.
+- **Camera:** the client has no zoom. ArrowUp is held for `--pitch-ms` (default 450 ms, about pitch 290 of 128–383),
+  which gives a high three-quarter view. The client has no way to hide its chrome, so the default `--crop full` keeps
+  the chatbox: it holds every script line, while overhead text lasts about 3 s. `--crop viewport` gives the bare 3D view.
+- **Capture:** `canvas.captureStream(30)` feeds MediaRecorder (VP9 at 8 Mbps, because Chrome's default bitrate blurs the
+  chat font). It records the canvas's own 765×503 pixels, independent of the page's scaling, and streams 1 s chunks to
+  disk. ffmpeg then does a lanczos scale and pads to `--size` (default 1280×720), as H.264 CRF 18, yuv420p, faststart.
+  The sidecar `.json` records the browser's real frame rate (`source_fps`).
+- **Output:** `~/rsarmy-videos/<date>-<id>.mp4` and `.json` (scene id, lines, cast, world, camera, times, ffprobe), plus
+  `.log` for watched scenes. All of it is outside git.
+- **watch:** every 20 s it reads each swarm pod's control file (`scripts/swarm.sh ctl` with no argument, which is
+  read-only) and shoots every new `scene` once:
+  - from `gather_at + 30 s` to `end_at + 15 s`;
+  - at the centroid of the cast marks that aren't `remote`;
+  - following the attending cast member nearest that centroid.
+
+  A scene that has already ended is marked `missed`. A failed shoot gets one retry while the scene is still running.
+  State is kept in `~/.local/state/rsarmy/recorder.json`. **Remote voices** (scene `remote`, e.g. Runelord at the
+  altar) speak where they stand, so their lines are not on camera at the council.
+- **Where it runs:** on the host, as the systemd user unit `infra/systemd/rsarmy-recorder.service`, not in a pod (see the
+  ADR "Scene recorder runs on the host"). Install it with the commands in the unit file's header.
+
+### e) Overseer UI extras (later)
 A side panel (separate small web page) with a fleet table, a tick-time chart, a heatmap of bot
 positions, and buttons that map to the bridge's `/cmd`.
