@@ -601,6 +601,11 @@ fn mark_trip_done(key: &str) {
 /// this bot is on a Castle Wars trip (or has one waiting to start)
 pub fn on_trip(name: &str) -> bool { TRIPS.lock().unwrap().contains_key(name) }
 
+/// the trip's line for the status page: "castlewars <stage>: <what the brain does>"
+pub fn trip_state(name: &str) -> String {
+    TRIPS.lock().unwrap().get(name).map(|t| format!("castlewars {:?}: {}", t.stage, t.said)).unwrap_or_default()
+}
+
 /// what may not go in, from what the bot carries (`allowed_in`)
 pub fn banned(w: &World) -> Vec<u16> {
     let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !allowed_in(*o)).collect();
@@ -635,6 +640,8 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
         t.stage = Stage::Home;
         exec.set(vec![]);
     }
+    // the messages are the trip's while it owns the bot (the job's logger would read a safe Castle Wars death as DIED)
+    for m in w.messages.drain(..) { if m.contains("you are dead") { t.brain.deaths += 1; } }
     if exec.busy() { let _ = exec.tick(w, out); return true; }
     let v = View::read(w);
     match t.stage {
@@ -655,14 +662,17 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
             if !ring_held(w) {
                 if t.sworn || t.ring_tried {
                     let why = if t.sworn { "a sworn Unbanked can't fetch one from a bank" } else { "none in its bank" };
+                    let line = format!("CASTLEWARS SKIP: no Ring of Duelling ({why}); the lobby can't be reached on foot");
+                    // back to the job first if the bank trip took it away
+                    if t.ring_tried && (level != t.home.0 || w.dist(t.home.1, t.home.2) > 3) { event(line); t.stage = Stage::Home; return true; }
                     let t = t.clone();
-                    finish(&t, &mut trips, format!("CASTLEWARS SKIP: no Ring of Duelling ({why}); the lobby can't be reached on foot"));
+                    finish(&t, &mut trips, line);
                     return false;
                 }
                 t.ring_tried = true;
                 let b = crate::chatmarket::bank_booth(crate::chatmarket::nearest_bank_to(t.home.1, t.home.2));
-                // the least-charged first (a full ring is worth more banked)
-                let ops: Vec<BankOp> = RINGS.iter().rev().map(|r| BankOp::Withdraw { obj: *r, got: *r, noted: false, min: 1 }).collect();
+                // one ring, the least-charged first (a full ring is worth more banked)
+                let ops: Vec<BankOp> = RINGS.iter().rev().map(|r| BankOp::WithdrawOne(*r)).collect();
                 event(format!("CASTLEWARS: no Ring of Duelling held: to the bank at ({},{}) for one", b.1, b.2));
                 exec.set(vec![Action::Travel(Goal::near(0, b.1, b.2, 3)), Action::BankOps { booth: b, ops, timeout: 60 }]);
                 let _ = exec.tick(w, out);
@@ -713,7 +723,8 @@ pub fn trip_tick(name: &str, w: &mut World, out: &mut Out, exec: &mut crate::exe
         Stage::Home => {
             let (hl, hx, hz) = t.home;
             if level == hl && w.dist(hx, hz) <= 3 {
-                let line = format!("CASTLEWARS DONE: back at its job ({hx},{hz},{hl}) after {} min; played {}", t.start.elapsed().as_secs() / 60, t.played);
+                let line = if t.played { format!("CASTLEWARS DONE: back at its job ({hx},{hz},{hl}) after {} min", t.start.elapsed().as_secs() / 60) }
+                    else { format!("CASTLEWARS: back at its job ({hx},{hz},{hl}) without a game") };
                 let t = t.clone();
                 finish(&t, &mut trips, line);
                 return false;

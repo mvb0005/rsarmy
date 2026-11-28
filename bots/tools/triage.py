@@ -49,6 +49,10 @@ CLASSES = [
     ("relog-loop",     4,   r"session ended: too many failures"),
     ("wedged",         4,   r"FAIL wedged"),
     ("quest-stuck",    3,   r"QUEST \S+ STUCK"),
+    # a Castle Wars trip (castlewars.rs trip_tick) over its hour, sent back to its job; and one that couldn't go (no
+    # ring, or a sworn Unbanked carrying what may not go in): the job goes on, so it's a supply note
+    ("castlewars-stuck", 3, r"^CASTLEWARS STUCK"),
+    ("castlewars-skip",  1, r"^CASTLEWARS SKIP"),
     ("livelock",       3,   r"livelock"),
     ("trade-watchdog", 3,   r"watchdog: trade window open"),
     ("ui-stuck",       2,   r"watchdog: interface"),

@@ -34,11 +34,32 @@ the team-only doors and barriers are "special" handlers, so the bots' Brain walk
 map squares' own (energy barriers, Zamorak's side door `loc377_4467` with our Picklock op added, ladders, a railing
 and a barrel). The rest of the `castlewars_*` locs are ours (reused: identical in 377).
 
+## Interfaces (rev 377 is inspect-only: rebuilt by hand from `show interface <id> --json`, second shift)
+Generated once from the inspect JSON by a throwaway script (positions, models, fonts, colours and CS1 scripts as
+cached; 377 varbits/varps mapped to ours), then committed as source. Our ids **11400-11460** (pinned range 11400-11499).
+
+| ours | rev 377 | what | ids |
+|---|---|---|---|
+| `castlewars_sara` | 11146 | in-game overlay, Saradomin players (both scores, both flags, minutes; own castle: door health, side door, two tunnel rocks, catapult) | 11400-11423 |
+| `castlewars_zam` | 11344 | the same for Zamorak (its side panel reads Zamorak's bits) | 11424-11447 |
+| `castlewars_waiting` | 11479 | waiting room: "Time until next game starts: N" / "Waiting for players to join the other team." | 11448-11449 |
+| `castlewars_scoreboard` | 11333 | lobby scoreboard "Total Wins This Season!" | 11450-11460 |
+| the shop frame (`shop_template`, 274) | 11367 | the ticket exchange: 377's exchange **is** the shop frame (same tiles, borders, 8-wide grid; 3 tiles a few px off, title left-aligned in 377) | none new |
+
+Models imported for the overlay and scoreboard icons: `mdl377_4853`, `4855`, `4858`, `4859`, `4861`, `4862`.
+
+## Hand-pinned ids (not importer-assigned; the orchestrator renumbers at merge)
+| kind | ids | names |
+|---|---|---|
+| varp (pinned range 490-519) | 490-502 (first shift), **503-505** | `cw_hud_sara`, `cw_hud_zam`, `cw_hud_mins` (transmitted: the overlay's CS1 reads them, as 377 read its varps 378/377/380) |
+| varbit (no pinned range: will collide with Farming's 71-79) | **71-84** | `cw_sara_*`/`cw_zam_*`: door 0-6, side 7, rocks1 8, rocks2 9, catapult 10, flag 21-22, score 24-31 (377 varbits 136-155) |
+| inv (pinned 235-239) | **235** | `castlewars_exchange` |
+| interface (pinned 11400-11499) | **11400-11460** | above |
+| varn | generated (`pack/varn.pack` is ignored) | `npc_cw_hud1/2` added |
+| numeric map spawn line | `m38_48.jm2` | Lanthus at 2440,3088 (first shift) |
+
 ## Still stand-ins
 | what | stand-in |
 |---|---|
-| the score overlay (flag icons, scores, time) | our text overlay `castlewars_overlay` (interface ids 11400–11407) |
-| the catapult aiming interface | two number prompts (`p_countdialog`) |
-| the scoreboard interface | a message box |
-| the ticket exchange interface | Lanthus's dialogue menus |
+| the catapult aiming interface (377 interface 11169) | two number prompts (`p_countdialog`). 377's has **164 components** (mostly the frame: 30 tiles, ~100 borders), which can't fit our 100-id range next to the overlays; it needs its own range of 164 ids (asked) |
 | the god-item transforms (sheep, imp, rabbit: npc 1529–1531) | not built (last in the order) |

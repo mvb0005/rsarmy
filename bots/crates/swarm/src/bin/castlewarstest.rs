@@ -17,10 +17,11 @@ use tokio::io::AsyncReadExt;
 struct Bot { name: String, ss: Session, w: World, rbuf: Vec<u8> }
 
 impl Bot {
-    async fn login(ep: &Endpoint, name: &str) -> Result<Bot> {
+    async fn login(ep: &Endpoint, name: &str) -> Result<Bot> { Bot::login_pw(ep, name, "rsarmy-cw").await }
+    async fn login_pw(ep: &Endpoint, name: &str, pw: &str) -> Result<Bot> {
         let mut tries = 0;
         let (stream, enc, dec) = loop {
-            match net::connect(ep, name, "rsarmy-cw").await {
+            match net::connect(ep, name, pw).await {
                 Ok(c) => break c,
                 Err(e) if tries < 30 && (format!("{e:#}").contains("failed: 5") || net::transient_login_error(&e)) => { tries += 1; tokio::time::sleep(Duration::from_secs(2)).await; }
                 Err(e) => return Err(e).with_context(|| format!("login {name}")),
@@ -106,18 +107,34 @@ async fn main() -> Result<()> {
     let mut key = format!("{root}/keys/login-rsa.json");
     let mut game: usize = 0;
     let mut prefix = "cwt".to_string();
+    let (mut setup_name, mut setup_cheats) = (None::<String>, String::new());
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         let mut v = || it.next().with_context(|| format!("{k} needs a value"));
         match k.as_str() {
             "--host" => host = v()?, "--port" => port = v()?.parse()?, "--web-port" => web_port = v()?.parse()?, "--key" => key = v()?,
             "--game" => game = v()?.parse()?, "--prefix" => prefix = v()?,
+            // --setup "<account>" --cheats "a;b;c": a test account for an rcarmy run on the test world (rcarmy's password):
+            // tutorial done (::~cwready), then each cheat in turn (stats, items, a teleport to its job), then log out
+            "--setup" => setup_name = Some(v()?), "--cheats" => setup_cheats = v()?,
             _ => bail!("unknown arg {k}"),
         }
     }
     anyhow::ensure!(port != 43594, "refusing to run against world-0's port (43594): castlewarstest uses cheats");
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
     if game > 0 { return full_game(&ep, &prefix, game).await; }
+    if let Some(n) = setup_name {
+        let mut b = vec![Bot::login_pw(&ep, &n, "rsarmy-rc").await?];
+        step(&mut b, 1500).await?;
+        b[0].ss.out.cheat("~cwready");
+        step(&mut b, 1500).await?;
+        for c in setup_cheats.split(';').map(str::trim).filter(|c| !c.is_empty()) { b[0].ss.out.cheat(c); step(&mut b, 1200).await?; }
+        step(&mut b, 1500).await?;
+        println!("SETUP {n}: at {:?}, combat {}, inv {:?}, worn {:?}", b[0].pos(), b[0].w.combat_level(), b[0].w.inv.slots.iter().flatten().collect::<Vec<_>>(), b[0].w.worn.slots.iter().flatten().collect::<Vec<_>>());
+        b[0].ss.out.logout();
+        let _ = b[0].ss.flush().await;
+        return Ok(());
+    }
     if std::env::var("CW_STATE").is_ok() {
         let mut b = vec![Bot::login(&ep, &prefix).await?];
         step(&mut b, 1500).await?;
