@@ -1,8 +1,9 @@
 # Season 1 works (docs/factions/WORKS.md). What the Architect asks of each house to unlock each feature.
-# Every toll is a stretch (user, 2026-11-27): items the house does not make today, sized by effort (the house's xp
-# or throughput per hour turned into the stretch item); see each aspect's note.
-# qty is filled by `bots/tools/works.py plan` from rate x buildHours x share. buildHours comes from each feature's
-# research spec (docs/factions/features/*.md); until it's set, the Work is Pending.
+# Tolls v2 (docs/factions/STEWARDS.md, user 2026-11-28): each aspect is bulk (what the house banks today: the owner ~6 h of
+# its banked rate, a fitting house 1-2 h; stock banked before the toll counts), stretch (~2 h of the expected rate once a
+# new capability is built) or keystone (1-5 rare drops or high-level items: 40% of paid and the gate, sync never passes
+# 60% before one lands and never reaches Paid without all). Each aspect's note gives its basis.
+# qty: `bots/tools/works.py plan` sizes bulk/stretch as rate x hours (2 significant figures, up); keystones are set by hand.
 # Apply: kubectl --context rsarmy -n rsarmy apply -f infra/k8s/army/works.yaml
 {
  "apiVersion": "rsarmy.dev/v1",
@@ -20,48 +21,61 @@
   "aspects": [
    {
     "house": "falador-charter",
+    "kind": "bulk",
     "aspect": "the furnace itself: steel to line the shaft",
     "item": "steel_bar",
-    "share": 0.15,
-    "rate": 1235,
-    "note": "basis: coal 2,470/h \u00f7 2 coal per bar; needs a smelting line the Charter does not run today",
-    "qty": 8600
+    "rate": 1500,
+    "hours": 6,
+    "qty": 9000,
+    "note": "bulk, 6 h of 1,500/h. measured 2026-11-28: furnace Smiths smelt steel 4 : mithril 1 (fleet.qm.bars mithril +385/h over 234 s), so ~1,500 steel/h gross; net banked ~0 because xp-mode smithing turns the surplus into platebodies (audit F3), so the reserve is what makes it real. Stock 23,800 bars"
    },
    {
     "house": "falador-charter",
-    "aspect": "the furnace itself: mithril for the dispenser",
+    "kind": "stretch",
+    "aspect": "the furnace itself: mithril for the ore dispenser",
     "item": "mithril_ore",
-    "share": 0.1,
-    "rate": 3362,
-    "note": "basis: Charter mining xp/h \u00f7 80; mithril yields ~0 today",
-    "qty": 16000
+    "rate": 500,
+    "hours": 2,
+    "qty": 1000,
+    "note": "stretch, 2 h of an expected 500/h once built (my estimate until measured). Mining 55 (the Charter's best is 77); 10 Diggers bank ~160 ore/h today (audit) and the smelter melts it first; 19 Wilderness mithril rocks beside the hobgoblin pen are left out of the sites (gen-fleet-sites.py)"
+   },
+   {
+    "house": "falador-charter",
+    "kind": "keystone",
+    "aspect": "the tuyere: one runite bar to seat the blast",
+    "item": "runite_bar",
+    "qty": 1,
+    "note": "keystone. Smelt: Smithing 85 (the Charter's best is 85, Zed Cooper) with 1 runite ore and 8 coal. The ore is the gate: Mining 85 (best 77, Bram Miller) at the Wilderness runite rocks (3059,3885 and 3060,3884, level 46) or the Heroes' Guild (2937,9882, after Heroes' Quest); also the rock golem and crystal chest tables"
    },
    {
     "house": "greenwardens",
-    "aspect": "yew timber for the belt house",
-    "item": "yew_logs",
-    "share": 0.03,
-    "rate": 8234,
-    "note": "basis: Wardens woodcutting xp/h \u00f7 175; no bot cuts yews today",
-    "qty": 12000
+    "kind": "bulk",
+    "aspect": "stakes and pegs for the belt house",
+    "item": "arrow_shaft",
+    "rate": 50000,
+    "hours": 1,
+    "qty": 50000,
+    "note": "bulk, 1 h of 50,000/h. measured 2026-11-28: 42 normal-tree Woodcutters, median 8,442 wc xp/h / 25 x 15 shafts = ~212k/h gross; shafts are banked from packs but the bank isn't exported, so sized at a quarter (50k/h) until JOBRATE (audit F10). 84k held in packs"
    },
    {
     "house": "ninth-altar",
-    "aspect": "earth runes to ward the stove",
-    "item": "earthrune",
-    "share": 0.03,
-    "rate": 23646,
-    "note": "basis: Altar runecraft xp/h \u00f7 6.5; the Altar crafts only body today",
-    "qty": 33000
+    "kind": "bulk",
+    "aspect": "body runes to ward the stove",
+    "item": "bodyrune",
+    "rate": 62000,
+    "hours": 1,
+    "qty": 62000,
+    "note": "bulk, 1 h of 62,000/h. measured 2026-11-28: Runelord (RC 99, x3 body runes an essence) +3,957 runes in 230 s, 151.6k xp/h; banked through the Mule (72.1M runes muled to date)"
    },
    {
     "house": "iron-oath",
+    "kind": "bulk",
     "aspect": "big bones: clearing the chamber of giants",
     "item": "big_bones",
-    "share": 0.03,
-    "rate": 1300,
-    "note": "basis: Oath bones/h; giants are not on the Oath's rota today",
-    "qty": 1800
+    "rate": 300,
+    "hours": 1,
+    "qty": 300,
+    "note": "bulk, 1 h of 300/h. measured 2026-11-28: the giants loot runner banked +18 big bones in 234 s (277/h); the audit measured ~320/h. Bo Chandl holds them under the Charter label (audit F4): they move to an Oath account first"
    }
   ]
  }
@@ -79,52 +93,73 @@
   "feature": "farming",
   "owner": "greenwardens",
   "tier": 0,
-  "buildHours": 60,
+  "buildHours": 68,
   "aspects": [
    {
     "house": "greenwardens",
-    "aspect": "the patches themselves: yew frames",
-    "item": "yew_logs",
-    "share": 0.15,
-    "rate": 8234,
-    "note": "basis: woodcutting xp/h \u00f7 175",
-    "qty": 75000
+    "kind": "bulk",
+    "aspect": "the patches themselves: stakes for every row",
+    "item": "arrow_shaft",
+    "rate": 50000,
+    "hours": 6,
+    "qty": 300000,
+    "note": "bulk, 6 h of 50,000/h. measured 2026-11-28: 42 normal-tree Woodcutters, median 8,442 wc xp/h / 25 x 15 shafts = ~212k/h gross; shafts are banked from packs but the bank isn't exported, so sized at a quarter (50k/h) until JOBRATE (audit F10). 84k held in packs"
    },
    {
     "house": "greenwardens",
+    "kind": "stretch",
     "aspect": "the patches themselves: maple fencing",
     "item": "maple_logs",
-    "share": 0.1,
-    "rate": 14410,
-    "note": "basis: woodcutting xp/h \u00f7 100; no bot cuts maples today",
-    "qty": 87000
+    "rate": 1000,
+    "hours": 2,
+    "qty": 2000,
+    "note": "stretch, 2 h of an expected 1,000/h once built (my estimate until measured). Woodcutting 45 (median 82); needs log banking (the Digger haul_bank, generalised) and the western sites: all 89 maples are west"
+   },
+   {
+    "house": "greenwardens",
+    "kind": "keystone",
+    "aspect": "the orchard's heart: magic logs",
+    "item": "magic_logs",
+    "qty": 5,
+    "note": "keystone. Woodcutting 75 (the Wardens' best is 85, Rhea Hewer; median 82) at 13 magic trees: Seers' (2690-2705, 3396-3427), the Gnome Stronghold (2371-2490, 3410-3426) and Tirannwn (2284, 3137-3143). No Warden cuts or banks above willow today"
+   },
+   {
+    "house": "greenwardens",
+    "kind": "keystone",
+    "aspect": "the warden's bow over the gate",
+    "item": "magic_longbow",
+    "qty": 1,
+    "note": "keystone. Fletching 85 to string (stringing/bows.dbrow; the Wardens' best band is 80-84, Cutler stats) from a magic longbow (u) and a bowstring; nobody spins flax today, so the string is an ask to the Charter"
    },
    {
     "house": "falador-charter",
+    "kind": "bulk",
     "aspect": "cooked swordfish for the farm hands",
     "item": "swordfish",
-    "share": 0.03,
-    "rate": 4550,
-    "note": "basis: Charter fish/h; needs harpooning and a cook line",
-    "qty": 8200
+    "rate": 950,
+    "hours": 2,
+    "qty": 1900,
+    "note": "bulk, 2 h of 950/h. measured 2026-11-28: 11 harpoon Fishers at the guild, median 8,595 xp/h / 100 xp a swordfish; 28,381 cooked in Ned Smith's pantry"
    },
    {
     "house": "ninth-altar",
-    "aspect": "water runes for the soil",
-    "item": "waterrune",
-    "share": 0.03,
-    "rate": 25617,
-    "note": "basis: runecraft xp/h \u00f7 6",
-    "qty": 47000
+    "kind": "bulk",
+    "aspect": "body runes for the growing wards",
+    "item": "bodyrune",
+    "rate": 62000,
+    "hours": 1,
+    "qty": 62000,
+    "note": "bulk, 1 h of 62,000/h. measured 2026-11-28: Runelord (RC 99, x3 body runes an essence) +3,957 runes in 230 s, 151.6k xp/h; banked through the Mule (72.1M runes muled to date)"
    },
    {
     "house": "iron-oath",
+    "kind": "bulk",
     "aspect": "big bones: guarding the patches",
     "item": "big_bones",
-    "share": 0.03,
-    "rate": 1300,
-    "note": "basis: Oath bones/h",
-    "qty": 2400
+    "rate": 300,
+    "hours": 1,
+    "qty": 300,
+    "note": "bulk, 1 h of 300/h. measured 2026-11-28: the giants loot runner banked +18 big bones in 234 s (277/h); the audit measured ~320/h. Bo Chandl holds them under the Charter label (audit F4): they move to an Oath account first"
    }
   ]
  }
@@ -146,39 +181,51 @@
   "aspects": [
    {
     "house": "iron-oath",
+    "kind": "bulk",
     "aspect": "the masters' halls: big bones as proof of the kills",
     "item": "big_bones",
-    "share": 0.25,
-    "rate": 1300,
-    "note": "basis: Oath bones/h, spent on giants instead of today's rota",
-    "qty": 13000
+    "rate": 300,
+    "hours": 6,
+    "qty": 1800,
+    "note": "bulk, 6 h of 300/h. measured 2026-11-28: the giants loot runner banked +18 big bones in 234 s (277/h); the audit measured ~320/h. Bo Chandl holds them under the Charter label (audit F4): they move to an Oath account first"
+   },
+   {
+    "house": "iron-oath",
+    "kind": "keystone",
+    "aspect": "the masters' halls: dragon bones from the north",
+    "item": "dragon_bones",
+    "qty": 3,
+    "note": "keystone. Green dragons (combat 79, 75 hp) in the Wilderness at 3072-3112, 3808-3816 (level 37, 5 spawns), death drop dragon_bones. No antifire in rev 274 and the anti-dragon shield needs Dragon Slayer started (not in the quester): Protect from Magic (Prayer 37) caps the fire at 10 (npc/scripts/dragon.rs2), and the Steels' best Prayer is 43 (Pip Steel, Lux Steel). Best Steel: 65 att / 66 str / 55 def / 63 hp"
    },
    {
     "house": "falador-charter",
+    "kind": "bulk",
     "aspect": "steel for the slayer kit",
     "item": "steel_bar",
-    "share": 0.03,
-    "rate": 1235,
-    "note": "basis: coal/2",
-    "qty": 1500
+    "rate": 1500,
+    "hours": 1,
+    "qty": 1500,
+    "note": "bulk, 1 h of 1,500/h. measured 2026-11-28: furnace Smiths smelt steel 4 : mithril 1 (fleet.qm.bars mithril +385/h over 234 s), so ~1,500 steel/h gross; net banked ~0 because xp-mode smithing turns the surplus into platebodies (audit F3), so the reserve is what makes it real. Stock 23,800 bars"
    },
    {
     "house": "greenwardens",
-    "aspect": "willow longbows for the ranged tasks",
-    "item": "willow_longbow",
-    "share": 0.03,
-    "rate": 9730,
-    "note": "basis: willow logs/h; needs a fletching line (Fletching 40)",
-    "qty": 12000
+    "kind": "bulk",
+    "aspect": "shafts for the ranged tasks",
+    "item": "arrow_shaft",
+    "rate": 50000,
+    "hours": 1,
+    "qty": 50000,
+    "note": "bulk, 1 h of 50,000/h. measured 2026-11-28: 42 normal-tree Woodcutters, median 8,442 wc xp/h / 25 x 15 shafts = ~212k/h gross; shafts are banked from packs but the bank isn't exported, so sized at a quarter (50k/h) until JOBRATE (audit F10). 84k held in packs"
    },
    {
     "house": "ninth-altar",
-    "aspect": "chaos runes for the masters",
-    "item": "chaosrune",
-    "share": 0.03,
-    "rate": 18082,
-    "note": "basis: runecraft xp/h \u00f7 8.5; chaos altar is in the Wilderness",
-    "qty": 22000
+    "kind": "bulk",
+    "aspect": "body runes for the masters' wards",
+    "item": "bodyrune",
+    "rate": 62000,
+    "hours": 1,
+    "qty": 62000,
+    "note": "bulk, 1 h of 62,000/h. measured 2026-11-28: Runelord (RC 99, x3 body runes an essence) +3,957 runes in 230 s, 151.6k xp/h; banked through the Mule (72.1M runes muled to date)"
    }
   ]
  }
@@ -196,124 +243,93 @@
   "feature": "abyss-essence-pouches",
   "owner": "ninth-altar",
   "tier": 0,
-  "buildHours": 50,
+  "buildHours": 60,
   "aspects": [
    {
     "house": "ninth-altar",
-    "aspect": "the rifts: air runes for the air rift",
-    "item": "airrune",
-    "share": 0.025,
-    "rate": 30740,
-    "note": "basis: runecraft xp/h \u00f7 5; one tenth of the Altar's quarter",
-    "qty": 39000
-   },
-   {
-    "house": "ninth-altar",
-    "aspect": "the rifts: mind runes for the mind rift",
-    "item": "mindrune",
-    "share": 0.025,
-    "rate": 27945,
-    "note": "basis: runecraft xp/h \u00f7 5.5; one tenth of the Altar's quarter",
-    "qty": 35000
-   },
-   {
-    "house": "ninth-altar",
-    "aspect": "the rifts: water runes for the water rift",
-    "item": "waterrune",
-    "share": 0.025,
-    "rate": 25617,
-    "note": "basis: runecraft xp/h \u00f7 6; one tenth of the Altar's quarter",
-    "qty": 33000
-   },
-   {
-    "house": "ninth-altar",
-    "aspect": "the rifts: earth runes for the earth rift",
-    "item": "earthrune",
-    "share": 0.025,
-    "rate": 23646,
-    "note": "basis: runecraft xp/h \u00f7 6.5; one tenth of the Altar's quarter",
-    "qty": 30000
-   },
-   {
-    "house": "ninth-altar",
-    "aspect": "the rifts: fire runes for the fire rift",
-    "item": "firerune",
-    "share": 0.025,
-    "rate": 21957,
-    "note": "basis: runecraft xp/h \u00f7 7; one tenth of the Altar's quarter",
-    "qty": 28000
-   },
-   {
-    "house": "ninth-altar",
+    "kind": "bulk",
     "aspect": "the rifts: body runes for the body rift",
     "item": "bodyrune",
-    "share": 0.025,
-    "rate": 20493,
-    "note": "basis: runecraft xp/h \u00f7 7.5; one tenth of the Altar's quarter",
-    "qty": 26000
+    "rate": 62000,
+    "hours": 6,
+    "qty": 380000,
+    "note": "bulk, 6 h of 62,000/h. measured 2026-11-28: Runelord (RC 99, x3 body runes an essence) +3,957 runes in 230 s, 151.6k xp/h; banked through the Mule (72.1M runes muled to date)"
    },
    {
     "house": "ninth-altar",
-    "aspect": "the rifts: cosmic runes for the cosmic rift",
-    "item": "cosmicrune",
-    "share": 0.025,
-    "rate": 19212,
-    "note": "basis: runecraft xp/h \u00f7 8; one tenth of the Altar's quarter",
-    "qty": 25000
+    "kind": "stretch",
+    "aspect": "the rifts: fire runes for the fire rift",
+    "item": "firerune",
+    "rate": 1000,
+    "hours": 2,
+    "qty": 2000,
+    "note": "stretch, 2 h of an expected 1,000/h once built (my estimate until measured). Runecraft 14 at the fire altar (ruins 3312,3254, Al Kharid); a fire talisman; the generic N-altar rune line (audit \u00a72)"
    },
    {
     "house": "ninth-altar",
-    "aspect": "the rifts: chaos runes for the chaos rift",
-    "item": "chaosrune",
-    "share": 0.025,
-    "rate": 18082,
-    "note": "basis: runecraft xp/h \u00f7 8.5; one tenth of the Altar's quarter",
-    "qty": 23000
+    "kind": "stretch",
+    "aspect": "the rifts: earth runes for the earth rift",
+    "item": "earthrune",
+    "rate": 1000,
+    "hours": 2,
+    "qty": 2000,
+    "note": "stretch, 2 h of an expected 1,000/h once built (my estimate until measured). Runecraft 9 at the earth altar (ruins 3305,3473, east of Varrock); an earth talisman; the generic rune line"
    },
    {
     "house": "ninth-altar",
-    "aspect": "the rifts: nature runes for the nature rift",
-    "item": "naturerune",
-    "share": 0.025,
-    "rate": 17078,
-    "note": "basis: runecraft xp/h \u00f7 9; one tenth of the Altar's quarter",
-    "qty": 22000
+    "kind": "stretch",
+    "aspect": "the rifts: water runes for the water rift",
+    "item": "waterrune",
+    "rate": 1000,
+    "hours": 2,
+    "qty": 2000,
+    "note": "stretch, 2 h of an expected 1,000/h once built (my estimate until measured). Runecraft 5 at the water altar (ruins 3184,3164, Lumbridge swamp); a water talisman; the generic rune line"
    },
    {
     "house": "ninth-altar",
-    "aspect": "the rifts: law runes for the law rift",
+    "kind": "keystone",
+    "aspect": "the law rift's seal",
     "item": "lawrune",
-    "share": 0.025,
-    "rate": 16179,
-    "note": "basis: runecraft xp/h \u00f7 9.5; one tenth of the Altar's quarter",
-    "qty": 21000
+    "qty": 5,
+    "note": "keystone. Runecraft 54 (Runelord 99) at the law altar on Entrana (2857,3380): the monks bar any weapon or armour (no 'carry no armour' predicate yet, no Entrana boat in webwalk), and the law talisman comes from Dunstan after Troll Stronghold (open on 2 Steels: a trade ask to the Oath). 5, not the candidate 25: keystones are 1-5 items (STEWARDS.md); the gate is reaching the altar, not the count"
+   },
+   {
+    "house": "ninth-altar",
+    "kind": "keystone",
+    "aspect": "the cosmic rift's seal",
+    "item": "cosmicrune",
+    "qty": 5,
+    "note": "keystone. Runecraft 27 at the cosmic altar (ruins placed at 3175,9496) behind Zanaris: Lost City is not in the quester and the Zanaris door has no webwalk transport; cosmic talismans also come from fishing caskets (memberfish.rs2, 8/128). 5, not the candidate 25 (keystones are 1-5)"
    },
    {
     "house": "falador-charter",
+    "kind": "bulk",
     "aspect": "mithril for the miners' passage",
-    "item": "mithril_ore",
-    "share": 0.03,
-    "rate": 3362,
-    "note": "basis: mining xp/h \u00f7 80",
-    "qty": 5100
+    "item": "mithril_bar",
+    "rate": 390,
+    "hours": 1,
+    "qty": 390,
+    "note": "bulk, 1 h of 390/h. measured 2026-11-28: fleet.qm.bars mithril +25 in 234 s (385/h banked); 971 bars held"
    },
    {
     "house": "greenwardens",
-    "aspect": "yew for the scrying frames",
-    "item": "yew_logs",
-    "share": 0.03,
-    "rate": 8234,
-    "note": "basis: woodcutting xp/h \u00f7 175",
-    "qty": 13000
+    "kind": "bulk",
+    "aspect": "shafts for the scrying frames",
+    "item": "arrow_shaft",
+    "rate": 50000,
+    "hours": 1,
+    "qty": 50000,
+    "note": "bulk, 1 h of 50,000/h. measured 2026-11-28: 42 normal-tree Woodcutters, median 8,442 wc xp/h / 25 x 15 shafts = ~212k/h gross; shafts are banked from packs but the bank isn't exported, so sized at a quarter (50k/h) until JOBRATE (audit F10). 84k held in packs"
    },
    {
     "house": "iron-oath",
+    "kind": "bulk",
     "aspect": "big bones: guarding the Mage of Zamorak's road",
     "item": "big_bones",
-    "share": 0.03,
-    "rate": 1300,
-    "note": "basis: Oath bones/h",
-    "qty": 2000
+    "rate": 300,
+    "hours": 1,
+    "qty": 300,
+    "note": "bulk, 1 h of 300/h. measured 2026-11-28: the giants loot runner banked +18 big bones in 234 s (277/h); the audit measured ~320/h. Bo Chandl holds them under the Charter label (audit F4): they move to an Oath account first"
    }
   ]
  }
@@ -335,48 +351,83 @@
   "aspects": [
    {
     "house": "unbanked",
+    "kind": "bulk",
     "aspect": "the Zamorak side: the Unbanked train",
     "item": "castle_wars_ticket (new obj, Season 1)",
-    "share": 0.0,
-    "rate": 0,
-    "note": "Castle Wars ignores factions (user): the four houses with members build it equally; the Unbanked train, Oathbreaker arms them by trade",
-    "qty": 0
-   },
-   {
-    "house": "iron-oath",
-    "aspect": "big bones: the Saradomin keep",
-    "item": "big_bones",
-    "share": 0.06,
-    "rate": 1300,
-    "note": "basis: Oath bones/h",
-    "qty": 3200
+    "qty": 0,
+    "note": "waived: Castle Wars ignores factions (user); the four houses with members build it equally; the Unbanked train, Oathbreaker arms them by trade"
    },
    {
     "house": "falador-charter",
+    "kind": "bulk",
     "aspect": "steel for the barricades and gates",
     "item": "steel_bar",
-    "share": 0.06,
-    "rate": 1235,
-    "note": "basis: coal/2",
-    "qty": 3000
+    "rate": 1500,
+    "hours": 2,
+    "qty": 3000,
+    "note": "bulk, 2 h of 1,500/h. measured 2026-11-28: furnace Smiths smelt steel 4 : mithril 1 (fleet.qm.bars mithril +385/h over 234 s), so ~1,500 steel/h gross; net banked ~0 because xp-mode smithing turns the surplus into platebodies (audit F3), so the reserve is what makes it real. Stock 23,800 bars"
+   },
+   {
+    "house": "falador-charter",
+    "kind": "keystone",
+    "aspect": "the first rune ore for the gate hinges",
+    "item": "runite_ore",
+    "qty": 1,
+    "note": "keystone. Mining 85 (the Charter's best is 77, Bram Miller) at the Wilderness runite rocks (3059,3885 and 3060,3884, level 46) or the Heroes' Guild (2937,9882, after Heroes' Quest)"
    },
    {
     "house": "greenwardens",
-    "aspect": "willow shortbows for the walls",
-    "item": "willow_shortbow",
-    "share": 0.06,
-    "rate": 9730,
-    "note": "basis: willow logs/h; Fletching 35",
-    "qty": 24000
+    "kind": "bulk",
+    "aspect": "shafts for the wall archers",
+    "item": "arrow_shaft",
+    "rate": 50000,
+    "hours": 2,
+    "qty": 100000,
+    "note": "bulk, 2 h of 50,000/h. measured 2026-11-28: 42 normal-tree Woodcutters, median 8,442 wc xp/h / 25 x 15 shafts = ~212k/h gross; shafts are banked from packs but the bank isn't exported, so sized at a quarter (50k/h) until JOBRATE (audit F10). 84k held in packs"
+   },
+   {
+    "house": "greenwardens",
+    "kind": "keystone",
+    "aspect": "the first yew longbow for the walls",
+    "item": "yew_longbow",
+    "qty": 1,
+    "note": "keystone. Fletching 70 to string (stringing/bows.dbrow; 56 Wardens are in the 75-79 band) from yew logs (Woodcutting 60, median 82) and a bowstring. Today logs and bows are dropped and nobody spins flax: keep one yew, fletch it, string it"
    },
    {
     "house": "ninth-altar",
-    "aspect": "fire runes for the portals",
-    "item": "firerune",
-    "share": 0.06,
-    "rate": 21957,
-    "note": "basis: runecraft xp/h \u00f7 7",
-    "qty": 53000
+    "kind": "bulk",
+    "aspect": "body runes for the portals",
+    "item": "bodyrune",
+    "rate": 62000,
+    "hours": 2,
+    "qty": 130000,
+    "note": "bulk, 2 h of 62,000/h. measured 2026-11-28: Runelord (RC 99, x3 body runes an essence) +3,957 runes in 230 s, 151.6k xp/h; banked through the Mule (72.1M runes muled to date)"
+   },
+   {
+    "house": "ninth-altar",
+    "kind": "keystone",
+    "aspect": "chaos runes from the Wilderness altar for the portals",
+    "item": "chaosrune",
+    "qty": 5,
+    "note": "keystone. A first craft at the chaos altar in the Wilderness (ruins at 3059,3590, level 9): Runecraft 35 and a chaos talisman (the rare drop table, drop tables/shared_droptables.rs2). Replaces the death-rune candidate: rev 274 has the death altar inside, but its ruins (deathtemple_ruined, loc 2462) are placed nowhere on the map. The Altar crafts body, air and nature today"
+   },
+   {
+    "house": "iron-oath",
+    "kind": "bulk",
+    "aspect": "big bones: the Saradomin keep",
+    "item": "big_bones",
+    "rate": 300,
+    "hours": 2,
+    "qty": 600,
+    "note": "bulk, 2 h of 300/h. measured 2026-11-28: the giants loot runner banked +18 big bones in 234 s (277/h); the audit measured ~320/h. Bo Chandl holds them under the Charter label (audit F4): they move to an Oath account first"
+   },
+   {
+    "house": "iron-oath",
+    "kind": "keystone",
+    "aspect": "the first rune scimitar for the keep's champion",
+    "item": "rune_scimitar",
+    "qty": 1,
+    "note": "keystone. The fire giant drop (3/128, drop tables/fire_giant.rs2) in the Waterfall dungeon (2560-2576, 9880-9896; Waterfall Quest is in the quester) or the deep-Wilderness dungeon (3040-3048, 10336-10344). Smithing it takes 90 and 2 runite bars (the Charter's best is 85). Fire giants are combat 86; the best Steel is 65/66/55"
    }
   ]
  }

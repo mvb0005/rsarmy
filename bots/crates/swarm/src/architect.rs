@@ -51,6 +51,10 @@ pub const ITEMS: &[(&str, u16, bool)] = &[
     ("big_bones", 532, true), ("swordfish", 373, true), ("willow_longbow", 847, true), ("willow_shortbow", 849, true),
     ("airrune", 556, false), ("mindrune", 558, false), ("waterrune", 555, false), ("earthrune", 557, false), ("firerune", 554, false),
     ("bodyrune", 559, false), ("cosmicrune", 564, false), ("chaosrune", 562, false), ("naturerune", 561, false), ("lawrune", 563, false),
+    // tolls v2 (docs/factions/STEWARDS.md): the bulk shafts and mithril bars, and the keystones (cert = obj + 1, checked in obj.pack)
+    ("arrow_shaft", 52, false), ("mithril_bar", 2359, true), ("runite_bar", 2363, true), ("runite_ore", 451, true),
+    ("magic_logs", 1513, true), ("magic_longbow", 859, true), ("yew_longbow", 855, true), ("dragon_bones", 536, true),
+    ("rune_scimitar", 1333, true),
 ];
 /// `obj995` names any obj as itself (a gift: the Architect takes whatever it is given)
 pub fn obj_of(item: &str) -> Option<u16> { ITEMS.iter().find(|i| i.0 == item).map(|i| i.1).or_else(|| item.strip_prefix("obj").and_then(|n| n.parse().ok())) }
@@ -171,6 +175,19 @@ mod tests {
         assert_eq!(classify(1), None);
         assert_eq!(give_obj("big_bones", true), Some(533));
         assert_eq!(give_obj("lawrune", true), Some(563));
+        assert_eq!(classify(2364), Some(("runite_bar", true)));
+        assert_eq!(classify(537), Some(("dragon_bones", true)));
+        assert_eq!(classify(53), None, "53 is the headless arrow, not a note of arrow shafts");
+        assert_eq!(give_obj("arrow_shaft", true), Some(52), "shafts stack: no note");
+    }
+    #[test]
+    fn every_toll_item_is_classified() {
+        // infra/k8s/army/works.yaml: every aspect's item (but the waived Unbanked share) must be one the desk can book
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../infra/k8s/army/works.yaml");
+        let txt = std::fs::read_to_string(p).expect("works.yaml");
+        let items: Vec<&str> = txt.lines().filter_map(|l| l.trim().strip_prefix("\"item\": \"")).map(|r| r.trim_end_matches(['"', ','])).collect();
+        assert!(items.len() > 20, "found {} items", items.len());
+        for i in items.iter().filter(|i| !i.contains(' ')) { assert!(obj_of(i).is_some(), "works.yaml asks for {i}, which architect::ITEMS can't classify"); }
     }
     #[test]
     fn claims_parse() {
