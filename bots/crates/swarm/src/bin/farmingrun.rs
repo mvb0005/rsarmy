@@ -59,12 +59,23 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     if trees_on {
         for c in ["setstat woodcutting 30", "give obj377_5370 2", "give obj377_5329 1"] { setup.insert(0, c.to_string()); }
         // room for them: 20 compost, not 30 (a full pack can't rake: the weeds need a slot)
-        for c in setup.iter_mut() { if c == "give obj377_6032 30" { *c = "give obj377_6032 20".into(); } }
+        for c in setup.iter_mut() {
+            if c == "give obj377_6032 30" { *c = "give obj377_6032 12".into(); }
+            if c == "give obj377_6036 10" { *c = "give obj377_6036 4".into(); }
+        }
     }
     if kit { for t in ["obj377_5341", "obj377_5343", "spade", "obj377_5340"] { setup.insert(0, format!("give {t} 1")); } }
+    // the stat cheats last: each opens a level-up box, and a give sent while one is open was lost (with --kit --trees the
+    // flower and herb seeds, or the potatoes, never arrived)
+    let (stats, mut rest): (Vec<String>, Vec<String>) = setup.into_iter().partition(|c| c.starts_with("setstat"));
+    rest.retain(|c| !c.starts_with("tele"));
+    let setup: Vec<String> = rest.into_iter().chain(stats).chain(std::iter::once("tele 0,47,51,45,45".to_string())).collect();
     let (mut ci, mut next) = (0usize, Instant::now() + Duration::from_secs(2));
     let mut keepalive = tokio::time::interval(Duration::from_secs(2));
     let mut chop_since: Option<Instant> = None;
+    let mut emptied = false;
+    let mut kit_told = false;
+    let mut regive = 0;
     // the ~farmcheck in flight: (msg_seq before it, when sent)
     let mut check: Option<(u64, Instant)> = None;
     let mut finishing = false;
@@ -103,11 +114,47 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
             if ss.out.buf.len() > before { ss.flush().await?; }
             continue;
         }
+        // the tutorial's starter pack out first: with it, the setup's gives overflowed the pack under --kit --trees and
+        // the flower and herb seeds never arrived (only potatoes were planted)
+        if !emptied && w.inv.slots.len() == 28 {
+            // one drop per think (the server takes one inventory op a tick), until the pack is empty
+            if Instant::now() < next { continue; }
+            match w.inv.slots.iter().enumerate().find_map(|(i, s)| s.map(|(o, _)| (i, o))) {
+                Some((i, o)) => { ss.out.drop_slot(o, i); ss.flush().await?; next = Instant::now() + Duration::from_millis(700); }
+                None => { emptied = true; next = Instant::now(); }
+            }
+            continue;
+        }
         if ci < setup.len() {
             if Instant::now() >= next { ss.out.cheat(&setup[ci]); ci += 1; next = Instant::now() + Duration::from_millis(700); ss.flush().await?; }
             continue;
         }
         if Instant::now() < next + Duration::from_secs(2) { continue; }
+        // a give lost on the way (seen: whole stacks missing after setup) is sent again, up to 3 rounds
+        if regive < 3 {
+            let want: Vec<(String, u16, u32)> = setup.iter().filter_map(|c| {
+                let mut it = c.split(' ');
+                if it.next() != Some("give") { return None; }
+                let (nm, n) = (it.next()?, it.next()?.parse::<u32>().ok()?);
+                let id = match nm { "obj377_5318" => d.crop("potato")?.seed, "obj377_5096" => d.crop("marigold")?.seed, "obj377_5291" => d.crop("guam")?.seed,
+                    "obj377_6032" => d.objs.compost, "obj377_6036" => d.objs.cure, _ => return None };
+                Some((c.clone(), id, n))
+            }).collect();
+            let lost: Vec<String> = want.iter().filter(|(_, id, n)| w.inv.count(*id) < (*n).min(1)).map(|(c, _, _)| c.clone()).collect();
+            regive += 1;
+            if !lost.is_empty() {
+                println!("{name}: setup: sending again {lost:?}");
+                for c in lost { ss.out.cheat(&c); ss.flush().await?; tokio::time::sleep(Duration::from_millis(700)).await; }
+                next = Instant::now();
+                continue;
+            }
+        }
+        if !kit_told {
+            kit_told = true;
+            let n = |c: &str| d.crop(c).map_or(0, |c| w.inv.count(c.seed));
+            println!("{name}: kit: {} slots used; seeds potato {} marigold {} guam {}; cures {}", w.inv.used(), n("potato"), n("marigold"), n("guam"), w.inv.count(d.objs.cure));
+            println!("{name}: kit: setup sent {:?}; last messages {:?}", setup, w.recent.iter().rev().take(12).map(|(_, m)| m.clone()).collect::<Vec<_>>());
+        }
         // a stray box (a level-up) while idle
         if !ex.busy() && w.chat.is_some() { ss.out.resume(); w.chat = None; ss.flush().await?; continue; }
         // ~farmcheck's answer: each patch's sent view vs its state (server), and vs the loc this client holds

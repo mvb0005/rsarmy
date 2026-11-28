@@ -31,6 +31,9 @@ pub enum Cond {
     /// the loc this player is shown on (x, z) is no longer `id` (a per-player patch view moved on: task::farming waits
     /// for it, or the next plan reads the stale view and re-ops a patch that already changed)
     LocNot(i32, i32, u16),
+    /// the per-player patch view on (x, z) is this loc (shape 10, the patch's centrepiece): an action that walks a
+    /// patch through several views (raking: weeds 0, 1, 2, clear) ends on the last one, not the first change
+    PatchShows(i32, i32, u16),
     /// a game message containing this text arrived after the action started
     Msg(&'static str),
     /// a game message containing this text arrived after message number `seq` (World::msg_seq when the step was
@@ -74,6 +77,7 @@ impl Cond {
             Cond::LeftFloor(l, ug) => w.pos().is_some_and(|p| p.2 != *l || (p.1 >= 6400) != *ug),
             Cond::Near(x, z, d) => w.dist(*x, *z) <= *d,
             Cond::LocNot(x, z, id) => w.loc_changed(*x, *z) != Some(*id),
+            Cond::PatchShows(x, z, id) => w.loc_changed_shape(*x, *z, 10) == Some(*id),
             Cond::Msg(m) => w.msg_since(since_msg, m),
             Cond::MsgAfter(seq, m) => w.msg_since(*seq, m),
             Cond::ChatOpen => w.chat.is_some(),

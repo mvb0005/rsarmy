@@ -390,7 +390,11 @@ pub fn step(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Action
             "weeds" => {
                 m.crop = None; m.due = None;
                 st.last = Some((i, "rake"));
-                return Some(vec![patch(0, Some(o.rake), Cond::Any(vec![viewed(Cond::Msg("successfully clear")), Cond::Msg("already been weeded"), Cond::Msg("enough inventory space")]), 40)]);
+                // ends on the clear-soil view itself: each weed raked re-sends the view, and ending on the first change
+                // planned a second rake on an intermediate stage ("already been weeded": 125 of them in a 25-bot run)
+                let clear = d.children.iter().find(|(_, c)| c.ptype == p.ptype && c.kind == "empty").and_then(|(k, _)| k.parse::<u16>().ok());
+                let done = match clear { Some(c) => Cond::All(vec![Cond::Msg("successfully clear"), Cond::PatchShows(t[0], t[1], c)]), None => viewed(Cond::Msg("successfully clear")) };
+                return Some(vec![patch(0, Some(o.rake), Cond::Any(vec![done, Cond::Msg("already been weeded"), Cond::Msg("enough inventory space")]), 40)]);
             }
             "empty" => {
                 m.crop = None; m.due = None;
@@ -509,7 +513,11 @@ fn tree_next(d: &Data, sp: &Spec, w: &World, st: &mut State) -> Option<Vec<Actio
     let Some(s) = d.shows(id).cloned() else { st.tree_done = true; return None };
     let viewed = |c: Cond| Cond::All(vec![c, Cond::LocNot(tx, tz, id)]);
     match s.kind.as_str() {
-        "weeds" if w.has(o.rake) => Some(vec![patch(0, Some(o.rake), Cond::Any(vec![viewed(Cond::Msg("successfully clear")), Cond::Msg("already been weeded")]), 40)]),
+        "weeds" if w.has(o.rake) => {
+            let clear = d.children.iter().find(|(_, c)| c.ptype == "tree" && c.kind == "empty").and_then(|(k, _)| k.parse::<u16>().ok());
+            let done = match clear { Some(c) => Cond::All(vec![Cond::Msg("successfully clear"), Cond::PatchShows(tx, tz, c)]), None => viewed(Cond::Msg("successfully clear")) };
+            Some(vec![patch(0, Some(o.rake), Cond::Any(vec![done, Cond::Msg("already been weeded")]), 40)])
+        }
         "empty" => {
             let Some(t) = sapling else { st.tree = None; st.tree_due = None; st.tree_done = true; return None };
             if !w.has(o.spade) { st.tree_done = true; return None; }
