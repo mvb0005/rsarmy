@@ -10,6 +10,8 @@
 //! `--phase trees` (F2): the Falador Park tree patch: rake, a sapling from a plant pot, trowel, acorn and can, compost,
 //! plant, disease and pruning, Heskel's protection, growth, check-health, chopping to a stump, regrowth, digging the
 //! stump for roots, Heskel felling a tree for 200 coins, a tree dying.
+//! `--phase cure`: the bot's own farm run (task::farming::step through the real Exec) plants, sees a disease the
+//! test cheat put on its growing potatoes, comes back and cures it with plant cure.
 //! `--phase stale`: the stale-view reproduction (a weed regrows at the 5-minute tick of a raked, empty allotment; an
 //! op that catches up and refuses must carry the new view). Natural: it waits for the account's next growth tick.
 //! `--phase restart-check` (after `kubectl rollout`-free container restart) checks a planted crop kept its stage.
@@ -163,6 +165,9 @@ async fn main() -> Result<()> {
         println!("{a_name} standing at {:?}", a.w.pos());
         for _ in 0..150 { a.ss.out.keepalive(); a.send().await?; a.pump(1000).await?; }
         return Ok(());
+    }
+    if phase == "cure" {
+        return cure_phase(&ep, a, &a_name).await;
     }
     if phase == "trees" {
         return trees(&ep, &ids, a, &a_name).await;
@@ -815,5 +820,62 @@ async fn trees(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()> {
     pass("tree death: a diseased oak died at its next tick, dug up");
     a.ss.out.logout(); a.send().await?;
     println!("TREES ALL PASS");
+    Ok(())
+}
+
+/// The farm run's cure, driven by the bot's own planner and executor: one run plants potatoes; the test ages them a
+/// stage and makes them diseased (~farmdisease); the bot, standing in view, must start a run on what it sees and cure.
+async fn cure_phase(ep: &Endpoint, mut a: Bot, name: &str) -> Result<()> {
+    use swarm::exec::{Exec, Status};
+    use swarm::task::farming::{self, Spec, State};
+    swarm::webwalk::service::Service::get().context("no webwalk data")?;
+    let d = farming::data().context("farming.json")?;
+    for c in ["setvar tutorial 1000", "tele 0,47,51,45,45", "setstat farming 30"] { a.cheat(c).await?; }
+    a.ss.out.logout(); a.send().await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut a = Bot::login(ep, name).await?;
+    a.pump(2500).await?;
+    let starter: Vec<(usize, u16)> = a.w.inv.slots.iter().enumerate().filter_map(|(i, s)| s.map(|(o, _)| (i, o))).collect();
+    for (i, o) in starter { a.ss.out.drop_slot(o, i); a.send().await?; a.pump(600).await?; }
+    for c in ["give obj377_5341 1", "give obj377_5343 1", "give spade 1", "give obj377_5340 1", "give obj377_5318 3", "give obj377_6036 1", "give coins 100"] { a.cheat(c).await?; }
+    let mut ex = Exec::new(Default::default(), Default::default());
+    let mut st = State::default();
+    let keep = [swarm::ids::COINS];
+    let wall = || (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 60) as i64;
+    let (mut reports, mut sick) = (vec![], false);
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(600) {
+        a.pump(300).await?;
+        let sp = Spec { site: "falador", now: wall() + st.skew, keep: &keep };
+        if let Status::Failed(f) = ex.tick(&a.w, &mut a.ss.out) { println!("{name}: FAIL {f}"); if st.on_run { farming::on_fail(&mut st, &a.w); } }
+        if !ex.busy() {
+            if a.w.chat.is_some() { a.ss.out.resume(); a.w.chat = None; }
+            match farming::step(d, &sp, &a.w, &mut st) {
+                Some(v) => ex.set(v),
+                None => {
+                    if let Some(r) = st.report.take() { println!("{name}: {r}"); reports.push(r); }
+                    for e in st.events.drain(..) { println!("{name}: {e}"); }
+                    if reports.iter().any(|r| r.contains("cured")) { break; }
+                    if reports.len() == 1 && !sick {
+                        // one stage on (the 10-minute allotment tick), then the disease the real roll could give
+                        a.cheat("~farmadvance 10").await?;
+                        st.skew += 10;
+                        let q = a.w.msg_seq;
+                        a.cheat("~farmdisease 0").await?;
+                        let k = a.w.msg_seq;
+                        let _ = q;
+                        sick = a.w.msg_since(k.saturating_sub(3), "is diseased");
+                        println!("{name}: test: ~farmdisease 0 -> {:?}", a.w.recent.back().map(|(_, m)| m.clone()));
+                    }
+                }
+            }
+            if ex.busy() { let _ = ex.tick(&a.w, &mut a.ss.out); }
+        }
+        a.send().await?;
+    }
+    a.ss.out.logout(); a.send().await?;
+    let cured = reports.iter().find(|r| r.contains("cured"));
+    anyhow::ensure!(cured.is_some(), "FAIL cure: no run cured the potatoes ({reports:?})");
+    pass(&format!("cure: the bot saw its diseased potatoes and cured them on its own run ({})", cured.unwrap()));
     Ok(())
 }

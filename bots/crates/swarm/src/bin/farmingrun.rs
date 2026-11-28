@@ -70,9 +70,13 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     // after a disease the harness's clock waits (up to 90 s) for the bot to notice: on the wall clock an allotment
     // dies 10 minutes later, a herb 20, while the harness ages a tick every 10 s
     let mut hold: Option<Instant> = None;
+    // minutes the harness aged the patches since the last run (a disease waits for a crop past its first stage)
+    let mut aged: i64 = 0;
     let t0 = Instant::now();
     let keep: Vec<u16> = vec![1351, swarm::ids::COINS];
-    let g = Gather { task: "wc", source: Source::Locs { locs: trees.to_vec(), per: 2, home: None }, full: Full::Drop { keep: keep.iter().copied().chain(d.kit()).collect(), process: None } };
+    let mut g = Gather { task: "wc", source: Source::Locs { locs: trees.to_vec(), per: 2, home: None }, full: Full::Drop { keep: keep.iter().copied().chain(d.kit()).collect(), process: None } };
+    // a tree the bot "can't reach" (behind the farm's fences) is dropped from its list
+    let mut unreachable: Vec<(i32, i32)> = vec![];
     loop {
         tokio::select! {
             _ = keepalive.tick() => { ss.out.keepalive(); ss.flush().await?; continue; }
@@ -125,7 +129,15 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                 Status::Failed(f) => {
                     t.fails += 1;
                     println!("{name}: FAIL {f} (farming {}; last msgs {:?})", fst.on_run, w.recent.iter().rev().take(3).map(|(_, m)| m.as_str()).collect::<Vec<_>>());
-                    if fst.on_run { farming::on_fail(&mut fst, &w); } else { let _ = gather::on_fail(&name, &f, &mut gst); }
+                    if fst.on_run { farming::on_fail(&mut fst, &w); } else {
+                        let _ = gather::on_fail(&name, &f, &mut gst);
+                        if w.recent.back().is_some_and(|(_, m)| m.contains("can't reach")) {
+                            if let Some((x, z)) = f.split(" at ").nth(1).and_then(|r| r.split(':').next()).and_then(|r| r.split_once(',')).and_then(|(x, z)| Some((x.trim().parse().ok()?, z.trim().parse().ok()?))) {
+                                unreachable.push((x, z));
+                                g.source = Source::Locs { locs: trees.iter().copied().filter(|t| !unreachable.contains(&(t.1, t.2))).collect(), per: 2, home: None };
+                            }
+                        }
+                    }
                 }
                 Status::Done => { if !fst.on_run { gather::on_done(&w, &mut gst); } }
                 _ => {}
@@ -150,6 +162,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                             // the harness's check (not the bot's): the views at the site against the server's state
                             check = Some((w.msg_seq, Instant::now()));
                             sick_sent = false;
+                            aged = 0;
                             ss.out.cheat("~farmcheck");
                             tally.lock().unwrap().retain(|(n, _)| n != &name);
                             tally.lock().unwrap().push((name.clone(), t.clone()));
@@ -165,10 +178,17 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                     // as it would on the wall clock while the bot chops within view)
                     let since = *chop_since.get_or_insert_with(Instant::now);
                     if let Some(q) = sick_seq {
-                        if w.msg_since(q, "can't be diseased now") { sick_sent = false; sick_seq = None; }
-                        else if w.msg_since(q, "is diseased") { sick_seq = None; hold = Some(Instant::now()); }
+                        if w.msg_since(q, "can't be diseased now") { sick_sent = false; sick_seq = None; hold = None; aged = 0; }
+                        else if w.msg_since(q, "is diseased") {
+                            sick_seq = None;
+                            let seen: Vec<String> = d.sites["falador"].patches.iter().map(|p| {
+                                let id = p.tiles.iter().find_map(|t| w.loc_changed_shape(t[0], t[1], 10));
+                                format!("{}={:?}", p.label, id.and_then(|i| d.shows(i)).map(|s| s.kind.clone()))
+                            }).collect();
+                            println!("{name}: harness: diseased; the bot at {:?} sees {}", w.pos(), seen.join(" "));
+                        }
                     }
-                    if disease && !sick_sent && since.elapsed() > Duration::from_secs(5) {
+                    if disease && !sick_sent && aged >= 10 && since.elapsed() > Duration::from_secs(5) {
                         // the first patch growing (planted, not yet due) by the bot's own memory: patch ids are the site's order
                         if let Some(i) = fst.mem.iter().position(|m| m.crop.is_some() && m.due.is_some_and(|t| t > now + 5)) {
                             let pid = d.sites["falador"].patches[i].patch;
@@ -177,6 +197,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                             // the cheat refuses a crop in its first stage (as the real roll): try again after the next tick
                             sick_sent = true;
                             sick_seq = Some(w.msg_seq);
+                            hold = Some(Instant::now());
                             chop_since = None;
                         }
                     }
@@ -187,6 +208,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                             ss.out.cheat(&format!("~farmadvance {n}"));
                             if trees_on { ss.out.cheat(&format!("~farmtreeadvance {n}")); }
                             fst.skew += n;
+                            aged += n;
                             chop_since = None;
                         }
                     }
