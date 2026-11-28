@@ -1223,3 +1223,26 @@ named `spectate-web`, so `scripts/spectate-web.sh` applies it and its name guard
 - The Works page renders tolls v1 (no `kind`) as one group and tolls v2 by kind (keystones first). Thread links mirror
   `works.py THREAD` and show only when the thread exists on the board.
 - The board keeps its 2003 forum look inside the shell, and its HTTP API is unchanged.
+
+## 2026-11-28: the site gets host files by push, on a media volume of its own (web-rework, iteration 2)
+**Decision:** scene videos, steward records and the chronicle reach the site by **host push**, as the orchestrator decided.
+The site (`overseer/web/media.mjs`) takes authenticated PUTs and stores them on a new PVC, `spectate-web-media` (10Gi, at
+`/media`). The host side is `bots/tools/site_push.py`:
+- `record.py shoot` uploads each video after transcoding (`--no-upload` skips it);
+- `steward.py` pushes each record it writes;
+- `site_push.py chronicle` is the cron path and skips an unchanged file;
+- `site_push.py videos` backfills `~/rsarmy-videos`.
+
+Videos stream with HTTP Range.
+**Why:**
+- **No mount.** A mount ties the pod to host paths, and the cluster can't see `~` anyway.
+- **A separate volume.** Video churn and retention never touch the board's SQLite file, and the board's existing 1Gi
+  PVC stays unchanged (minikube's hostpath class can't expand).
+**Small calls:**
+- **The board's key also authorises uploads** (`MEDIA_TOKEN` overrides), so there is no new Secret.
+- **Retention keeps the newest videos up to `MEDIA_KEEP_GB`=8.** A scene is about 8 MB a minute (two test councils:
+  7.8 and 8.2 MB for 100 s), so 8 GB holds roughly 1,000 scenes. The newest video is always kept. An old one
+  backfilled past the budget is deleted again at once and reported as `kept: false`. The hostpath provisioner doesn't
+  enforce the 10Gi request (the node has about 630 GB free), so the budget sits under it on purpose.
+- **The sidecar goes up before the mp4.** Retention orders by the sidecar's `recording_started`, not the upload time.
+- `scripts/spectate-web.sh`'s name guard now accepts `spectate-web-media` beside `spectate-web`.

@@ -31,6 +31,19 @@ metadata:
 subjects: [{kind: ServiceAccount, name: spectate-web, namespace: rsarmy}]
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: spectate-web}
 ---
+# The site's host-pushed files (overseer/web/media.mjs): scene videos, steward records, the chronicle. Its own volume, so
+# video churn never touches the board's database. The hostpath provisioner doesn't enforce the size; media.mjs keeps the
+# newest videos within MEDIA_KEEP_GB (8), under this request.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: spectate-web-media
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 10Gi}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -52,6 +65,7 @@ spec:
       securityContext: {fsGroup: 1000}
       volumes:
         - {name: board, persistentVolumeClaim: {claimName: spectate-web}}
+        - {name: media, persistentVolumeClaim: {claimName: spectate-web-media}}
       containers:
         - name: web
           image: rsarmy/spectate-web:dev
@@ -64,8 +78,12 @@ spec:
             - {name: BOARD_DB, value: /data/board.db}
             - name: BOARD_TOKEN
               valueFrom: {secretKeyRef: {name: spectate-web, key: board-token, optional: true}}
+            # uploads (videos, steward records, the chronicle) take the same key (media.mjs; MEDIA_TOKEN would override)
+            - {name: MEDIA_DIR, value: /media}
+            - {name: MEDIA_KEEP_GB, value: "8"}
           volumeMounts:
             - {name: board, mountPath: /data}
+            - {name: media, mountPath: /media}
           ports: [{containerPort: 8899, name: http}]
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}

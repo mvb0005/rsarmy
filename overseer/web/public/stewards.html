@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>The Stewards</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .house { border-top: 4px solid var(--hcol); margin-bottom: 16px; scroll-margin-top: 12px; }
+        .house .head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; padding: 12px 14px 8px; }
+        .house h2 { margin: 0; font: 700 16px/1.15 var(--pixel); color: var(--hcol); }
+        .house .head .right { margin-left: auto; color: var(--faint); font-size: 12px; }
+        .house .head a { font-weight: 600; text-decoration: none; }
+        .body { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); border-top: 1px solid var(--line); }
+        .body > section { padding: 10px 14px 12px; min-width: 0; }
+        .body > section + section { border-left: 1px solid var(--line); }
+        @media (max-width: 860px) { .body { grid-template-columns: minmax(0, 1fr); } .body > section + section { border-left: 0; border-top: 1px solid var(--line); } }
+        .orders { list-style: none; margin: 0; padding: 0; font-size: 13.5px; display: grid; gap: 6px; }
+        .orders li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 6px; }
+        .orders .ic { text-align: center; }
+        .orders .why { color: var(--faint); font-size: 12px; }
+        .owes { display: grid; grid-template-columns: minmax(0, 1fr) 70px auto; gap: 3px 10px; align-items: center; font-size: 12.5px; }
+        .owes .n { color: var(--muted); text-align: right; white-space: nowrap; }
+        .owes .k { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .tbl td, .tbl th { padding: 3px 6px; font-size: 12.5px; }
+        .notes { font-size: 12px; color: var(--muted); margin: 8px 0 0; padding-left: 16px; }
+        .post { font-size: 13px; border-left: 3px solid var(--hcol); padding: 4px 10px; margin-top: 8px; background: var(--surface-2); border-radius: 0 4px 4px 0; }
+        .post .h { font-size: 12px; color: var(--faint); }
+        .post .h a { color: var(--muted); }
+        h3.kicker { margin: 12px 0 6px; }
+        h3.kicker:first-child { margin-top: 0; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div class="page-head">
+        <h1>The Stewards</h1>
+        <span class="sub">Each house's steward and the planner's orders: what it reserves for the Works, what it moves, and what the house still has to learn.</span>
+    </div>
+    <div id="msg"></div>
+    <div id="houses"><div class="empty">Reading the stewards' ledgers…</div></div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, HOUSES, ago } = RS;
+    let recs = {}, board = null, works = [];
+    const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
+    const SKILL = { wc: 'Woodcutting', fish: 'Fishing', mine: 'Mining', cook: 'Cooking', thieve: 'Thieving', smith: 'Smithing', fletch: 'Fletching', rc: 'Runecraft', prayer: 'Prayer', attack: 'Attack', craft: 'Crafting' };
+    const sk = s => SKILL[s] ?? s;
+    const workTitle = id => (works.find(w => w.id === id)?.spec?.title ?? id ?? '').replace(/ \(.*\)$/, '');
+    const plain = s => String(s).replace(/\[quote=[^\]]*\][\s\S]*?\[\/quote\]/g, '').replace(/\[\/?[a-z]+(=[^\]]*)?\]/g, '').trim();
+
+    function order(q) {
+        const lv = q.level ? ` <span class="why">(${sk(q.skill)} ${q.level}; the house's best is ${q.best ?? '?'})</span>` : '';
+        if (q.type === 'job') return ['⚒', `Put ${q.bots} ${esc(q.job)}${q.bots === 1 ? '' : 's'} on ${esc(q.site ?? '?')} for ${kfmt(q.n)} ${esc(item(q.item))}${lv}`];
+        if (q.type === 'training') return ['▲', `Train ${esc(q.who ?? `${q.bots} bots`)} to ${sk(q.skill)} ${q.level} for ${esc(item(q.item))} <span class="why">(best ${q.best ?? '?'})</span>`];
+        if (q.type === 'ask') { const h = house(q.to); return ['✉', `Ask <span style="color:var(--h-${h?.key ?? 'chronicle'})">${esc(h?.name ?? q.to)}</span> for ${q.n} ${esc(item(q.item))}${q.for?.length ? ` <span class="why">for ${esc(q.for.map(item).join(', '))}</span>` : ''}`]; }
+        return ['?', `${esc(item(q.item))}: ${esc(q.why ?? q.type)}`];
+    }
+    const move = (e, to) => `<li><span class="ic">${to ? '→' : '⇒'}</span><span>${kfmt(e.items[0].n)} ${esc(item(e.items[0].item))}: <a href="${RS.botHref(e.from)}">${esc(e.from)}</a> → ${to ? `<a href="${RS.botHref(to)}">${esc(to)}</a>` : `the Architect${e.work ? `, for ${esc(workTitle(e.work))}` : ''}`} <span class="why">${esc(e.tag)}</span></span></li>`;
+
+    function card(h, r) {
+        const reqs = r.requests ?? [];
+        const owes = (r.works ?? []).filter(w => w.qty);
+        const stock = Object.entries(r.stock ?? {});
+        const posts = board ? (board.threads ?? []).flatMap(t => (t.posts ?? []).map(p => ({ t, p }))).filter(x => x.p.author === r.steward).sort((a, b) => b.p.at.localeCompare(a.p.at)).slice(0, 3) : [];
+        const fresh = new Set([...(r.consolidate ?? []), ...(r.deliver ?? [])].map(e => e.tag));
+        const inflight = (r.issued ?? []).filter(e => !fresh.has(e.tag));
+        return `<article class="card house" id="${h.id}" style="--hcol:var(--h-${h.key})">
+            <div class="head"><h2>${esc(h.name)}</h2>
+                <span>steward ${r.steward ? `<a href="${RS.botHref(r.steward)}">${esc(r.steward)}</a>` : '<span class="faint">none</span>'}</span>
+                <span class="right">planned ${ago(r.at)}${r.received ? ` · pushed ${ago(r.received)}` : ''}</span></div>
+            <div class="body">
+                <section>
+                    <h3 class="kicker">Orders</h3>
+                    ${reqs.length ? `<ul class="orders">${reqs.map(q => { const [ic, t] = order(q); return `<li><span class="ic">${ic}</span><span>${t}</span></li>`; }).join('')}</ul>` : '<div class="faint">No capability gaps: the house makes all it owes.</div>'}
+                    ${(r.asked ?? []).length ? `<h3 class="kicker">Asked of this house</h3><ul class="orders">${r.asked.map(q => { const o = house(q.by); return `<li><span class="ic">✉</span><span><span style="color:var(--h-${o?.key ?? 'chronicle'})">${esc(o?.short ?? q.by)}</span> asks for ${q.n} ${esc(item(q.item))}</span></li>`; }).join('')}</ul>` : ''}
+                    <h3 class="kicker">Moves this run</h3>
+                    ${(r.consolidate ?? []).length || (r.deliver ?? []).length ? `<ul class="orders">${(r.consolidate ?? []).map(e => move(e, e.to)).join('')}${(r.deliver ?? []).map(e => move(e, null)).join('')}</ul>` : '<div class="faint">None.</div>'}
+                    ${inflight.length ? `<div class="faint" style="font-size:12px;margin-top:6px">${inflight.length} earlier move${inflight.length === 1 ? '' : 's'} still in flight</div>` : ''}
+                    ${(r.settled ?? []).length ? `<div class="faint" style="font-size:12px">${r.settled.length} landed since the last run</div>` : ''}
+                    ${(r.notes ?? []).length ? `<ul class="notes">${r.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+                    ${posts.length ? `<h3 class="kicker">On the board</h3>${posts.map(x => `<div class="post"><div class="h"><a href="/board#t-${esc(x.t.id)}">${esc(x.t.title)}</a> · ${ago(x.p.at)}</div>${esc(plain(x.p.body).slice(0, 320))}${plain(x.p.body).length > 320 ? '…' : ''}</div>`).join('')}` : ''}
+                </section>
+                <section>
+                    <h3 class="kicker">Owed to the Works</h3>
+                    ${owes.length ? `<div class="owes">${owes.map(w => `<span class="k" title="${esc(w.kind)}">${esc(item(w.item))} <span class="faint">${esc(workTitle(w.work))}</span>${w.kind === 'keystone' ? ' <span class="pill gold">keystone</span>' : ''}</span>
+                        <div class="meter"><i style="width:${Math.min(100, 100 * w.delivered / w.qty)}%;--fill:var(--hcol)"></i></div><span class="n num">${kfmt(w.delivered)} / ${kfmt(w.qty)}</span>`).join('')}</div>` : '<div class="faint">Nothing.</div>'}
+                    <h3 class="kicker">Stock</h3>
+                    ${stock.length ? `<table class="tbl"><thead><tr><th>item</th><th class="r">held</th><th class="r">reserved</th><th class="r">kept</th><th class="r">surplus</th></tr></thead><tbody>${stock.map(([i, s]) => `<tr title="${esc((s.holders ?? []).slice(0, 5).map(x => `${x[0]} ${x[1]}`).join(', '))}">
+                        <td>${esc(item(i))}</td><td class="r num">${kfmt(s.total)}</td><td class="r num">${kfmt(r.reserve?.[i] ?? 0)}</td><td class="r num">${kfmt(r.keep?.[i] ?? 0)}</td><td class="r num">${kfmt(r.surplus?.[i] ?? 0)}</td></tr>`).join('')}</tbody></table>` : '<div class="faint">–</div>'}
+                    ${(r.landed ?? []).length ? `<div style="margin-top:8px">Keystones landed: ${r.landed.map(k => `<span class="pill gold">${esc(item(k.split('/')[1]))}</span>`).join(' ')}</div>` : ''}
+                </section>
+            </div>
+        </article>`;
+    }
+
+    function render() {
+        const el = document.getElementById('houses');
+        const hs = HOUSES.filter(h => recs[h.id]);
+        if (!hs.length) { el.innerHTML = '<div class="empty">No steward records yet. <code>bots/tools/steward.py run --apply</code> pushes them; backfill with <code>bots/tools/site_push.py stewards</code>.</div>'; return; }
+        const none = HOUSES.filter(h => !recs[h.id]);
+        el.innerHTML = hs.map(h => card(h, recs[h.id])).join('') + (none.length ? `<div class="faint" style="font-size:12.5px">No steward: ${none.map(h => esc(h.name)).join(', ')}.</div>` : '');
+    }
+
+    async function load() {
+        try {
+            const [r, w] = await Promise.all([getJSON('/media/api/stewards'), getJSON('/api/works').catch(() => ({ works: [] }))]);
+            recs = r; works = w.works ?? [];
+            document.getElementById('msg').innerHTML = '';
+        } catch (e) {
+            document.getElementById('msg').innerHTML = `<div class="banner bad">Can't read the stewards' records: ${esc(e.message)}. Retrying.</div>`;
+        }
+        render();
+    }
+    getJSON('/board/api/state').then(s => { board = s; render(); }).catch(() => {});
+    load();
+    setInterval(load, 60000);
+</script>
+</body>
+</html>

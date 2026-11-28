@@ -3,7 +3,7 @@
 #   docker build -f infra/docker/spectate-web.Dockerfile -t rsarmy/spectate-web:dev .
 FROM node:24-slim
 WORKDIR /app
-COPY overseer/web/server.mjs overseer/web/board.mjs overseer/web/kube.mjs ./
+COPY overseer/web/server.mjs overseer/web/board.mjs overseer/web/kube.mjs overseer/web/media.mjs ./
 # every page (*.html) and the site shell (public/site/): the .dockerignore whitelist keeps local build copies out
 COPY overseer/web/public/ ./public/
 # build artifacts: the webclient's world-map bundle (bun run build) and the engine's packed world map

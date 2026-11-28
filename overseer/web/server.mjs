@@ -10,17 +10,20 @@
 //   GET  /board, /board/api/*, POST /board/api/*     the Muster Board, our in-world forum (board.mjs)
 //   GET  /houses, /works, /bots, /incidents          the site's other pages (public/<page>.html, shared shell public/site/)
 //   GET  /api/houses, /api/works, /api/bots          the army's Bot / Faction / Work CRs, polled by kube.mjs
+//   GET  /bots/<name>                                one bot's profile (public/bot.html)
+//   *    /media/...                                  host-pushed videos, steward records and the chronicle (media.mjs)
 //   GET  /paths, POST /paths                         the bots' live web-walk trips (scripts/spectate-feed.py posts them
 //                                                    from the host; in memory, so painting never needs the engine)
 //
 // Env: PORT (default 8899), WORLD_URL (default http://world-0.world.rsarmy.svc.cluster.local:8888), KUBE_API (kube.mjs),
-// BOARD_DB / BOARD_TOKEN (board.mjs).
+// BOARD_DB / BOARD_TOKEN (board.mjs), MEDIA_DIR / MEDIA_KEEP_GB / MEDIA_TOKEN (media.mjs).
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { boardApi } from './board.mjs';
 import { kubeApi } from './kube.mjs';
+import { mediaApi } from './media.mjs';
 
 const PORT = Number(process.env.PORT ?? 8899);
 const WORLD = new URL(process.env.WORLD_URL ?? 'http://world-0.world.rsarmy.svc.cluster.local:8888');
@@ -32,6 +35,7 @@ const TYPES = {
     '.svg': 'image/svg+xml',
     '.json': 'application/json',
     '.woff2': 'font/woff2',
+    '.mp4': 'video/mp4',
     '.js': 'text/javascript; charset=utf-8',
     '.map': 'application/json',
     '.jag': 'application/octet-stream',
@@ -102,13 +106,17 @@ function pathsApi(req, res) {
     });
 }
 
-const PAGES = new Set(['/houses', '/works', '/bots', '/incidents']);
+const PAGES = new Set(['/houses', '/works', '/bots', '/incidents', '/scenes', '/stewards', '/chronicle']);
 const server = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://x');
     if (pathname === '/paths') {
         pathsApi(req, res);
     } else if (pathname.startsWith('/board/api/')) {
         boardApi(req, res, pathname);
+    } else if (pathname.startsWith('/media/')) {
+        mediaApi(req, res, pathname);
+    } else if (pathname.startsWith('/bots/') && pathname.length > 6 && (req.method === 'GET' || req.method === 'HEAD')) {
+        serveStatic(req, res, '/bot.html');
     } else if (pathname.startsWith('/api/')) {
         kubeApi(req, res, pathname);
     } else if (pathname === '/board' || pathname === '/board/') {

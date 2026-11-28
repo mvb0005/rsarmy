@@ -220,6 +220,8 @@
             gap: 1px 6px;
             align-items: center;
         }
+        #app .legend .lg { width: auto; padding: 0 6px; margin: 0 0 2px; font-size: 11px; background: transparent; color: #9aa0a8; border: 1px solid #3a4048; border-radius: 3px; cursor: pointer; }
+        #app .legend .lg.on { color: #f0c24a; border-color: #f0c24a; }
         .legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
         .legend .c { color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
         .legend .t { grid-column: 1 / 4; color: var(--dim); margin-bottom: 2px; }
@@ -294,6 +296,13 @@
                     <option value="players">not bots</option>
                     <option value="err">with errors</option>
                     <option value="inc">in an incident</option>
+                    <optgroup label="a house">
+                        <option value="h:ninth-altar">The Ninth Altar</option>
+                        <option value="h:falador-charter">The Falador Charter</option>
+                        <option value="h:greenwardens">The Greenwardens</option>
+                        <option value="h:iron-oath">The Iron Oath</option>
+                        <option value="h:unbanked">The Unbanked</option>
+                    </optgroup>
                 </select>
                 <select id="sort" title="sort">
                     <option value="name">name</option>
@@ -578,22 +587,52 @@
     }
 
     // the dots are the account list's current search/filter, online accounts only
+    // colour the dots by job (default) or by house (?color=house): the house colours are the capes, bright for the map
+    const HOUSE_RGB = { 'ninth-altar': 0xa982e6, 'falador-charter': 0x6c9df2, greenwardens: 0x62c06b, 'iron-oath': 0xf0695c, unbanked: 0x2a2a2a };
+    let colorBy = params0.get('color') === 'house' ? 'house' : 'job';
+    const houseRgb = f => HOUSE_RGB[f] ?? NOT_BOT_RGB;
+    const houseName = f => RS.house(f)?.name ?? 'no house';
+    function dotKey(a) { return colorBy === 'house' ? (factionOf(a.name) ?? (a.b ? 'none' : 'not a bot')) : (a.b?.job ?? 'not a bot'); }
+    function dotRgb(k) { return colorBy === 'house' ? houseRgb(k) : k === 'not a bot' ? NOT_BOT_RGB : jobRgb(k); }
+
     function postBots() {
         if (mode !== 'map') return;
         const online = shown.filter(a => a.p);
         const on = online.filter(a => onMap(a.p));
         const off = online.length - on.length;
-        postMap(['bots', on.map(a => a.p.name), on.map(a => a.p.x), on.map(a => a.p.z), on.map(a => jobRgb(a.b?.job)), on.map(a => (a.p.idle ? 1 : 0)), selected ? selectedName() : null]);
+        postMap(['bots', on.map(a => a.p.name), on.map(a => a.p.x), on.map(a => a.p.z), on.map(a => dotRgb(dotKey(a))), on.map(a => (a.p.idle ? 1 : 0)), selected ? selectedName() : null]);
         postPaths();
         const counts = new Map();
         for (const a of on) {
-            const k = a.b?.job ?? 'not a bot';
+            const k = dotKey(a);
             counts.set(k, (counts.get(k) ?? 0) + 1);
         }
         const rows = [...counts].sort((x, y) => y[1] - x[1]);
         const under = on.filter(a => a.p.z >= 6400).length;
-        $('legend').innerHTML = `<span class="t num">${on.length} on the map${under ? ` · ${under} underground (hollow)` : ''}${off ? ` · ${off} off-map (altars, instances)` : ''}</span>` +
-            rows.map(([j, n]) => `<i style="background:${hex(j === 'not a bot' ? NOT_BOT_RGB : jobRgb(j))}"></i><span>${esc(j)}</span><span class="c">${n}</span>`).join('');
+        const label = k => colorBy === 'house' ? (k === 'none' ? 'bots in no house' : k === 'not a bot' ? k : houseName(k)) : k;
+        $('legend').innerHTML = `<span class="t">colour by <button class="lg ${colorBy === 'job' ? 'on' : ''}" data-c="job">job</button> <button class="lg ${colorBy === 'house' ? 'on' : ''}" data-c="house">house</button></span>`
+            + `<span class="t num">${on.length} on the map${under ? ` · ${under} underground (hollow)` : ''}${off ? ` · ${off} off-map (altars, instances)` : ''}</span>` +
+            rows.map(([j, n]) => `<i style="background:${hex(dotRgb(j))}"></i><span>${esc(label(j))}</span><span class="c">${n}</span>`).join('');
+    }
+    document.addEventListener('click', e => {
+        const b = e.target.closest('.legend button[data-c]');
+        if (!b || b.dataset.c === colorBy) return;
+        colorBy = b.dataset.c;
+        const p = new URLSearchParams(location.search);
+        colorBy === 'house' ? p.set('color', 'house') : p.delete('color');
+        history.replaceState(null, '', p.toString() ? `?${p}` : location.pathname);
+        postBots();
+    });
+
+    // each bot's house, from the Bot CRs (site API /api/bots, kube.mjs): the house filter and the house colours
+    let factions = new Map();
+    const factionOf = name => factions.get(norm(name)) ?? null;
+    async function pollFactions() {
+        try {
+            const j = await getJSON('/api/bots');
+            factions = new Map((j.bots ?? []).filter(b => b.faction).map(b => [norm(b.name), b.faction]));
+            if ($('group').value.startsWith('h:') || mode === 'map') renderList();
+        } catch { /* the CR poller is optional here */ }
     }
 
     window.addEventListener('message', e => {
@@ -676,6 +715,7 @@
             if (group === 'players' && (a.b || !a.p)) return false;
             if (group === 'err' && !a.b?.error) return false;
             if (group === 'inc' && !a.b?.incident) return false;
+            if (group.startsWith('h:') && factionOf(a.name) !== group.slice(2)) return false;
             if (!q) return true;
             return [a.name, a.b?.job, a.b?.where, a.b?.state].some(s => s && String(s).toLowerCase().includes(q));
         });
@@ -783,7 +823,7 @@
         }
         const d = detailData;
         const b = army?.bots?.[selected] ?? Object.entries(army?.bots ?? {}).find(([n]) => norm(n) === norm(selected))?.[1];
-        let h = `<h2>${esc(d?.name ?? selected)}</h2>`;
+        let h = `<h2>${esc(d?.name ?? selected)} <a href="${RS.botHref(d?.name ?? selected)}" class="faint" style="font-size:12px;font-weight:400" title="the bot's profile page">profile ›</a></h2>`;
         if (d) {
             const total = d.skills.reduce((s, k) => s + k.base, 0);
             const totalXp = d.skills.reduce((s, k) => s + k.xp, 0);
@@ -927,7 +967,7 @@
     function schedule() {
         timers.forEach(clearInterval);
         const slow = document.hidden ? 5 : 1;
-        timers = [setInterval(pollFast, 2500 * slow), setInterval(pollArmy, 5000 * slow), setInterval(pollDetail, 2500 * slow), setInterval(pollPaths, 3000 * slow)];
+        timers = [setInterval(pollFast, 2500 * slow), setInterval(pollArmy, 5000 * slow), setInterval(pollDetail, 2500 * slow), setInterval(pollPaths, 3000 * slow), setInterval(pollFactions, 30000 * slow)];
     }
     document.addEventListener('visibilitychange', () => {
         schedule();
@@ -936,6 +976,7 @@
 
     buildView();
     pollFast().then(pollArmy);
+    pollFactions();
     pollDetail();
     schedule();
 </script>

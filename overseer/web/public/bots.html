@@ -31,7 +31,7 @@
 <main class="page" style="max-width:1400px">
     <div class="page-head">
         <h1>The Roster</h1>
-        <span class="sub">Every bot in the army: its house, job and what it is doing. A name opens it in Spectate.</span>
+        <span class="sub">Every bot in the army: its house, job and what it is doing. A name opens its profile, ▶ watches it.</span>
         <span class="right" id="age"></span>
     </div>
     <div id="msg"></div>
@@ -99,7 +99,7 @@
             const p = players.get(norm(b.name)), h = house(b.faction);
             const inc = b.incident;
             return `<tr>
-                <td><span class="dot ${p ? 'on' : ''}" title="${p ? 'online' : 'offline'}"></span><a href="/?sel=${encodeURIComponent(b.name)}">${esc(b.name)}</a>${b.role ? ` <span class="pill gold">${esc(b.role)}</span>` : ''}${b.shunned ? ' <span class="pill warn">shunned</span>' : ''}${b.paused ? ' <span class="pill">paused</span>' : ''}</td>
+                <td><span class="dot ${p ? 'on' : ''}" title="${p ? 'online' : 'offline'}"></span><a href="${RS.botHref(b.name)}">${esc(b.name)}</a>${p ? ` <a href="/?sel=${encodeURIComponent(b.name)}" class="faint" title="watch ${esc(b.name)}" style="font-weight:400">▶</a>` : ''}${b.role ? ` <span class="pill gold">${esc(b.role)}</span>` : ''}${b.shunned ? ' <span class="pill warn">shunned</span>' : ''}${b.paused ? ' <span class="pill">paused</span>' : ''}</td>
                 <td>${h ? `<span class="h"><span class="swatch" style="background:var(--h-${h.key})"></span>${esc(h.short)}</span>` : `<span class="faint">${esc(b.group ?? '–')}</span>`}</td>
                 <td>${esc(b.job ?? '–')}</td>
                 <td>${esc(b.task ? `quest ${b.task}` : b.site ?? '–')}</td>

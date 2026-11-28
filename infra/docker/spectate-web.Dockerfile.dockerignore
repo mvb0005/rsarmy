@@ -3,6 +3,7 @@
 !overseer/web/server.mjs
 !overseer/web/board.mjs
 !overseer/web/kube.mjs
+!overseer/web/media.mjs
 !overseer/web/public/*.html
 !overseer/web/public/site
 !server/webclient/out/mapview.js
