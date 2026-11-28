@@ -6,7 +6,11 @@
 //! capture and score, a dropped standard and its return home, a death and respawn (an explosive potion dropped), a
 //! barricade set up and burnt, a catapult shot, every door means (barrier, large door open/close, break, repair,
 //! side door unlock/lock/picklock), the tunnels' rocks mined, tickets for a win, a loss and a draw, and a ticket
-//! purchase from Lanthus.
+//! purchase from Lanthus (its rev 377 scoreboard and the exchange in the shop frame), and (11) a god's portal turning
+//! a player wearing another god's symbol into a rabbit until the game starts.
+//!   CW_CHEST=1 castlewarstest --prefix X   the lobby bank chest through Exec's BankOps (log in X once before: a fresh
+//!                                          account's first session doesn't see its inventory)
+//!   castlewarstest --setup "<acct>" --cheats "a;b"   a test account for an rcarmy run (setup cheats only)
 use anyhow::{bail, Context, Result};
 use std::time::{Duration, Instant};
 use swarm::castlewars::{self as cw, View};

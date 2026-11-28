@@ -81,7 +81,10 @@ chosen and labelled **ours** in the scripts.
   from outside the wall climbs you up (one way); no rope loc is left behind (ours).
 - **Later-era extras left out:** plaudits and supply crates (dedicated worlds, 2025), the cloak's Surrender option
   (2017), the Castle Wars bracelet, the 500-total-skill barricade rule, dedicated-world barricade limits (10 + 7),
-  halos, hybrid helms. The god-item transforms (sheep, imp, rabbit) are last in the order.
+  halos, hybrid helms.
+- **God-item transforms, built** ([OSW]): another god's blessed symbol, staff or holy book worn into a portal makes a
+  rabbit (Saradomin's), sheep (Guthix's) or imp (Zamorak's), 377 npcs 1529-1531, with only chat, music and settings
+  tabs, until the game starts. **No random events** in the arena, tunnels or waiting rooms (OSRS: "most minigames").
 - The [C15] green/white minimap dots and the team-only left-click Attack need the client (section 2): out.
 - **Bots:** any house's bot is sent on one game by the swarm control key `"castlewars"` (default off): it leaves its
   job, rings to the lobby, banks what may not go in, plays, banks its tickets and goes back to its job

@@ -146,7 +146,7 @@ pub enum Action {
 }
 
 /// bank chests open with op1 ("Use"; castlewars_bankchest 4483), booths with op2 ("Bank")
-pub const BANK_CHESTS: [u16; 1] = [4483];
+pub const BANK_CHESTS: [u16; 1] = [crate::castlewars::LOC_BANKCHEST];
 pub fn booth_op(loc: u16) -> u8 { if BANK_CHESTS.contains(&loc) { 1 } else { 2 } }
 
 #[derive(Debug, Clone, PartialEq)]

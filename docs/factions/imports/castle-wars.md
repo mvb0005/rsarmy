@@ -27,7 +27,8 @@ the team-only doors and barriers are "special" handlers, so the bots' Brain walk
 
 ## NPCs (all **imported**)
 `npc377_1526` Lanthus (also the game's controller: varns, 5-tick timer), `npc377_1532`–`1535` the four barricades
-(Saradomin, Saradomin burning, Zamorak, Zamorak burning). 5 NPC ids of the shared 688.
+(Saradomin, Saradomin burning, Zamorak, Zamorak burning). 5 NPC ids of the shared 688. Second shift: `npc377_1529` sheep, `npc377_1530` rabbit, `npc377_1531` imp (the
+god-item transforms; models `mdl377_2887`, `3784`, `3786`, `3787`, `4042`; seqs reused): 8 NPC ids in all.
 
 ## Locs (**imported**)
 `loc377_4900/4901` (a dropped standard, "Take"), `loc377_4902/4903` (the standard on its stand, "Capture"), plus the
@@ -51,7 +52,7 @@ Models imported for the overlay and scoreboard icons: `mdl377_4853`, `4855`, `48
 ## Hand-pinned ids (not importer-assigned; the orchestrator renumbers at merge)
 | kind | ids | names |
 |---|---|---|
-| varp (pinned range 490-519) | 490-502 (first shift), **503-505** | `cw_hud_sara`, `cw_hud_zam`, `cw_hud_mins` (transmitted: the overlay's CS1 reads them, as 377 read its varps 378/377/380) |
+| varp (pinned range 490-519) | 490-502 (first shift), **503-506** | `cw_hud_sara`, `cw_hud_zam`, `cw_hud_mins` (transmitted: the overlay's CS1 reads them, as 377 read its varps 378/377/380); `cw_transformed` (perm) |
 | varbit (no pinned range: will collide with Farming's 71-79) | **71-84** | `cw_sara_*`/`cw_zam_*`: door 0-6, side 7, rocks1 8, rocks2 9, catapult 10, flag 21-22, score 24-31 (377 varbits 136-155) |
 | inv (pinned 235-239) | **235** | `castlewars_exchange` |
 | interface (pinned 11400-11499) | **11400-11460** | above |
@@ -62,4 +63,3 @@ Models imported for the overlay and scoreboard icons: `mdl377_4853`, `4855`, `48
 | what | stand-in |
 |---|---|
 | the catapult aiming interface (377 interface 11169) | two number prompts (`p_countdialog`). 377's has **164 components** (mostly the frame: 30 tiles, ~100 borders), which can't fit our 100-id range next to the overlays; it needs its own range of 164 ids (asked) |
-| the god-item transforms (sheep, imp, rabbit: npc 1529–1531) | not built (last in the order) |
