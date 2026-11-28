@@ -29,21 +29,22 @@ KEYS=$HOME/.config/rsarmy
 image() {
   local what=${1:-default} sha=${2:-$(git rev-parse --short=12 HEAD)} ctx
   ctx=$(mktemp -d); trap "rm -rf '$ctx'" RETURN
-  if [[ $what == ops || $what == default || $what == all ]]; then
+  # recorder/llm sit on rsarmy/ops:<sha>: build it first when this sha has none
+  if [[ $what == ops || $what == default || $what == all ]] || ! dock image inspect "rsarmy/ops:$sha" >/dev/null 2>&1; then
     mkdir -p "$ctx/ops/app"
     git archive "$sha" bots/tools bots/data bots/crates/swarm/src/architect.rs docs scripts infra/k8s | tar -x -C "$ctx/ops/app"
     cp "$(command -v kubectl)" "$ctx/ops/kubectl"
-    cp infra/docker/ops.Dockerfile "$ctx/ops/Dockerfile"
+    git show "$sha:infra/docker/ops.Dockerfile" > "$ctx/ops/Dockerfile"
     echo "building rsarmy/ops:$sha ($(du -sh "$ctx/ops" | cut -f1))"
     dock build -q --build-arg RSARMY_SHA="$sha" -t "rsarmy/ops:$sha" -t rsarmy/ops:dev "$ctx/ops"
   fi
   if [[ $what == recorder || $what == default || $what == all ]]; then
-    mkdir -p "$ctx/rec" && cp infra/docker/recorder.Dockerfile "$ctx/rec/Dockerfile"
+    mkdir -p "$ctx/rec" && git show "$sha:infra/docker/recorder.Dockerfile" > "$ctx/rec/Dockerfile"
     echo "building rsarmy/recorder:$sha on rsarmy/ops:$sha"
     dock build -q --build-arg OPS="rsarmy/ops:$sha" -t "rsarmy/recorder:$sha" -t rsarmy/recorder:dev "$ctx/rec"
   fi
   if [[ $what == llm || $what == all ]]; then
-    mkdir -p "$ctx/llm" && cp infra/docker/ops-llm.Dockerfile "$ctx/llm/Dockerfile"
+    mkdir -p "$ctx/llm" && git show "$sha:infra/docker/ops-llm.Dockerfile" > "$ctx/llm/Dockerfile"
     cp -L "$HOME/.local/bin/claude" "$ctx/llm/claude"
     echo "building rsarmy/ops-llm:$sha on rsarmy/ops:$sha (claude $("$ctx/llm/claude" --version 2>/dev/null | head -1))"
     dock build -q --build-arg OPS="rsarmy/ops:$sha" -t "rsarmy/ops-llm:$sha" -t rsarmy/ops-llm:dev "$ctx/llm"
