@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Push host files to the army's site (overseer/web/media.mjs, http://mvb-desktop:8899): the pod never reads the host.
+
+  bots/tools/site_push.py videos [FILE.mp4 ...]   scene videos and their sidecars (default: every ~/rsarmy-videos/*.mp4;
+                                                  a file already on the site at the same size is skipped)
+  bots/tools/site_push.py stewards                each house's latest record, ~/.local/state/rsarmy/steward-<house>.json
+  bots/tools/site_push.py chronicle               bots/data/chronicle.jsonl (cron-able; skipped when unchanged)
+  bots/tools/site_push.py all                     the three, in that order
+
+record.py uploads each video after a shoot, and steward.py pushes the records after each applied run; this CLI is the
+backfill and the cron path. Key: ~/.config/rsarmy/board-token (the board's key; the site accepts it for uploads).
+SITE_URL (else BOARD_URL) overrides http://127.0.0.1:8899; SITE_TOKEN overrides the key (tests). Stdlib only, so record.py's venv can import it too.
+"""
+import glob, hashlib, json, os, sys, urllib.error, urllib.parse, urllib.request
+
+URL = (os.environ.get("SITE_URL") or os.environ.get("BOARD_URL") or "http://127.0.0.1:8899").rstrip("/")
+KEY_FILE = os.path.expanduser("~/.config/rsarmy/board-token")
+VIDEOS = os.path.expanduser("~/rsarmy-videos")
+STATE = os.path.expanduser("~/.local/state/rsarmy")
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+CHRONICLE = os.path.join(ROOT, "bots", "data", "chronicle.jsonl")
+
+
+def key():
+    if os.environ.get("SITE_TOKEN"):
+        return os.environ["SITE_TOKEN"].strip()
+    try:
+        return open(KEY_FILE).read().strip()
+    except OSError:
+        raise SystemExit(f"site_push: no key at {KEY_FILE}")
+
+
+def _req(method, route, body=None, length=None, ctype="application/octet-stream", timeout=60):
+    hdr = {"authorization": "Bearer " + key()} if method == "PUT" else {}
+    if body is not None:
+        hdr["content-type"] = ctype
+        if length is not None:
+            hdr["content-length"] = str(length)
+    req = urllib.request.Request(f"{URL}/media/api/{route}", data=body, method=method, headers=hdr)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
+
+
+def put_file(route, path, ctype):
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        st, _, body = _req("PUT", route, f, size, ctype, timeout=max(60, size // 2_000_000))
+    if st != 200:
+        raise RuntimeError(f"PUT {route}: HTTP {st} {body[:200]!r}")
+    return json.loads(body)
+
+
+def put_bytes(route, data, ctype="application/json"):
+    st, _, body = _req("PUT", route, data, len(data), ctype)
+    if st != 200:
+        raise RuntimeError(f"PUT {route}: HTTP {st} {body[:200]!r}")
+    return json.loads(body)
+
+
+def remote_size(name):
+    st, hdr, _ = _req("HEAD", "videos/" + urllib.parse.quote(name))
+    return int(hdr.get("x-size", -1)) if st == 200 else None
+
+
+def push_video(mp4, force=False):
+    """the sidecar, then the mp4 (skipped when the site has it at this size). Returns a one-line summary."""
+    name = os.path.basename(mp4)
+    if not name.endswith(".mp4"):
+        raise ValueError(f"{mp4}: not an .mp4")
+    side = mp4[:-4] + ".json"
+    out = []
+    # the sidecar first: the site orders videos for retention by its recording time
+    if os.path.exists(side):
+        put_file("videos/" + urllib.parse.quote(os.path.basename(side)), side, "application/json")
+        out.append("sidecar")
+    if force or remote_size(name) != os.path.getsize(mp4):
+        r = put_file("videos/" + urllib.parse.quote(name), mp4, "video/mp4")
+        out.append(f"{name} {r['bytes'] / 1e6:.1f} MB" + ("" if r.get("kept", True) else " NOT KEPT (older than the site's newest MEDIA_KEEP_GB)")
+                   + (f" (retention removed {', '.join(r['removed'])})" if r.get("removed") else ""))
+    else:
+        out.append(f"{name} already there")
+    return " + ".join(out)
+
+
+def push_videos(paths=None, force=False):
+    paths = paths or sorted(glob.glob(os.path.join(VIDEOS, "*.mp4")))
+    for p in paths:
+        try:
+            print("video:", push_video(p, force))
+        except Exception as e:
+            print(f"video: {p}: {e}", file=sys.stderr)
+
+
+def push_stewards(houses=None):
+    for f in sorted(glob.glob(os.path.join(STATE, "steward-*.json"))):
+        house = os.path.basename(f)[len("steward-"):-len(".json")]
+        if houses and house not in houses:
+            continue
+        try:
+            r = put_file(f"stewards/{house}.json", f, "application/json")
+            print(f"steward: {house} {r['bytes']} bytes")
+        except Exception as e:
+            print(f"steward: {house}: {e}", file=sys.stderr)
+
+
+def push_chronicle(force=False):
+    """the whole file; skipped when its hash matches the last push (state: ~/.local/state/rsarmy/site-chronicle.sha)"""
+    if not os.path.exists(CHRONICLE):
+        print("chronicle: no file"); return
+    data = open(CHRONICLE, "rb").read()
+    sha = hashlib.sha256(data).hexdigest()
+    mark = os.path.join(STATE, "site-chronicle.sha")
+    if not force and os.path.exists(mark) and open(mark).read().strip() == sha:
+        print("chronicle: unchanged"); return
+    r = put_bytes("chronicle", data, "application/x-ndjson")
+    os.makedirs(STATE, exist_ok=True)
+    open(mark, "w").write(sha)
+    print(f"chronicle: {r['chapters']} chapters")
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("what", choices=["videos", "stewards", "chronicle", "all"])
+    ap.add_argument("files", nargs="*")
+    ap.add_argument("--force", action="store_true", help="upload even when the site has it")
+    a = ap.parse_args()
+    if a.what in ("videos", "all"):
+        push_videos(a.files if a.what == "videos" else None, a.force)
+    if a.what in ("stewards", "all"):
+        push_stewards()
+    if a.what in ("chronicle", "all"):
+        push_chronicle(a.force)
+
+
+if __name__ == "__main__":
+    main()

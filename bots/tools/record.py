@@ -20,7 +20,8 @@ existing staff commands (::tele, ::setvis, ::spectate).
       test worlds only: a scripted actor (logs in, teles, says its lines from a scene file at start+at). With
       record.py shoot this fakes a scene on a tw-* world without the swarm.
 
-Output: ~/rsarmy-videos/<date>-<id>.mp4 plus <same>.json (scene id, lines, cast, world, times, ffprobe). The camera
+Output: ~/rsarmy-videos/<date>-<id>.mp4 plus <same>.json (scene id, lines, cast, world, times, ffprobe). Each shoot then
+uploads both to the site's Scenes page (http://mvb-desktop:8899/scenes, bots/tools/site_push.py) unless --no-upload. The camera
 account (default "Camera One", staff >= 2 on world-0) reads its password from ~/.config/rsarmy/camera.pass (made on
 first use; the login server auto-creates the account with it). Playwright lives in a venv outside git:
   python3 -m venv ~/.cache/rsarmy/recorder-venv && ~/.cache/rsarmy/recorder-venv/bin/pip install playwright
@@ -386,6 +387,15 @@ async def shoot(a, scene=None):
     with open(side, "w") as f:
         json.dump(meta, f, indent=1)
     log(f"{out}: {meta['mp4']} (browser {meta['source_fps']} fps); sidecar {side}")
+    if not a.no_upload:
+        # the site's Scenes page (overseer/web/media.mjs); a failed upload never fails the shoot: backfill with
+        # bots/tools/site_push.py videos
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import site_push
+            log("uploaded:", site_push.push_video(out))
+        except BaseException as e:
+            log(f"upload failed ({e}); retry: bots/tools/site_push.py videos {out}")
     return out
 
 
@@ -471,7 +481,8 @@ def watch(a):
                 json.dump(sc, f)
             cmd = [sys.executable, os.path.abspath(__file__), "shoot", "--world", a.world, "--at", "{},{},{}".format(*at),
                    "--from", str(int(max(t0, now))), "--to", str(int(t1)), "--id", sid,
-                   "--scene", scene_file, "--out", out, "--account", a.account, "--crop", a.crop] + (["--follow", follow] if follow else [])
+                   "--scene", scene_file, "--out", out, "--account", a.account, "--crop", a.crop] + (["--follow", follow] if follow else []) \
+                + (["--no-upload"] if a.no_upload else [])
             logf = open(out[:-4] + ".log", "a")
             running[sid] = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT, start_new_session=True)
             state["scenes"][sid] = {"status": "shooting", "pid": running[sid].pid, "out": out, "from": int(t0),
@@ -560,6 +571,7 @@ def main():
     s.add_argument("--account", default="Camera One")
     s.add_argument("--password", help="default: ~/.config/rsarmy/camera.pass")
     s.add_argument("--keep-webm", action="store_true")
+    s.add_argument("--no-upload", action="store_true", help="don't upload the video to the site's Scenes page")
     w = sub.add_parser("watch")
     w.add_argument("--world", default="http://localhost:8888")
     w.add_argument("--ctl", nargs="*")
@@ -569,6 +581,7 @@ def main():
     w.add_argument("--tail", type=float, default=15, help="keep rolling this long after end_at")
     w.add_argument("--account", default="Camera One")
     w.add_argument("--crop", choices=sorted(CROPS), default="scene")
+    w.add_argument("--no-upload", action="store_true", help="the shoots don't upload to the site's Scenes page")
     r = sub.add_parser("prep")
     r.add_argument("--world", default="http://localhost:8888")
     r.add_argument("--account", default="Camera One")

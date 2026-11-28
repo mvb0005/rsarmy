@@ -21,7 +21,8 @@ The rules, in order (fixed; Claude changes priorities only through each Faction'
      unique tag, tracked until the Work's status shows it (in flight until then, so nothing is sent twice);
   5. the rest is surplus, back to progression;
   6. a stretch or keystone item no member holds becomes a request: training, a job change, or an ask to another house.
-Each run writes ~/.local/state/rsarmy/steward-<house>.json (the record; Claude audits it, `post` reads it).
+Each run writes ~/.local/state/rsarmy/steward-<house>.json (the record; Claude audits it, `post` reads it) and pushes it
+to the site's Stewards page (bots/tools/site_push.py stewards).
 Always context rsarmy.
 """
 import argparse, json, math, os, re, subprocess, sys, time
@@ -648,6 +649,17 @@ def apply(recs, ctx, houses):
         subprocess.run(K + ["label", "bot", re.sub(r"[^a-z0-9]+", "-", st.lower()).strip("-"), "rsarmy.dev/role=steward", "--overwrite"],
                        capture_output=True, text=True)
         json.dump(recs[h], open(rec_path(h), "w"), indent=1)
+    push_site([h for h in houses if h in recs])
+
+
+def push_site(houses):
+    """the site's Stewards page (overseer/web/media.mjs): each written record; a failure never stops the steward"""
+    try:
+        sys.path.insert(0, HERE)
+        import site_push
+        site_push.push_stewards(houses)
+    except BaseException as e:
+        print(f"steward: site push failed ({e}); retry: bots/tools/site_push.py stewards", file=sys.stderr)
 
 
 def cmd_plan(house, do_apply):
@@ -704,6 +716,7 @@ def cmd_post(house, do_apply, fresh=False):
             # recorded after each post, so a later failure can't post this one twice
             posted.add(ev["id"]); rec["posted"] = sorted(posted)
             json.dump(rec, open(rec_path(h), "w"), indent=1)
+            push_site([h])
 
 
 def main():

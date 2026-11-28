@@ -27,12 +27,16 @@
         ['houses', '/houses', 'Houses'],
         ['works', '/works', 'Works'],
         ['bots', '/bots', 'Bots'],
-        ['incidents', '/incidents', 'Incidents']
+        ['incidents', '/incidents', 'Incidents'],
+        ['scenes', '/scenes', 'Scenes'],
+        ['stewards', '/stewards', 'Stewards'],
+        ['chronicle', '/chronicle', 'Chronicle']
     ];
     function current() {
         const p = location.pathname.replace(/\/$/, '') || '/';
         if (p === '/' || p === '/index.html') return new URLSearchParams(location.search).get('view') === 'map' ? 'map' : 'spectate';
         if (p.startsWith('/board')) return 'board';
+        if (p.startsWith('/bots/')) return 'bots';
         return p.slice(1).replace(/\.html$/, '');
     }
 
@@ -89,6 +93,8 @@
 
     window.RS = {
         HOUSES, house, esc, kfmt, age, ago, getJSON, store,
+        // a bot's profile page (public/bot.html)
+        botHref: name => `/bots/${encodeURIComponent(name)}`,
         hc: k => `var(--h-${house(k)?.key ?? 'chronicle'})`,
         status(html) { mount(); const s = document.getElementById('shell-status'); if (s) s.innerHTML = html; },
         setNav(k) { document.querySelectorAll('.shell nav a').forEach(a => { const m = a.dataset.nav === k; a.classList.toggle('on', m); m ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); }); }

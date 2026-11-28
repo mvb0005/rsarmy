@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Bot profile</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .hero { border-top: 4px solid var(--hcol); padding: 14px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-bottom: 14px; }
+        .hero h1 { margin: 0; font: 700 24px/1.1 var(--pixel); letter-spacing: .5px; }
+        .hero .who { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+        .hero .tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .hero .house { color: var(--hcol); font-weight: 600; text-decoration: none; }
+        .hero .acts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+        .hero .acts a { text-decoration: none; }
+        .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--faint); }
+        .dot.on { background: var(--ok); }
+        .cols { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; }
+        @media (max-width: 860px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+        .stack { display: grid; gap: 14px; }
+        .skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 4px; }
+        .skill { background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: 4px 7px; }
+        .skill .s { color: var(--muted); font-size: 11.5px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .skill .l { font-weight: 650; }
+        .skill .l.boost { color: var(--ok); }
+        .skill .l.drain { color: var(--bad); }
+        .skill .x { color: var(--faint); font-size: 11.5px; float: right; margin-top: 2px; }
+        .items { margin: 0; padding: 0; list-style: none; columns: 2; column-gap: 14px; font-size: 13px; }
+        .items li { display: flex; justify-content: space-between; gap: 6px; break-inside: avoid; }
+        .items li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .items li span:last-child { color: var(--muted); }
+        .err { color: var(--bad); font-size: 13px; overflow-wrap: anywhere; margin-top: 6px; }
+        .post { border-top: 1px dashed var(--line); padding: 8px 0; font-size: 13px; }
+        .post:first-of-type { border-top: 0; }
+        .post .h { color: var(--faint); font-size: 12px; }
+        .post .h a { color: var(--muted); }
+        .post .b { margin-top: 3px; overflow-wrap: anywhere; }
+        .sig { color: var(--muted); font-style: italic; }
+        .inc { padding: 6px 0; border-top: 1px dashed var(--line); font-size: 13px; }
+        .inc:first-of-type { border-top: 0; }
+        h2.kicker { margin-bottom: 8px; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div id="msg"></div>
+    <article class="card hero" id="hero"><div class="empty" style="padding:6px 0">Looking for the bot…</div></article>
+    <div class="cols">
+        <div class="stack">
+            <section class="card pad"><h2 class="kicker">Status</h2><div id="status" class="muted">–</div></section>
+            <section class="card pad"><h2 class="kicker">Job</h2><div id="job" class="muted">–</div></section>
+            <section class="card pad"><h2 class="kicker">Incidents</h2><div id="inc" class="muted">–</div></section>
+            <section class="card pad"><h2 class="kicker">On the Muster Board</h2><div id="board" class="muted">–</div></section>
+        </div>
+        <div class="stack">
+            <section class="card pad"><h2 class="kicker">Skills</h2><div id="skills" class="muted">–</div></section>
+            <section class="card pad"><h2 class="kicker">Carried</h2><div id="carried" class="muted">–</div></section>
+        </div>
+    </div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, ago, age } = RS;
+    const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
+    const NAME = decodeURIComponent(location.pathname.replace(/^\/bots\//, '').replace(/\/$/, ''));
+    document.title = `${NAME} · Bots`;
+    let cr = null, crErr = null, player = null, playerGone = false, army = null, board = null;
+    const dur = s => s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`;
+    const sevCls = s => s >= 1 ? 'warn' : '';
+
+    function itemsHtml(items) {
+        if (!items?.length) return '<div class="faint">empty</div>';
+        const merged = new Map();
+        for (const it of items) merged.set(it.name, (merged.get(it.name) ?? 0) + it.count);
+        return `<ul class="items">${[...merged].map(([n, c]) => `<li><span>${esc(n)}</span><span class="num">${c > 1 ? kfmt(c) : ''}</span></li>`).join('')}</ul>`;
+    }
+    // a board post's text, plain: drop BBCode tags and quoted blocks
+    const plain = s => String(s).replace(/\[quote=[^\]]*\][\s\S]*?\[\/quote\]/g, '').replace(/\[\/?[a-z]+(=[^\]]*)?\]/g, '').trim();
+
+    function render() {
+        const feed = army?.bots ? Object.entries(army.bots).find(([n]) => norm(n) === norm(NAME))?.[1] : null;
+        const name = cr?.name ?? player?.name ?? NAME;
+        const h = house(cr?.faction);
+        const online = !!player;
+        const member = board?.members?.find(m => norm(m.name) === norm(name));
+        document.getElementById('msg').innerHTML = !cr && !player && !feed && !member && (crErr !== null || playerGone)
+            ? `<div class="banner">No bot or player named “${esc(NAME)}” is known. <a href="/bots">The roster</a> lists every bot.</div>` : '';
+        const hero = document.getElementById('hero');
+        hero.style.setProperty('--hcol', h ? `var(--h-${h.key})` : 'var(--line)');
+        hero.innerHTML = `<div class="who"><h1>${esc(name)}</h1>
+                <div class="tags"><span class="dot ${online ? 'on' : ''}" title="${online ? 'online' : 'offline'}"></span><span class="muted">${online ? 'online' : 'offline'}</span>
+                ${h ? `<a class="house" href="/houses#${h.id}">${esc(h.name)}</a>` : cr?.group ? `<span class="muted">${esc(cr.group)} (no house)</span>` : ''}
+                ${cr?.job ? `<span class="pill">${esc(cr.job)}</span>` : ''}${member?.title && !member.guest ? `<span class="pill gold">${esc(member.title)}</span>` : ''}
+                ${cr?.role ? `<span class="pill gold">${esc(cr.role)}</span>` : ''}${cr?.oath ? `<span class="pill">sworn: ${esc(cr.oath)}</span>` : ''}
+                ${cr?.shunned ? `<span class="pill warn" title="${esc(cr.shunned)}">shunned</span>` : ''}${cr?.paused ? '<span class="pill">paused</span>' : ''}</div></div>
+            <div class="acts">${online && player.watchable !== false ? `<a class="btn on" href="/?sel=${encodeURIComponent(name)}">watch ▶</a>` : ''}
+                ${online ? `<a class="btn" href="/?view=map&sel=${encodeURIComponent(name)}">on the map</a>` : ''}</div>`;
+
+        const d = player;
+        document.getElementById('status').innerHTML = d ? `<div class="kv num">
+                <span>combat</span><span>${d.combat}</span>
+                <span>total</span><span>${d.skills.reduce((s, k) => s + k.base, 0)} <span class="faint">· ${kfmt(d.skills.reduce((s, k) => s + k.xp, 0))} xp</span></span>
+                <span>hitpoints</span><span class="${d.hp < d.hpMax / 3 ? 'bad' : ''}">${d.hp} / ${d.hpMax}</span>
+                <span>run energy</span><span>${d.runEnergy}%</span>
+                <span>position</span><span>${d.x}, ${d.z}${d.level ? ` (floor ${d.level})` : ''}</span>
+                <span>xp/h</span><span>${d.xph ? kfmt(d.xph) : '–'}${d.idle ? ' <span class="warn">idle</span>' : ''}</span></div>`
+            : cr?.pos ? `<div class="kv num"><span>last position</span><span>${cr.pos.join(', ')}</span><span>hp</span><span>${cr.hp ? cr.hp.join(' / ') : '–'}</span></div><div class="faint" style="margin-top:6px">offline: live stats appear when it logs in</div>`
+            : '<span class="faint">offline</span>';
+
+        const b = cr;
+        document.getElementById('job').innerHTML = b || feed ? `<div class="kv">
+                <span>job</span><span>${esc(b?.job ?? feed?.job ?? '–')}</span>
+                <span>group</span><span>${esc(b?.group ?? feed?.group ?? '–')}</span>
+                <span>site</span><span>${esc(b?.site ?? feed?.site ?? feed?.where ?? '–')}</span>
+                ${b?.task || feed?.task ? `<span>quest</span><span>${esc(b?.task || feed?.task)}</span>` : ''}
+                <span>state</span><span>${esc(feed?.state || b?.state || '–')}${feed?.for_s > 60 ? ` <span class="faint">for ${dur(feed.for_s)}</span>` : ''}</span>
+                <span>pod</span><span>${esc(b?.owner ?? '–')}</span>
+                <span>fails</span><span class="num ${b?.fails ? 'warn' : ''}">${b?.fails ?? feed?.fails ?? 0}</span>
+                ${b?.recruit ? `<span>recruited</span><span>${esc(b.recruit)}</span>` : ''}
+                ${b?.updated ? `<span>status</span><span class="faint">${ago(b.updated)}</span>` : ''}
+            </div>${(feed?.error || b?.error) ? `<div class="err">${esc(feed?.error || b.error)}</div>` : ''}
+            ${feed?.msgs?.length ? `<ul class="faint" style="font-size:12px;padding-left:16px;margin:6px 0 0">${feed.msgs.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}`
+            : '<span class="faint">not a bot of the army (a player)</span>';
+
+        const cl = (army?.triage?.clusters ?? []).filter(c => c.bots.some(n => norm(n) === norm(name)));
+        const last = b?.incident;
+        document.getElementById('inc').innerHTML = (cl.length || last) ? cl.map(c => `<div class="inc"><a href="/incidents" class="pill ${sevCls(c.sev)}" style="text-decoration:none">#${c.rank} ${esc(c.class)}</a>
+                ${esc(c.job)} @ ${esc(c.place || '–')} <span class="faint">· ${c.bots.length} bots</span><div class="faint">${esc(c.detail)}</div></div>`).join('')
+            + (last ? `<div class="inc"><span class="muted">last incident</span> <span class="pill bad">${esc(last.class)}</span> <span class="faint">${ago(last.at)}</span><div class="faint">${esc(last.detail ?? '')}</div></div>` : '')
+            : '<span class="faint">none in the triage window</span>';
+
+        if (board) {
+            const posts = (board.threads ?? []).flatMap(t => (t.posts ?? []).map((p, i) => ({ t, p, i }))).filter(x => norm(x.p.author) === norm(name))
+                .sort((a, b) => b.p.at.localeCompare(a.p.at));
+            document.getElementById('board').innerHTML = (member ? `<div style="margin-bottom:6px">${member.persona?.voice ? `<div>${esc(member.persona.voice)}</div>` : ''}${member.sig ? `<div class="sig">“${esc(member.sig)}”</div>` : ''}</div>` : '')
+                + (posts.length ? `<div class="faint" style="font-size:12px">${posts.length} posts</div>` + posts.slice(0, 8).map(x => `<div class="post"><div class="h"><a href="/board#t-${esc(x.t.id)}">${esc(x.t.title)}</a> · ${ago(x.p.at)}</div>
+                    <div class="b">${esc(plain(x.p.body).slice(0, 280))}${plain(x.p.body).length > 280 ? '…' : ''}</div></div>`).join('') : '<span class="faint">no posts</span>');
+        }
+
+        document.getElementById('skills').innerHTML = d ? `<div class="skills">${d.skills.map(k => `<div class="skill" title="${esc(k.name)}: ${k.xp.toLocaleString()} xp">
+                <span class="s">${esc(k.name)}</span><span class="l num ${k.level > k.base ? 'boost' : k.level < k.base ? 'drain' : ''}">${k.level === k.base ? k.base : `${k.level}/${k.base}`}</span><span class="x num">${kfmt(k.xp)}</span></div>`).join('')}</div>`
+            : '<span class="faint">offline</span>';
+        document.getElementById('carried').innerHTML = d ? `<h3 class="kicker" style="margin-top:2px">Inventory (${d.inv.length}/28)</h3>${itemsHtml(d.inv)}
+                <h3 class="kicker" style="margin-top:12px">Worn</h3>${itemsHtml(d.worn)}
+                <h3 class="kicker" style="margin-top:12px">Bank (${d.bank.slots} slots, largest stacks)</h3>${itemsHtml(d.bank.top)}`
+            : '<span class="faint">offline</span>';
+    }
+
+    async function pollPlayer() {
+        if (document.hidden && player !== null) return;
+        try { player = await getJSON(`/spectate/player?name=${encodeURIComponent(NAME)}`); playerGone = false; }
+        catch { player = null; playerGone = true; }
+        RS.status(player ? '<span class="ok">●</span> online' : '<span class="faint">offline</span>');
+        render();
+    }
+    async function pollSlow() {
+        const [b, a] = await Promise.all([getJSON('/api/bots').catch(e => ({ error: e.message })), getJSON('/spectate/army').catch(() => null)]);
+        cr = (b.bots ?? []).find(x => norm(x.name) === norm(NAME)) ?? null; crErr = b.error ?? null; army = a;
+        render();
+    }
+    getJSON('/board/api/state').then(s => { board = s; render(); }).catch(() => {});
+    pollPlayer(); pollSlow();
+    setInterval(pollPlayer, 3000);
+    setInterval(pollSlow, 15000);
+</script>
+</body>
+</html>

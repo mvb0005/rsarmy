@@ -67,7 +67,7 @@
                 <div><div class="title">${esc(c.job)} <span class="faint">@</span> ${esc(c.place || '–')}<span class="pill ${c.sev >= 1 ? 'warn' : ''}">${esc(c.class)}</span>${c.also?.length ? ` <span class="faint" style="font-weight:400;font-size:12px">+${esc(c.also.join(', '))}</span>` : ''}</div>
                     <div class="detail">${esc(c.detail)}</div></div>
                 <div class="n"><b class="num">${c.bots.length}</b> <span class="muted">bots</span><div class="faint num" style="font-size:12px">${c.n} events · score ${c.score}</div></div>
-                <div class="who">${shown.map(n => `<a href="/?sel=${encodeURIComponent(n)}" class="${online.has(norm(n)) ? 'on' : ''}" title="${esc(bots.get(norm(n))?.state ?? '')}">${esc(n)}</a>`).join('')}${list.length > shown.length ? `<button class="btn more" data-r="${c.rank}">+${list.length - shown.length} more</button>` : ''}</div>
+                <div class="who">${shown.map(n => `<a href="${RS.botHref(n)}" class="${online.has(norm(n)) ? 'on' : ''}" title="${esc(bots.get(norm(n))?.state ?? '')}">${esc(n)}</a>`).join('')}${list.length > shown.length ? `<button class="btn more" data-r="${c.rank}">+${list.length - shown.length} more</button>` : ''}</div>
                 ${c.newest ? `<div class="newest">newest: ${esc(c.newest)}</div>` : ''}
             </article>`;
         }).join('');

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Scenes</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .stage { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; margin-bottom: 22px; align-items: start; }
+        @media (max-width: 960px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+        .stage video { width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; display: block; }
+        .stage .info { padding: 12px 14px; max-height: min(70vh, 620px); overflow: auto; }
+        .stage h2 { margin: 0 0 4px; font: 700 16px/1.2 var(--pixel); letter-spacing: .3px; }
+        .lines { list-style: none; margin: 10px 0 0; padding: 0; font-size: 13px; }
+        .lines li { padding: 4px 6px; border-radius: 4px; cursor: pointer; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 6px; }
+        .lines li:hover { background: var(--hover); }
+        .lines li.now { background: var(--sel); }
+        .lines .t { color: var(--faint); font-variant-numeric: tabular-nums; }
+        .lines .w { font-weight: 600; }
+        .lines .w a { text-decoration: none; }
+        .cast { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+        .cast a { text-decoration: none; }
+        .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+        .tile { cursor: pointer; overflow: hidden; display: flex; flex-direction: column; }
+        .tile video { width: 100%; aspect-ratio: 16 / 9; background: #000; display: block; pointer-events: none; }
+        .tile .pad { padding: 8px 10px 10px; }
+        .tile b { display: block; font-size: 13.5px; }
+        .tile.on { outline: 2px solid var(--accent); }
+        .meter-wrap { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--faint); }
+        .meter-wrap .meter { width: 120px; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div class="page-head">
+        <h1>Scenes</h1>
+        <span class="sub">Councils and moments, filmed in game by the camera account (<code>bots/tools/record.py</code>).</span>
+        <span class="right meter-wrap" id="store"></span>
+    </div>
+    <div id="msg"></div>
+    <section class="stage" id="stage" hidden>
+        <video id="player" controls playsinline preload="metadata"></video>
+        <div class="card info" id="info"></div>
+    </section>
+    <div class="grid" id="grid"><div class="empty">Opening the reel…</div></div>
+</main>
+<script>
+    const { esc, getJSON, ago } = RS;
+    let vids = [], chapters = [], current = null;
+    const fmtT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const src = v => `/media/videos/${encodeURIComponent(v.name)}.mp4`;
+    const chapterOf = v => chapters.find(c => c.id === v.meta?.scene?.id || c.id === v.name.replace(/^\d{4}-\d\d-\d\d-/, ''));
+    const titleOf = v => chapterOf(v)?.title ?? v.meta?.scene?.title ?? v.name.replace(/^\d{4}-\d\d-\d\d-/, '').replace(/-\d{9,}$/, '').replace(/-/g, ' ');
+    // a line's second in the video: the scene's start + the line's offset, minus when the camera started rolling
+    const lineAt = (v, l) => v.meta?.scene && v.meta.recording_started ? Math.max(0, v.meta.scene.start_at + l.at - v.meta.recording_started) : null;
+
+    function play(name, t) {
+        const v = vids.find(x => x.name === name);
+        if (!v) return;
+        const p = document.getElementById('player');
+        if (current !== name) { current = name; p.src = src(v); history.replaceState(null, '', `#${encodeURIComponent(name)}`); }
+        if (t != null) { p.currentTime = t; p.play().catch(() => {}); }
+        document.getElementById('stage').hidden = false;
+        const m = v.meta ?? {}, ch = chapterOf(v);
+        const lines = m.scene?.lines ?? ch?.lines ?? [];
+        const cast = Object.keys(m.scene?.cast ?? {});
+        document.getElementById('info').innerHTML = `<h2>${esc(titleOf(v))}</h2>
+            <div class="faint" style="font-size:12px">${esc(new Date(v.at).toLocaleString())} · ${m.mp4?.duration ? fmtT(m.mp4.duration) : '?'} · ${(v.size / 1e6).toFixed(1)} MB${m.follow ? ` · following ${esc(m.follow)}` : ''}</div>
+            ${ch?.prose ? `<p style="font-size:13px;margin:8px 0 0">${esc(ch.prose)}</p>` : ''}
+            ${ch?.tension ? `<div class="faint" style="font-size:12px;margin-top:6px">Tension: ${esc(ch.tension)}</div>` : ''}
+            ${cast.length ? `<div class="cast">${cast.map(n => `<a class="pill" href="${RS.botHref(n)}">${esc(n)}</a>`).join('')}</div>` : ''}
+            ${lines.length ? `<ol class="lines">${lines.map((l, i) => { const at = lineAt(v, l); return `<li data-i="${i}" ${at != null ? `data-t="${at}"` : ''}><span class="t">${at != null ? fmtT(at) : ''}</span><span><span class="w"><a href="${RS.botHref(l.who)}">${esc(l.who)}</a>:</span> ${esc(l.say)}</span></li>`; }).join('')}</ol>`
+                : '<div class="faint" style="margin-top:10px;font-size:12.5px">No script with this one.</div>'}
+            <div style="margin-top:10px"><a class="faint" style="font-size:12px" href="${src(v)}" download>download the mp4</a></div>`;
+        document.querySelectorAll('.tile').forEach(e => e.classList.toggle('on', e.dataset.n === name));
+    }
+    document.getElementById('info').addEventListener('click', e => {
+        const li = e.target.closest('li[data-t]');
+        if (li && !e.target.closest('a')) { const p = document.getElementById('player'); p.currentTime = Number(li.dataset.t); p.play().catch(() => {}); }
+    });
+    // highlight the line being spoken
+    document.getElementById('player').addEventListener('timeupdate', e => {
+        const t = e.target.currentTime;
+        let on = null;
+        document.querySelectorAll('.lines li[data-t]').forEach(li => { if (Number(li.dataset.t) <= t) on = li; });
+        document.querySelectorAll('.lines li').forEach(li => li.classList.toggle('now', li === on));
+    });
+
+    function render() {
+        const g = document.getElementById('grid');
+        if (!vids.length) { g.innerHTML = '<div class="empty">No scenes yet. The recorder uploads each shoot; backfill with <code>bots/tools/site_push.py videos</code>.</div>'; return; }
+        g.innerHTML = vids.map(v => `<article class="card tile ${v.name === current ? 'on' : ''}" data-n="${esc(v.name)}" tabindex="0">
+            <video src="${src(v)}#t=${Math.min(8, (v.meta?.mp4?.duration ?? 16) / 2)}" preload="metadata" muted playsinline></video>
+            <div class="pad"><b>${esc(titleOf(v))}</b><span class="faint" style="font-size:12px">${ago(v.at)} · ${v.meta?.mp4?.duration ? fmtT(v.meta.mp4.duration) : '?'}${v.meta?.scene?.lines ? ` · ${v.meta.scene.lines.length} lines` : ''}</span></div>
+        </article>`).join('');
+    }
+    document.getElementById('grid').addEventListener('click', e => { const t = e.target.closest('.tile'); if (t) { play(t.dataset.n); scrollTo({ top: 0, behavior: 'smooth' }); } });
+    document.getElementById('grid').addEventListener('keydown', e => { const t = e.target.closest('.tile'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); play(t.dataset.n); } });
+
+    async function load() {
+        try {
+            const [v, c] = await Promise.all([getJSON('/media/api/videos'), getJSON('/media/api/chronicle').catch(() => ({ chapters: [] }))]);
+            const before = vids.map(x => x.name).join('|');
+            vids = v.videos; chapters = c.chapters ?? [];
+            const used = v.usedBytes / 1024 ** 3;
+            document.getElementById('store').innerHTML = `<span>${used.toFixed(2)} of ${v.keepGB} GB kept</span><span class="meter"><i style="width:${Math.min(100, 100 * used / v.keepGB)}%"></i></span>`;
+            document.getElementById('msg').innerHTML = '';
+            if (vids.map(x => x.name).join('|') !== before) render();
+            const want = decodeURIComponent(location.hash.slice(1));
+            if (!current && vids.length) play(vids.some(x => x.name === want) ? want : vids[0].name);
+        } catch (e) {
+            document.getElementById('msg').innerHTML = `<div class="banner bad">Can't reach the reel: ${esc(e.message)}. Retrying.</div>`;
+        }
+    }
+    load();
+    setInterval(load, 60000);
+</script>
+</body>
+</html>

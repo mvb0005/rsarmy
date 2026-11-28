@@ -74,7 +74,7 @@
         if (!name) return '';
         const on = online.has(norm(name));
         return `<div class="leader"><span class="dot ${on ? 'on' : ''}" title="${on ? 'online' : 'offline'}"></span>
-            <a href="/?sel=${encodeURIComponent(name)}" title="watch ${esc(name)}">${esc(name)}</a><span class="faint">${esc(role)}</span></div>
+            <a href="${RS.botHref(name)}" title="${esc(name)}'s profile">${esc(name)}</a><span class="faint">${esc(role)}</span></div>
             ${sig(name) ? `<div class="sig">“${esc(sig(name))}”</div>` : ''}`;
     }
 
@@ -157,7 +157,7 @@
         el.innerHTML = fs.map(card).join('') + `<article class="card architect"><div class="pad">
             <div><div class="kicker">Above the houses</div><b style="font:700 15px var(--pixel);color:var(--h-architect)">The Architect</b></div>
             <div class="muted" style="flex:1;min-width:220px">Holds the treasury, hands out recruits, grants charters for new works and names champions. It speaks rarely, through the leaders. Its desk is at the north end of the Edgeville bank.</div>
-            <div>${arch ? `<span class="dot ${online.has(norm(arch.name)) ? 'on' : ''}"></span> account <a href="/?sel=${encodeURIComponent(arch.name)}">${esc(arch.name)}</a>` : ''}${unaffiliated ? ` · <span class="faint">${unaffiliated} bots in no house</span>` : ''}</div>
+            <div>${arch ? `<span class="dot ${online.has(norm(arch.name)) ? 'on' : ''}"></span> account <a href="${RS.botHref(arch.name)}">${esc(arch.name)}</a>` : ''}${unaffiliated ? ` · <span class="faint">${unaffiliated} bots in no house</span>` : ''}</div>
         </div></article>`;
         el.querySelectorAll('canvas.cape').forEach(c => cape(c, c.dataset.key));
     }
