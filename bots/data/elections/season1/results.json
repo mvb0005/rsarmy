@@ -1,0 +1,198 @@
+{
+ "poll": "season1-features",
+ "at": "2026-11-27T07:16:18+00:00",
+ "ballots": 490,
+ "by_house": {
+  "falador-charter": 239,
+  "greenwardens": 105,
+  "iron-oath": 22,
+  "ninth-altar": 124
+ },
+ "factions": [
+  {
+   "faction": "falador-charter",
+   "winner": "deposit-boxes",
+   "totals": {
+    "exchange": 1945,
+    "deposit-boxes": 2002,
+    "guild-channel": 1221
+   },
+   "fives": {
+    "exchange": 195,
+    "deposit-boxes": 225,
+    "guild-channel": 0
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "exchange": 4.8,
+     "deposit-boxes": 4.78,
+     "guild-channel": 3.21
+    },
+    "greenwardens": {
+     "exchange": 2.44,
+     "deposit-boxes": 2.81,
+     "guild-channel": 1.31
+    },
+    "iron-oath": {
+     "exchange": 3.36,
+     "deposit-boxes": 3.05,
+     "guild-channel": 2.14
+    },
+    "ninth-altar": {
+     "exchange": 3.77,
+     "deposit-boxes": 4.01,
+     "guild-channel": 2.16
+    }
+   },
+   "own_house_pick": "exchange"
+  },
+  {
+   "faction": "greenwardens",
+   "winner": "deposit-boxes",
+   "totals": {
+    "hunter": 1031,
+    "faction-halls": 1080,
+    "deposit-boxes": 1603
+   },
+   "fives": {
+    "hunter": 4,
+    "faction-halls": 46,
+    "deposit-boxes": 105
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "hunter": 1.95,
+     "faction-halls": 1.63,
+     "deposit-boxes": 3
+    },
+    "greenwardens": {
+     "hunter": 3.49,
+     "faction-halls": 4.38,
+     "deposit-boxes": 5
+    },
+    "iron-oath": {
+     "hunter": 2,
+     "faction-halls": 2.32,
+     "deposit-boxes": 2.41
+    },
+    "ninth-altar": {
+     "hunter": 1.26,
+     "faction-halls": 1.45,
+     "deposit-boxes": 2.49
+    }
+   },
+   "own_house_pick": "deposit-boxes"
+  },
+  {
+   "faction": "iron-oath",
+   "winner": "slayer",
+   "totals": {
+    "slayer": 929,
+    "wave-arena": 541,
+    "faction-war": 758
+   },
+   "fives": {
+    "slayer": 18,
+    "wave-arena": 5,
+    "faction-war": 3
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "slayer": 1.81,
+     "wave-arena": 0.98,
+     "faction-war": 1.22
+    },
+    "greenwardens": {
+     "slayer": 1.37,
+     "wave-arena": 0.72,
+     "faction-war": 1.19
+    },
+    "iron-oath": {
+     "slayer": 4.82,
+     "wave-arena": 4.09,
+     "faction-war": 3.95
+    },
+    "ninth-altar": {
+     "slayer": 1.99,
+     "wave-arena": 1.13,
+     "faction-war": 2.05
+    }
+   },
+   "own_house_pick": "slayer"
+  },
+  {
+   "faction": "ninth-altar",
+   "winner": "satchel",
+   "totals": {
+    "tele-other": 1382,
+    "satchel": 1546,
+    "altar-shortcut": 1526
+   },
+   "fives": {
+    "tele-other": 11,
+    "satchel": 122,
+    "altar-shortcut": 62
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "tele-other": 2.89,
+     "satchel": 3,
+     "altar-shortcut": 3.23
+    },
+    "greenwardens": {
+     "tele-other": 1.59,
+     "satchel": 1.5,
+     "altar-shortcut": 1.28
+    },
+    "iron-oath": {
+     "tele-other": 2.27,
+     "satchel": 2.59,
+     "altar-shortcut": 2.86
+    },
+    "ninth-altar": {
+     "tele-other": 3.82,
+     "satchel": 4.96,
+     "altar-shortcut": 4.5
+    }
+   },
+   "own_house_pick": "satchel"
+  },
+  {
+   "faction": "unbanked",
+   "winner": "wilderness-outposts",
+   "totals": {
+    "wilderness-outposts": 362,
+    "contested-shrines": 331,
+    "faction-war": 361
+   },
+   "fives": {
+    "wilderness-outposts": 1,
+    "contested-shrines": 0,
+    "faction-war": 0
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "wilderness-outposts": 0.76,
+     "contested-shrines": 0.87,
+     "faction-war": 0.82
+    },
+    "greenwardens": {
+     "wilderness-outposts": 1.28,
+     "contested-shrines": 0.32,
+     "faction-war": 0.5
+    },
+    "iron-oath": {
+     "wilderness-outposts": 0.05,
+     "contested-shrines": 0.68,
+     "faction-war": 1.09
+    },
+    "ninth-altar": {
+     "wilderness-outposts": 0.37,
+     "contested-shrines": 0.6,
+     "faction-war": 0.72
+    }
+   },
+   "own_house_pick": null
+  }
+ ]
+}

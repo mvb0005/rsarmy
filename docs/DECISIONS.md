@@ -1141,3 +1141,15 @@ with 141 locs), all unearned. Any world deploy, even one for the login-reconnect
 NPCs, the same as live.
 **Not the same as the bot side:** bots run main, with no deploy branches (deploy-from-main, 2026-11-28). The bots'
 code isn't earned; the world's content is.
+## 2026-11-26: the Muster Board lives on our own site; Haiku posts to it from the host's cron
+**Decision:** The forum is part of the spectate site (`overseer/web/board.mjs`, SQLite on a PVC, a key for writes), not a
+claude.ai artifact. Every 30 minutes `bots/tools/board-poster.py` runs `claude -p --model claude-haiku-5-5 --tools ""` on
+the host. Each run gives Haiku each poster's persona and live Bot state, validates the posts, and writes them to the board.
+**Why:** The user asked to migrate the forum to our own website. A headless Claude Code run can't reach an artifact's
+database (tested: the tool isn't offered), so a scheduled poster needed a board we serve ourselves.
+**Small calls:**
+- The poster runs on the host, not in the cluster: it uses Claude Code's login on this machine, which a pod doesn't
+  have. It is an overseer-side process like a Claude session; the board itself runs in the cluster.
+- The validator lets in the game's own names (items, NPCs, places, prayers from `docs/guides/`), because Season 1 is the
+  existing map. It rejects only names neither the canon nor the game has.
+- Runelord never posts on the board; his word is kept for councils.

@@ -23,10 +23,9 @@ PODS = {"swarm": "swarm-0", "swarm-rc": "swarm-rc-0", "swarm-wood": "swarm-wood-
 CAST = []
 # leaders who stay at their work and speak from where they stand (scene.rs `remote`); set in main
 REMOTE = []
-# a leader sworn to his work names voices who attend in his stead (user, 2026-11-26: Runelord keeps crafting). A Faction's
-# spec.representatives wins over this default. He weighs in at most once a council, briefly, and only when it matters;
-# a voice repeats his word at the council (the RELAY prefix), so his line is short enough for the relay to fit in 80.
-REPRESENTATIVES = {"Runelord": ["Mae Grit", "Ike Bloodstn"]}
+# a leader sworn to his work names voices who attend in his stead: the Faction's spec.representatives (user, 2026-11-26:
+# Runelord keeps crafting). He weighs in at most once a council, briefly, and only when it matters; a voice repeats his
+# word at the council (the RELAY prefix), so his line is short enough for the relay to fit in 80.
 RELAY = {"Runelord": "From the altar, Runelord says: "}
 REMOTE_MAX_LINES = 1
 MIN_LINES = [8]  # a full council; a small ceremony (--only) needs 4
@@ -80,6 +79,29 @@ def factions():
     r = sh(K + ["get", "factions", "-o", "json"])
     if r.returncode != 0: sys.exit(f"kubectl get factions: {r.stderr.strip()}")
     return json.loads(r.stdout)["items"]
+
+
+def works():
+    """each house's Season 1 Work (the Work CRs): {owner faction: (title, stage words)}. Deliveries are roleplayed as
+    construction, with the same crossings as the Architect's threads and docs/factions/WORKS.md: materials arriving,
+    foundations at a quarter, the frame at half, fittings at three quarters; at 100% the phase says where it is
+    (Paid: being finished, Built: built, Unlocked: open)"""
+    r = sh(K + ["get", "works", "-o", "json"])
+    if r.returncode != 0: return {}
+    out = {}
+    for w in json.loads(r.stdout)["items"]:
+        st = w.get("status", {})
+        try: paid = float(str(st.get("paid", "0")).rstrip("%"))
+        except ValueError: paid = 0.0
+        phase = st.get("phase", "")
+        if paid >= 100:
+            stage = {"Unlocked": "built and open", "Built": "built, about to open"}.get(phase, "fully delivered; the builders are finishing it")
+        else:
+            stage = ("under construction: fittings" if paid >= 75 else "under construction: the frame is up" if paid >= 50
+                     else "under construction: foundations laid" if paid >= 25 else "materials arriving" if paid > 0
+                     else "open for deliveries, nothing built yet")
+        out[w["spec"]["owner"]] = (w["spec"]["title"], f"{stage} ({paid:.0f}% delivered, phase {st.get('phase', '?')})")
+    return out
 
 
 def leader_state(names):
@@ -162,11 +184,16 @@ def schema():
 
 def prompt(lore, facs, state, tension, absent):
     houses = []
+    wk = works()
     for f in facs:
         s, st = f["spec"], f.get("status", {})
         houses.append(f"- {s.get('title')} (leader {s.get('leader')}, seat {s.get('seat')}, planned Season 2 house {s.get('house')}): "
                       f"creed \"{s.get('creed')}\", motto \"{s.get('motto')}\"; members {st.get('members', 0)}, online {st.get('online', 0)}, "
-                      f"by job {json.dumps(st.get('byJob', {}))}")
+                      # its Season 1 work, as far as the deliveries have built it (the Work CR); never promise a date
+                      + (f"Season 1 work: {wk[f['metadata']['name']][0]}, {wk[f['metadata']['name']][1]}; " if f["metadata"]["name"] in wk
+                         else f"Season 1 work won in the world's vote (coming, not built): {s['season1'].replace('-', ' ')}; "
+                         if s.get("season1") and s["season1"] != "pending" else "")
+                      + f"by job {json.dumps(st.get('byJob', {}))}")
     now = "\n".join(f"- {n}: job {v['job']}, hp {v['hp']}, doing {v['state']}" for n, v in state.items() if n in CAST)
     sys_msg = (SEASON + "\n\nYou are the Chronicler of a RuneScape world. You write short council scenes that the faction leaders act "
                "out in public chat. Stay inside the canon below: add to it, never contradict it, and use no person, place "
@@ -275,7 +302,7 @@ def main():
     lore, facs = lore_text(), factions()
     known = known_words(lore, facs)
     leaders = [f["spec"].get("leader") for f in facs if f["spec"].get("leader")]
-    reps = {f["spec"]["leader"]: (f["spec"].get("representatives") or REPRESENTATIVES.get(f["spec"]["leader"], []))
+    reps = {f["spec"]["leader"]: f["spec"].get("representatives") or []
             for f in facs if f["spec"].get("leader")}
     state = leader_state(leaders + [v for vs in reps.values() for v in vs])
     absent = [n for n in leaders if n not in state]

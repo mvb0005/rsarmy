@@ -1,0 +1,106 @@
+{
+ "election": "season1",
+ "ballot": [
+  {
+   "faction": "falador-charter",
+   "title": "The Falador Charter",
+   "leader": "Ada Smith",
+   "members": 239,
+   "features": [
+    {
+     "id": "exchange",
+     "what": "A central exchange: any house posts what it has and what it needs, and trades meet without hunting for the one holder."
+    },
+    {
+     "id": "deposit-boxes",
+     "what": "Deposit boxes beside work sites (docks, mines, woods): bank in place, no walk, no bank queue."
+    },
+    {
+     "id": "guild-channel",
+     "what": "A guild chat channel for the house: every member hears every other, anywhere on the map."
+    }
+   ]
+  },
+  {
+   "faction": "greenwardens",
+   "title": "The Greenwardens",
+   "leader": "Lux Carter",
+   "members": 105,
+   "features": [
+    {
+     "id": "hunter",
+     "what": "Hunter: traps and pelts on timers; set a trap, come back later."
+    },
+    {
+     "id": "faction-halls",
+     "what": "A hall of the house's own (a Season 2 build): one seat, one chest, room for the whole house."
+    },
+    {
+     "id": "deposit-boxes",
+     "what": "Deposit boxes beside work sites (docks, mines, woods): bank in place, no walk, no bank queue."
+    }
+   ]
+  },
+  {
+   "faction": "iron-oath",
+   "title": "The Iron Oath",
+   "leader": "Ned Steel",
+   "members": 22,
+   "features": [
+    {
+     "id": "slayer",
+     "what": "Slayer tasks: a master names what to kill and how many, and the kills are counted."
+    },
+    {
+     "id": "wave-arena",
+     "what": "A wave arena: wave after wave until you fall; your wave count is your rank."
+    },
+    {
+     "id": "faction-war",
+     "what": "Faction war: two houses hold a keep for a set time, under a measured cap."
+    }
+   ]
+  },
+  {
+   "faction": "ninth-altar",
+   "title": "The Ninth Altar",
+   "leader": "Runelord",
+   "members": 124,
+   "features": [
+    {
+     "id": "tele-other",
+     "what": "Tele Other: a caster sends a runner straight to a city, skipping the walk. Already in testing."
+    },
+    {
+     "id": "satchel",
+     "what": "An essence satchel: a ferry or runner carries more essence on every trip."
+    },
+    {
+     "id": "altar-shortcut",
+     "what": "A shortcut to the altars: a shorter, safer path past the muggers."
+    }
+   ]
+  },
+  {
+   "faction": "unbanked",
+   "title": "The Unbanked",
+   "leader": "Oathbreaker",
+   "members": 0,
+   "features": [
+    {
+     "id": "wilderness-outposts",
+     "what": "Wilderness outposts: footholds in the north (Season 2 builds)."
+    },
+    {
+     "id": "contested-shrines",
+     "what": "Contested shrines: capture points that score for the house holding them."
+    },
+    {
+     "id": "faction-war",
+     "what": "Faction war: two houses hold a keep for a set time, under a measured cap."
+    }
+   ]
+  }
+ ],
+ "system_prompt_chars": 8100
+}
