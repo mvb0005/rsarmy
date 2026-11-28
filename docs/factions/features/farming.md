@@ -141,6 +141,10 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
   against its state on the server, and against the loc the client holds). The bot keeps Inspect only as a guarded
   fallback: a refusal against an unchanged view logs `FARM STALEVIEW` (and a refusal that came with a new view is
   a harmless growth-tick race, logged `FARM race`).
+  Final numbers (`farmingrun --bots 25 --runs 3 --kit --trees`, final image): FARMRUN PASS, 25/25 bots x 3 runs,
+  STALEVIEW fallback 0, unanswered ops 0, `~farmcheck` 250 patch checks with server stale 0 and one client diff
+  (a check whose own catch-up ticked the patch: the answer message arrives in the tick before its view). The first
+  25-bot run on the F1 image: 74 runs, STALEVIEW 0, no farmcheck mismatch. Tick at 25 bots: p50 31 ms, p95 58 ms.
 - **Ruled out (engine, `NetworkPlayer.updateZones` / `PlayerLocViews`):** zone full-follows rebuilds and region
   changes (a fresh zone gets every view after its full follows), a view set in the tick its zone is first sent
   (dirty + full rewrite), views dirtied in zones not loaded (forgotten, rewritten in full on load), shared events
