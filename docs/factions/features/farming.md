@@ -173,6 +173,15 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
   Stronghold, Tree Gnome Village, Brimhaven, Catherby; bushes: Champions' Guild, Rimmington, Ardougne; hops: Yanille,
   Entrana, Lumbridge, McGrubor's Wood) with their gardeners. Varps 520-530 (one per patch, state only) and 531 (the
   shared clock: all eleven are caught up together). Test: `farmingtest --phase f2` (F2 ALL PASS).
+- **Follow-up proof (final image):** `farmingrun --bots 25 --runs 3 --kit --trees --disease`: FARMRUN PASS 25/25 x 3,
+  all four patch types planted (allotment, flower, herb, tree), harvest entries allotment/flower/herb 105/27/19,
+  48 cures, STALEVIEW 0, races 0 (the rake now ends on the clear-soil view: `Cond::PatchShows`), farmcheck 250
+  patch checks with 0 server stale and 0 client diff; tick at 26 players p50 28.6 ms, p95 41.2 ms. `farmingtest`
+  ALL PASS, `--phase trees` and `--phase f2` ALL PASS. `farmingrun --nest`: a Woodcutter's nest gave an apple tree
+  seed (338 s), it filled a pot, sowed and watered it (361 s), and held an apple sapling at the farming tick (708 s).
+  Why the --kit --trees harness bots planted only potatoes: their setup gives were lost (a give sent in the same server
+  tick as another cheat, or into a full pack: the starter pack plus 30 compost overflowed); the harness now drops the
+  starter pack first, sends stat cheats last, gives less compost and re-sends a give that never arrived.
 - **Seeds the old-school way (follow-up):** bird nests from woodcutting (`farming_nests.rs2`: 1/256 a log, the seed
   nest's tree and fruit tree table, ring and egg nests; woodcut.rs2 calls it), searched by the bot, and a nest's seed
   grown into a sapling (`task::farming::nest_step`, `sapling_step`); Master Farmers already give hop and bush seeds
