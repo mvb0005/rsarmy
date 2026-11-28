@@ -719,7 +719,7 @@ async fn trees(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()> {
     let seq = a.w.msg_seq;
     a.ss.out.op_held_u(can8, s1, seedling, s2); a.send().await?;
     a.wait_msg(seq, "water the seedling", 10).await?;
-    anyhow::ensure!(a.count(watered) == 1, "FAIL sapling: no watered seedling");
+    a.wait("the watered seedling (or already its sapling)", 5, move |b| b.count(watered) == 1 || b.count(sapling) == 1).await?;
     pass("sapling: pot filled on the patch, acorn sown, seedling watered");
     a.wait("the sapling (next 5-minute tick)", 320, move |b| b.count(sapling) == 1).await?;
     pass("sapling: the watered seedling grew into an oak sapling at the farming tick");
