@@ -115,7 +115,7 @@ function pathsApi(req, res) {
     });
 }
 
-const PAGES = new Set(['/houses', '/works', '/bots', '/incidents', '/scenes', '/stewards', '/chronicle', '/hiscores', '/admin']);
+const PAGES = new Set(['/houses', '/works', '/bots', '/incidents', '/scenes', '/stewards', '/chronicle', '/hiscores', '/admin', '/season']);
 
 // the admin page's one read: every module's health in one place (no secrets: key roles and counts only)
 const started = new Date().toISOString();
@@ -128,7 +128,7 @@ function adminApi(req, res) {
     }));
 }
 // the dashboard's query keys: an old link to /?sel=… or /?view=map still opens the dashboard
-const SPECTATE_KEYS = ['sel', 'view', 'watch', 'group', 'engine', 'lowmem', 'color'];
+const SPECTATE_KEYS = ['sel', 'view', 'watch', 'group', 'engine', 'lowmem', 'color', 'carry'];
 const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const { pathname } = url;
@@ -145,7 +145,7 @@ const server = http.createServer((req, res) => {
         mediaApi(req, res, pathname);
     } else if (pathname.startsWith('/bots/') && pathname.length > 6 && (req.method === 'GET' || req.method === 'HEAD')) {
         serveStatic(req, res, '/bot.html');
-    } else if (pathname === '/api/history' || pathname === '/api/events' || pathname === '/api/hiscores') {
+    } else if (['/api/history', '/api/events', '/api/hiscores', '/api/player', '/api/carriers'].includes(pathname)) {
         historyApi(req, res, pathname);
     } else if (pathname === '/api/admin') {
         adminApi(req, res);

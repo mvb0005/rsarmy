@@ -106,6 +106,7 @@
             font: inherit;
         }
 
+        #list #carry { margin-top: 0; }
         #list .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
         #list .count { color: var(--faint); padding: 0 8px 4px; font-size: 12px; }
 
@@ -312,6 +313,7 @@
                     <option value="job">job</option>
                 </select>
             </div>
+            <select id="carry" title="only the bots that hold this toll item (pack or bank, as last read by the site)"><option value="">carrying anything</option></select>
         </div>
         <div class="count num" id="count"></div>
         <div id="tri"></div>
@@ -323,6 +325,7 @@
             <button id="autoBtn" class="on" title="the engine picks the four most interesting players">auto 4</button>
             <button id="triBtn" title="one bot from each of the top 4 incident clusters (bots/tools/triage.py)">triage 4</button>
             <button id="mapBtn" title="every bot on the world map (m)">map</button>
+            <button id="councilBtn" hidden title="watch the council's cast (the scene in the control files)">council</button>
             <span id="viewinfo"></span>
             <span class="keys faint keys-only" title="keys: / search · ↑ ↓ step through the list · m map · 1–4 zoom a pane · Esc back">/ ↑↓ m 1–4 Esc</span>
             <span class="keys faint touch-only">tap a pane: its stats · tap again: zoom · “grid” to go back</span>
@@ -719,6 +722,7 @@
             if (group === 'err' && !a.b?.error) return false;
             if (group === 'inc' && !a.b?.incident) return false;
             if (group.startsWith('h:') && factionOf(a.name) !== group.slice(2)) return false;
+            if ($('carry').value && !carriers.has(norm(a.name))) return false;
             if (!q) return true;
             return [a.name, a.b?.job, a.b?.where, a.b?.state].some(s => s && String(s).toLowerCase().includes(q));
         });
@@ -739,13 +743,14 @@
         shown = visibleAccounts();
         const online = players.length;
         const all = accounts().length;
-        $('count').textContent = `${shown.length} shown · ${online} online · ${all} known`;
+        $('count').textContent = `${shown.length} shown · ${online} online · ${all} known` + ($('carry').value ? ` · ${carriers.size} hold ${$('carry').selectedOptions[0].text} (as last read)` : '');
         const sel = norm(selected);
         rows.innerHTML = shown.map(a => {
             const p = a.p, b = a.b;
             const dot = !p ? '' : p.idle ? 'idle' : 'live';
             const right = p ? `${p.xph ? kfmt(p.xph) + '/h · ' : ''}cb ${p.combat}` : 'offline';
-            const sub = [b?.job, b?.task ? `quest ${b.task}` : (b?.site || b?.where), b?.state && (b.state + (b.for_s > 60 ? ` ${dur(b.for_s)}` : ''))].filter(Boolean).join(' · ') || (p ? `total ${p.total}` : '');
+            const held = carriers.get(norm(a.name));
+            const sub = [held ? `holds ${kfmt(held)}` : null, b?.job, b?.task ? `quest ${b.task}` : (b?.site || b?.where), b?.state && (b.state + (b.for_s > 60 ? ` ${dur(b.for_s)}` : ''))].filter(Boolean).join(' · ') || (p ? `total ${p.total}` : '');
             const tags = (p?.slots?.length ? ` <span class="ok">◉${p.slots.map(s => s + 1).join('')}</span>` : '')
                 + (b?.incident ? ` <span class="inc s${Math.floor(b.incident.sev)}" title="incident cluster #${b.incident.rank}">#${b.incident.rank} ${esc(b.incident.class)}</span>` : '');
             return `<div class="acct ${norm(a.name) === sel ? 'on' : ''} ${p ? '' : 'off'}" data-name="${esc(a.name)}">
@@ -980,6 +985,50 @@
     buildView();
     pollFast().then(pollArmy);
     pollFactions();
+
+    // ---------- "who carries": the toll items, and who held each at its last read (history.mjs /api/carriers) ----------
+    let carriers = new Map();
+    const itemLabel = s => s.replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
+    getJSON('/api/works').then(j => {
+        const items = [...new Set((j.works ?? []).flatMap(w => (w.spec.aspects ?? []).filter(a => a.qty).map(a => a.item)))].sort();
+        $('carry').insertAdjacentHTML('beforeend', items.map(i => `<option value="${esc(i)}">${esc(itemLabel(i))}</option>`).join(''));
+        const want = params0.get('carry');
+        if (want && items.includes(want)) { $('carry').value = want; pollCarriers(); }
+    }).catch(() => {});
+    async function pollCarriers() {
+        const it = $('carry').value;
+        if (!it) { carriers = new Map(); renderList(); return; }
+        try {
+            const j = await getJSON(`/api/carriers?item=${encodeURIComponent(it)}`);
+            if ($('carry').value === it) carriers = new Map(j.carriers.map(c => [norm(c.name), c.n]));
+        } catch { carriers = new Map(); }
+        renderList();
+    }
+    $('carry').addEventListener('input', () => {
+        const p = new URLSearchParams(location.search);
+        $('carry').value ? p.set('carry', $('carry').value) : p.delete('carry');
+        history.replaceState(null, '', p.toString() ? `?${p}` : location.pathname);
+        pollCarriers();
+    });
+    setInterval(() => { if ($('carry').value && !document.hidden) pollCarriers(); }, 60000);
+
+    // ---------- the council camera: a staged scene's cast in the four panes ----------
+    async function pollScene() {
+        try {
+            const l = await getJSON('/media/api/live/scenes');
+            const now = Date.now() / 1000;
+            const sc = (l.scenes ?? []).filter(s => s.end_at > now).sort((a, b) => a.start_at - b.start_at)[0];
+            const b = $('councilBtn');
+            b.hidden = !sc;
+            if (sc) {
+                const cast = (sc.cast ?? []).slice(0, 4);
+                b.title = `watch ${sc.id}'s cast: ${cast.join(', ')}`;
+                b.onclick = () => { location.href = `/spectate?watch=${cast.map(encodeURIComponent).join(',')}`; };
+            }
+        } catch { $('councilBtn').hidden = true; }
+    }
+    pollScene();
+    setInterval(() => { if (!document.hidden) pollScene(); }, 30000);
     pollDetail();
     schedule();
 </script>

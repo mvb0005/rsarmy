@@ -1297,3 +1297,22 @@ Videos stream with HTTP Range.
 - **The admin page is read-only for everyone.** It shows key roles and counts, never keys. Unhiding needs the key.
 - **The nav.** Twelve tabs fit at 1280 px: the live status text gives way (an ellipsis) first. Below 1200 px the tabs
   scroll, with a fading edge and a › cue.
+
+## 2026-11-28: per-bot history, a provisional season score, plan diffs, "who carries" (web-rework, iteration 5)
+**Decision:**
+- **A history per bot.** The skill reader's reads keep each bot's history in `players.json` beside `history.json`:
+  total xp hourly for 7 days, each skill's xp daily for 30 days, its last 20 incidents (from its Bot CR), and what it
+  carried at its last read.
+- **A provisional Season page** scores each house from data the site already has.
+- **The plan diff.** The site keeps each house's previous steward plan to show what changed.
+- **"Who carries".** The dashboard filters by a toll item, from those reads.
+**Why:**
+- The orchestrator approved items 1–4 of the proposal.
+- Every source is something already pushed or read: the CRs, the skill reader, the delivery log, and the steward
+  records. So nothing breaks when the host jobs move into the cluster (branch `in-cluster-jobs`).
+**Small calls:**
+- **Volume is ranked per member.** The Charter's 239 bots would otherwise win it by size.
+- **A house with 0 in a "more is better" metric scores 0 for it**, even tied. Ties otherwise share the better place.
+- **The previous steward plan is kept only when `at` changes.** steward.py re-pushes the same plan after posting.
+- **Item keys are letters and digits only**, so the content name `bodyrune` and the display name `Body rune` match.
+- **The asks graph puts the house glyph (◆ ■ ▲ ✚ ●) beside each name, in its colour**, so it doesn't rely on colour alone.

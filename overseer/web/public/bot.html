@@ -40,6 +40,7 @@
         .inc { padding: 6px 0; border-top: 1px dashed var(--line); font-size: 13px; }
         .inc:first-of-type { border-top: 0; }
         h2.kicker { margin-bottom: 8px; }
+        .gains { display: grid; grid-template-columns: 90px minmax(0, 1fr) 54px; gap: 3px 8px; align-items: center; font-size: 12.5px; }
     </style>
 </head>
 <body>
@@ -55,6 +56,7 @@
             <section class="card pad"><h2 class="kicker">On the Muster Board</h2><div id="board" class="muted">–</div></section>
         </div>
         <div class="stack">
+            <section class="card pad"><h2 class="kicker">Its history</h2><div id="hist" class="muted">–</div></section>
             <section class="card pad"><h2 class="kicker">Skills</h2><div id="skills" class="muted">–</div></section>
             <section class="card pad"><h2 class="kicker">Carried</h2><div id="carried" class="muted">–</div></section>
         </div>
@@ -65,7 +67,8 @@
     const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
     const NAME = decodeURIComponent(location.pathname.replace(/^\/bots\//, '').replace(/\/$/, ''));
     document.title = `${NAME} · Bots`;
-    let cr = null, crErr = null, player = null, playerGone = false, army = null, board = null;
+    let cr = null, crErr = null, player = null, playerGone = false, army = null, board = null, ph = null, deliveries = null;
+    const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
     const dur = s => s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`;
     const sevCls = s => s >= 1 ? 'warn' : '';
 
@@ -127,8 +130,27 @@
         const last = b?.incident;
         document.getElementById('inc').innerHTML = (cl.length || last) ? cl.map(c => `<div class="inc"><a href="/incidents" class="pill ${sevCls(c.sev)}" style="text-decoration:none">#${c.rank} ${esc(c.class)}</a>
                 ${esc(c.job)} @ ${esc(c.place || '–')} <span class="faint">· ${c.bots.length} bots</span><div class="faint">${esc(c.detail)}</div></div>`).join('')
-            + (last ? `<div class="inc"><span class="muted">last incident</span> <span class="pill bad">${esc(last.class)}</span> <span class="faint">${ago(last.at)}</span><div class="faint">${esc(last.detail ?? '')}</div></div>` : '')
+            + (last && !(ph?.inc ?? []).length ? `<div class="inc"><span class="muted">last incident</span> <span class="pill bad">${esc(last.class)}</span> <span class="faint">${ago(last.at)}</span><div class="faint">${esc(last.detail ?? '')}</div></div>` : '')
+            + ((ph?.inc ?? []).length ? `<h3 class="kicker" style="margin-top:8px">Its last ${ph.inc.length} incident${ph.inc.length === 1 ? '' : 's'}</h3>` + ph.inc.map(x => `<div class="inc"><span class="pill bad">${esc(x.class)}</span> <span class="faint">${ago(x.at)}</span><div class="faint">${esc(x.detail)}</div></div>`).join('') : '')
             : '<span class="faint">none in the triage window</span>';
+
+        // its history (history.mjs: total xp hourly for 7 days, each skill daily for 30) and its deliveries to the Works
+        const hx = ph?.hx ?? [], dl = ph?.dl ?? [];
+        let gains = '';
+        if (dl.length >= 2) {
+            const a = dl[0][1], z = dl.at(-1)[1];
+            const g = Object.entries(z).map(([s, x]) => [s, x - (a[s] ?? x)]).filter(([, d]) => d > 0).sort((p, q) => q[1] - p[1]).slice(0, 6);
+            const max = Math.max(1, ...g.map(x => x[1]));
+            gains = g.length ? `<h3 class="kicker" style="margin-top:10px">XP by skill, ${Math.max(1, Math.round((dl.at(-1)[0] - dl[0][0]) / 864e5))} days</h3><div class="gains">${g.map(([s, d]) => `<span>${esc(s)}</span>
+                <div class="meter"><i style="width:${100 * d / max}%"></i></div><span class="num muted" style="text-align:right">${kfmt(d)}</span>`).join('')}</div>` : '';
+        }
+        const mine = (deliveries?.alloc ?? []).filter(x => norm(x.partner) === norm(name)).reverse();
+        const gave = mine.reduce((m, x) => m.set(x.item, (m.get(x.item) ?? 0) + x.n), new Map());
+        document.getElementById('hist').innerHTML = (hx.length >= 2 ? `<h3 class="kicker">Total xp, 7 days</h3>${RS.spark(hx, { label: 'total xp', unit: ' xp', h: 36 })}
+                <div class="faint" style="font-size:12px">+${kfmt(hx.at(-1)[1] - hx[0][1])} xp since ${ago(new Date(hx[0][0]).toISOString())}</div>` : '<div class="faint" style="font-size:12.5px">The site reads each bot about every 17 minutes; its history builds from there.</div>')
+            + gains
+            + (mine.length ? `<h3 class="kicker" style="margin-top:10px">Delivered to the Works</h3><div style="font-size:13px">${[...gave].map(([i, n]) => `${kfmt(n)} ${esc(item(i))}`).join(' · ')}</div>
+                <div class="faint" style="font-size:12px">${mine.slice(0, 5).map(x => `${ago(new Date(x.at * 1000).toISOString())}: ${kfmt(x.n)} ${esc(item(x.item))} for <a href="/works/${esc(x.work)}">${esc(x.work)}</a>`).join('<br>')}</div>` : '');
 
         if (board) {
             const posts = (board.threads ?? []).flatMap(t => (t.posts ?? []).map((p, i) => ({ t, p, i }))).filter(x => norm(x.p.author) === norm(name))
@@ -155,8 +177,9 @@
         render();
     }
     async function pollSlow() {
-        const [b, a] = await Promise.all([getJSON('/api/bots').catch(e => ({ error: e.message })), getJSON('/spectate/army').catch(() => null)]);
-        cr = (b.bots ?? []).find(x => norm(x.name) === norm(NAME)) ?? null; crErr = b.error ?? null; army = a;
+        const [b, a, h, d] = await Promise.all([getJSON('/api/bots').catch(e => ({ error: e.message })), getJSON('/spectate/army').catch(() => null),
+            getJSON(`/api/player?name=${encodeURIComponent(NAME)}`).catch(() => null), deliveries ? null : getJSON('/media/api/live/deliveries').catch(() => null)]);
+        cr = (b.bots ?? []).find(x => norm(x.name) === norm(NAME)) ?? null; crErr = b.error ?? null; army = a; ph = h; if (d) deliveries = d;
         render();
     }
     getJSON('/board/api/state').then(s => { board = s; render(); }).catch(() => {});

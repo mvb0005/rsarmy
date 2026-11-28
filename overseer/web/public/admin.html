@@ -55,10 +55,10 @@
                 <span>bots / factions / works</span><span class="num">${k.bots ?? '–'} / ${k.factions ?? '–'} / ${k.works ?? '–'}</span>`),
             card('History (history.mjs)', `<span>last sample</span><span>${fresh(h.lastSample, 120, 600, 'taken')}</span>
                 <span>points</span><span class="num">${h.points?.p5 ?? 0} five-minute · ${h.points?.p60 ?? 0} hourly · ${h.points?.pday ?? 0} daily</span>
-                <span>events</span><span class="num">${h.events ?? 0} of 300</span><span>skills read</span><span class="num">${h.skillsRead ?? 0} bots</span>
+                <span>events</span><span class="num">${h.events ?? 0}</span><span>players tracked</span><span class="num">${h.players ?? 0}</span><span>skills read</span><span class="num">${h.skillsRead ?? 0} bots</span>
                 <span>file</span><span>${mb(h.fileBytes)}${h.savedAt ? ` <span class="faint">saved ${ago(h.savedAt)}</span>` : ''}</span>`),
-            card('Feeds from the host', `<span>recorder (scenes)</span><span>${fresh(live.scenes, 120, 3600)}</span>
-                <span>works sync (deliveries)</span><span>${fresh(live.deliveries, 1500, 7200)}</span>
+            card('Pushed feeds (what the jobs send, wherever they run)', `<span>recorder: live scene</span><span>${fresh(live.scenes, 120, 3600)}</span>
+                <span>works sync: delivery log</span><span>${fresh(live.deliveries, 1500, 7200)}</span>
                 <span>chronicle</span><span>${m.chronicle ? `${m.chronicle.chapters} chapters, ${fresh(m.chronicle.at, 7 * 86400, 30 * 86400, 'changed')}` : '<span class="st bad">✕ never pushed</span>'}</span>
                 ${Object.entries(m.stewards ?? {}).map(([hh, t]) => `<span>steward ${RS.mark(hh)} ${esc(RS.house(hh)?.short ?? hh)}</span><span>${fresh(t, 1500, 7200)}</span>`).join('')}`),
             card('Scenes storage', `<span>videos</span><span class="num">${m.videos ?? 0}${m.hidden ? ` <span class="faint">(${m.hidden} hidden)</span>` : ''}</span>

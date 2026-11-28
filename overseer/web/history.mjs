@@ -5,6 +5,9 @@
 //
 //   GET /api/history?span=48h|30d|1y[&sg=1]   {span, points: [{t, n, wp, tick, h: {house: {on, xph, lv, tot}}, w: {work: paid}, sg?}]}
 //   GET /api/events                    {events: [{t, kind, ...}]} newest first
+//   GET /api/player?name=              one bot: {skills (last read), hx: [[t, total xp]] hourly 7 d, dl: [[t, {skill: xp}]]
+//                                      daily 30 d, inc: its last 20 incidents, items: what it carried at its last read}
+//   GET /api/carriers?item=obj_name    {carriers: [{name, house, n, at}]}: who held the item (pack + bank's largest stacks)
 //   GET /api/hiscores                  {read, online, cycleS, players: [{name, house, at, cb, sk: {skill: [level, xp]}}]}
 //                                      every player's skills as last read (one player every 2 s, round robin)
 // kinds: level (a combat level, or total level crossing a multiple of 50), skill (a skill reaching a multiple of 10, or
@@ -27,6 +30,20 @@ const EVENTS = 300;
 let world = null;
 let store = { p5: [], p60: [], pday: [], events: [], skills: {} };
 try { store = { ...store, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; } catch { /* first boot, or no volume */ }
+// per player (its own file, saved every 15 min): hx = total xp, one point an hour for 7 days; dl = each skill's xp, one
+// snapshot a day for 30 days; inc = its last 20 incidents (from the Bot CR's lastIncident); items = what it carried at
+// its last read (inventory + the bank's largest stacks), for the map's "who carries" filter
+const PFILE = path.join(DIR, 'players.json');
+let pstore = {};
+try { pstore = JSON.parse(fs.readFileSync(PFILE, 'utf8')); } catch { /* first boot */ }
+const HOUR = 3600_000, DAYMS = 86400_000;
+// an item key: letters and digits only, so the obj name (bodyrune, arrow_shaft) and the display name (Body rune) meet
+const objName = n => String(n ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+function bucketPush(arr, t, v, size, max) {
+    const b = Math.floor(t / size) * size;
+    if (arr.length && Math.floor(arr.at(-1)[0] / size) * size === b) arr[arr.length - 1] = [t, v]; else arr.push([t, v]);
+    while (arr.length > max) arr.shift();
+}
 
 const getJSON = url => new Promise((resolve, reject) => {
     const r = http.get(url, { timeout: 10_000 }, res => {
@@ -77,6 +94,13 @@ async function readOne() {
         if (lv > plv && (lv % 10 === 0 || lv >= 70)) event({ kind: 'skill', name: d.name, house: f, skill: s, to: lv });
     }
     store.skills[k] = { name: d.name, house: f, at: Date.now(), cb: d.combat, sk };
+    const ph = (pstore[k] ??= { name: d.name, hx: [], dl: [], inc: [] });
+    const now = Date.now();
+    bucketPush(ph.hx, now, Object.values(sk).reduce((a, [, x]) => a + x, 0), HOUR, 168);
+    bucketPush(ph.dl, now, Object.fromEntries(Object.entries(sk).map(([s, [, x]]) => [s, x])), DAYMS, 30);
+    const items = {};
+    for (const it of [...(d.inv ?? []), ...(d.bank?.top ?? [])]) items[objName(it.name)] = (items[objName(it.name)] ?? 0) + (it.count ?? 1);
+    ph.items = items; ph.itemsAt = now;
 }
 
 async function sample() {
@@ -116,6 +140,14 @@ async function sample() {
             event({ kind: 'join', name: b?.name ?? k, house: f, from: prevMembers.get(k) ?? null });
         }
         prevMembers = members;
+        // each bot's incidents, as its CR's lastIncident changes
+        for (const b of snap.bots ?? []) {
+            if (!b.incident?.at) continue;
+            const ph = (pstore[norm(b.name)] ??= { name: b.name, hx: [], dl: [], inc: [] });
+            if (ph.inc[0]?.at === b.incident.at) continue;
+            ph.inc.unshift({ at: b.incident.at, class: b.incident.class, detail: b.incident.detail ?? '' });
+            if (ph.inc.length > 20) ph.inc.length = 20;
+        }
         if (latest) latest.works = ws;
     }
 }
@@ -167,11 +199,16 @@ let savedAt = null;
 export function historyStatus() {
     let bytes = null;
     try { bytes = fs.statSync(FILE).size; } catch { /* not saved yet */ }
-    return { points: { p5: store.p5.length, p60: store.p60.length, pday: store.pday.length }, events: store.events.length + (store.rare?.length ?? 0),
+    return { players: Object.keys(pstore).length, points: { p5: store.p5.length, p60: store.p60.length, pday: store.pday.length }, events: store.events.length + (store.rare?.length ?? 0),
         skillsRead: Object.keys(store.skills).length, fileBytes: bytes, savedAt, lastSample: latest ? new Date(latest.at).toISOString() : null };
 }
 
+let psavedAt = 0;
 function save() {
+    if (Date.now() - psavedAt > 15 * 60_000) {
+        try { fs.writeFileSync(PFILE + '.part', JSON.stringify(pstore)); fs.renameSync(PFILE + '.part', PFILE); psavedAt = Date.now(); }
+        catch (e) { console.error('history: players save failed:', e.message); }
+    }
     try {
         fs.mkdirSync(DIR, { recursive: true });
         fs.writeFileSync(FILE + '.part', JSON.stringify(store));
@@ -195,6 +232,20 @@ export function startHistory(worldUrl) {
 export function historyApi(req, res, pathname) {
     const send = (code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
     if (pathname === '/api/events') return send(200, { events: [...(store.rare ?? []), ...store.events].sort((a, b) => b.t - a.t) });
+    const q = new URL(req.url, 'http://x').searchParams;
+    if (pathname === '/api/player') {
+        const k = norm(q.get('name') ?? '');
+        const ph = pstore[k];
+        return ph || store.skills[k] ? send(200, { name: ph?.name ?? store.skills[k]?.name, skills: store.skills[k] ?? null, hx: ph?.hx ?? [], dl: ph?.dl ?? [], inc: ph?.inc ?? [], items: ph?.items ?? null, itemsAt: ph?.itemsAt ?? null })
+            : send(404, { error: 'not read yet' });
+    }
+    if (pathname === '/api/carriers') {
+        // who held an item at its last read: [{name, house, n, at}], most first
+        const it = objName(q.get('item') ?? '');
+        const out = Object.values(pstore).filter(p => p.items?.[it]).map(p => ({ name: p.name, house: store.skills[norm(p.name)]?.house ?? null, n: p.items[it], at: p.itemsAt }))
+            .sort((a, b) => b.n - a.n);
+        return send(200, { item: it, carriers: out, read: Object.values(pstore).filter(p => p.items).length });
+    }
     if (pathname === '/api/hiscores') {
         const ps = Object.values(store.skills);
         return send(200, { cycleS: Math.round((latest?.players.size ?? 0) * SKILL_MS / 1000), read: ps.length, online: latest?.players.size ?? 0, players: ps });

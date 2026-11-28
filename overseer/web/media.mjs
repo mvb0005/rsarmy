@@ -11,6 +11,7 @@
 //   GET  /media/videos/<name>.mp4              the file, with HTTP Range (a <video> streams and seeks)
 //   PUT  /media/api/stewards/<house>.json      one house's latest steward record
 //   GET  /media/api/stewards                   {house: record} with each record's `received`
+//   GET  /media/api/stewards/prev              {house: record}: each house's plan before the latest (the Stewards diff)
 //   PUT  /media/api/chronicle                  the whole chronicle.jsonl (replaces it)
 //   GET  /media/api/chronicle                  {sha, chapters: [...]} oldest first (sha256 of the file: the pusher skips a match)
 //   PUT  /media/api/live/<key>.json            a live doc from the host (≤ 4 MB; record.py watch: `scenes`, works.py sync:
@@ -122,7 +123,7 @@ function serveVideo(req, res, file) {
 
 export function mediaStatus() {
     const vs = videos(), hid = hiddenSet();
-    const docs = dir => { const d = sub(dir); return Object.fromEntries(fs.readdirSync(d).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), readJson(path.join(d, f))?.received ?? null])); };
+    const docs = dir => { const d = sub(dir); return Object.fromEntries(fs.readdirSync(d).filter(f => f.endsWith('.json') && !f.endsWith('.prev.json')).map(f => [f.slice(0, -5), readJson(path.join(d, f))?.received ?? null])); };
     let chron = null;
     try { const st = fs.statSync(path.join(DIR, 'chronicle.jsonl')); chron = { bytes: st.size, at: st.mtime.toISOString(), chapters: fs.readFileSync(path.join(DIR, 'chronicle.jsonl'), 'utf8').split('\n').filter(Boolean).length }; } catch { /* none */ }
     return { videos: vs.length, usedBytes: vs.reduce((a, v) => a + v.size, 0), keepGB: KEEP / 1024 ** 3, hidden: Object.keys(hid).length,
@@ -162,9 +163,11 @@ function route(req, res, pathname) {
         try { lines = fs.readFileSync(path.join(sub(''), 'modlog.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { /* none yet */ }
         return send(res, 200, lines.reverse().slice(0, 500));
     }
-    if (req.method === 'GET' && r === 'stewards') {
-        const d = sub('stewards');
-        return send(res, 200, Object.fromEntries(fs.readdirSync(d).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), readJson(path.join(d, f))])));
+    if (req.method === 'GET' && (r === 'stewards' || r === 'stewards/prev')) {
+        // the latest record per house; stewards/prev: the one before it (the plan the latest replaced, for the diff)
+        const d = sub('stewards'), prev = r === 'stewards/prev';
+        return send(res, 200, Object.fromEntries(fs.readdirSync(d).filter(f => prev ? f.endsWith('.prev.json') : f.endsWith('.json') && !f.endsWith('.prev.json'))
+            .map(f => [f.replace(/(\.prev)?\.json$/, ''), readJson(path.join(d, f))])));
     }
     if (req.method === 'GET' && r === 'chronicle') {
         let text = '';
@@ -227,6 +230,10 @@ function route(req, res, pathname) {
             const v = JSON.parse(fs.readFileSync(part, 'utf8'));
             if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('want a JSON object');
             fs.writeFileSync(part, JSON.stringify({ ...v, received: new Date().toISOString() }));
+            // a new plan (another `at`) keeps the one it replaces as <house>.prev.json; a re-push of the same plan (its
+            // posts marked) doesn't
+            const cur = readJson(file);
+            if (cur && cur.at !== v.at) fs.renameSync(file, path.join(sub('stewards'), `${house}.prev.json`));
             fs.renameSync(part, file);
             send(res, 200, { ok: true, house, bytes: n });
         });

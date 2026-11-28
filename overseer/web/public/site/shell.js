@@ -63,6 +63,7 @@
         ['board', '/board', 'Muster Board'],
         ['houses', '/houses', 'Houses'],
         ['works', '/works', 'Works'],
+        ['season', '/season', 'Season'],
         ['hiscores', '/hiscores', 'Hiscores'],
         ['bots', '/bots', 'Bots'],
         ['incidents', '/incidents', 'Incidents'],

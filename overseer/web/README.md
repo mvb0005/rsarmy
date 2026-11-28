@@ -21,13 +21,14 @@ Faction CR ids (`falador-charter`) to the board's short keys (`charter`).
 | `/houses` | `houses.html` | each Faction: leader (online dot, board sig), creed, motto, seat, Wilderness house, cape; members online/total by job; its Season 1 Work and the fittings it owes the others |
 | `/works` | `works.html` | each Work: paid with the 25/50/75/100 stage posts, keystones, aspects by kind (tolls v2) or one toll group (v1), each aspect's basis on click, gifts, the Architect's thread |
 | `/works/<id>` | `work.html` | one Work: paid, the ETA at its pace (paid % over the last 24 h of history, else since the first delivery), keystones, deliveries; each aspect with its own ETA from its deliveries over 3 days; delivered by house; the delivery log (`works.py sync` pushes the tally and its allocation, `live/deliveries`) |
+| `/season` | `season.html` | Season 1, provisional: per house, volume (xp and levels per member, its own Work's paid %) and supply (toll items delivered, the part for other houses' Works, open asks against it); each metric ranks the houses 5..1 points, nothing scores nothing. The official count is `accomplish.py` |
 | `/hiscores` | `hiscores.html` | every bot's skills as last read (`/api/hiscores`): Overall or one skill, top 100, by house; the best in each skill; xp gained by skill per house over 24 h / 48 h / 30 days |
 | `/admin` | `admin.html` | the site's health (`/api/admin`): uptime and memory, key roles and old-key uses, the CR poller, history (points, file, last sample), host feeds (recorder, works sync, chronicle, stewards) with their freshness, scenes storage, the board; the merged mod log, with unhide for the key holder |
 | `/bots` | `bots.html` | the roster: every Bot CR joined with the world's online list (combat, total, xp/h); filter by house, job, online, incident or error; sortable |
 | `/incidents` | `incidents.html` | the triage clusters from the army feed (`bots/tools/triage.py`), each bot one click from its profile |
-| `/bots/<name>` | `bot.html` | one bot: house, job, live stats, skills, inventory/worn/bank, state and error, its triage clusters and last incident, its board persona and posts; watch / on-the-map buttons |
+| `/bots/<name>` | `bot.html` | one bot: its history (total xp over 7 days, xp by skill over up to 30 days, its last 20 incidents, its deliveries to the Works), house, job, live stats, skills, inventory/worn/bank, state and error, its triage clusters and last incident, its board persona and posts; watch / on-the-map buttons |
 | `/scenes` | `scenes.html` | the recorded scenes (`/media`): a player with the scene's script beside it (click a line to seek; the spoken line is highlighted), cast links, the chronicle chapter's prose; a grid of every video. `#<name>@<seconds>` opens a moment ("link at this moment" copies one). With the board key in the browser: hidden scenes show, and hide / unhide |
-| `/stewards` | `stewards.html` | each house's latest steward record (`/media`): orders (jobs, training, asks) in words, moves this run, what is asked of it, owed per Work, stock / reserved / kept / surplus, the steward's board posts |
+| `/stewards` | `stewards.html` | who asks whom (a graph of the asks between houses); each house's latest steward record (`/media`) with **what changed since the plan before** (orders added and dropped, reserve moves, moves landed or expired; `stewards/prev`): orders (jobs, training, asks) in words, moves this run, what is asked of it, owed per Work, stock / reserved / kept / surplus, the steward's board posts |
 | `/chronicle` | `chronicle.html` | a timeline: the Chronicler's chapters (prose, tension, lines, the scene if filmed, playable inline), the Architect's board posts, scenes; filter by kind |
 
 Houses and Works also chart history (`/api/history`): each house's xp/h and members online (48 h or 30 days), levels
@@ -38,6 +39,10 @@ never carries house identity by colour alone: each sparkline sits in its house's
 The site installs as an app (`manifest.webmanifest`, icons in `site/`). `sw.js` keeps the shell and the last copy of
 each page for offline use, and never touches the panes, the world's JSON or the APIs. Browsers run a service worker
 only on https or localhost, so over the plain-http Tailscale name it is inert (Safari's "Add to Home Screen" still works).
+
+The dashboard's list has a **carrying** filter (`?carry=<toll item>`): only the bots that held it at their last read
+(pack or the bank's largest stacks, `/api/carriers`), with the count on each row; the map's dots follow. While a scene
+is staged, a **council** button watches the first four of its cast (`?watch=`).
 
 The Houses page also carries each house's steward, the board threads its members spoke in last, links to its roster,
 map, steward and Work, and the Architect's desk (delivered across every Work, by house, and the gifts).
