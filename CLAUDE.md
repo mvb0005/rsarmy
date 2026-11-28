@@ -138,5 +138,5 @@ and docker commands that could reach the MTG profile. Add the explicit target; d
 
 ## No status TUI
 The status TUI (`overseer/tui`, `scripts/show`) was dropped by the user (2026-11-19) and deleted as dead code (2026-11-21). Show results in the reply, with real
-numbers. The live views are the spectate dashboard (`http://mvb-desktop:8899/`), `kubectl --context rsarmy -n rsarmy
+numbers. The live views are the army site (`http://mvb-desktop:8899/`: Now, Spectate at `/spectate`, Houses, Works, Bots, Incidents, Scenes, Muster Board), `kubectl --context rsarmy -n rsarmy
 get bots`, and `bots/tools/triage.py`.
