@@ -69,7 +69,7 @@ def memory_add(items):
 
 
 MODEL = "claude-haiku-5-5"
-CLAUDE = os.path.expanduser("~/.local/bin/claude")
+CLAUDE = os.environ.get("RSARMY_CLAUDE") or os.path.expanduser("~/.local/bin/claude")  # in-cluster: the ops-llm image
 STATE_DIR = os.path.expanduser("~/.local/state/rsarmy")
 
 

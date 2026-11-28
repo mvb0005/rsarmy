@@ -4,21 +4,28 @@
   bots/tools/site_push.py videos [FILE.mp4 ...]   scene videos and their sidecars (default: every ~/rsarmy-videos/*.mp4;
                                                   a file already on the site at the same size is skipped)
   bots/tools/site_push.py stewards                each house's latest record, ~/.local/state/rsarmy/steward-<house>.json
-  bots/tools/site_push.py chronicle               bots/data/chronicle.jsonl (cron-able; skipped when unchanged)
+  bots/tools/site_push.py chronicle               the chronicle (cron-able; skipped when unchanged): $RSARMY_CHRONICLE, else
+                                                  bots/data/chronicle.jsonl. Merge-only: the site's chapters this copy lacks
+                                                  are added to it first, so no push ever drops a chapter
   bots/tools/site_push.py all                     the three, in that order
 
 record.py uploads each video after a shoot, and steward.py pushes the records after each applied run; this CLI is the
 backfill and the cron path. Key: ~/.config/rsarmy/media-token, else the old ~/.config/rsarmy/board-token.
-SITE_URL (else BOARD_URL) overrides http://127.0.0.1:8899; SITE_TOKEN overrides the key (tests). Stdlib only, so record.py's venv can import it too.
+SITE_URL (else BOARD_URL) overrides http://127.0.0.1:8899 (in-cluster: http://spectate-web.rsarmy.svc:8899);
+SITE_TOKEN overrides the key (tests); RSARMY_VIDEOS overrides ~/rsarmy-videos. Stdlib only, so record.py's venv can import it too.
 """
 import glob, hashlib, json, os, sys, urllib.error, urllib.parse, urllib.request
 
 URL = (os.environ.get("SITE_URL") or os.environ.get("BOARD_URL") or "http://127.0.0.1:8899").rstrip("/")
 KEY_FILE = os.path.expanduser("~/.config/rsarmy/board-token")
-VIDEOS = os.path.expanduser("~/rsarmy-videos")
+VIDEOS = os.environ.get("RSARMY_VIDEOS") or os.path.expanduser("~/rsarmy-videos")
 STATE = os.path.expanduser("~/.local/state/rsarmy")
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-CHRONICLE = os.path.join(ROOT, "bots", "data", "chronicle.jsonl")
+# The chronicle's source of truth is the site's copy (spectate-web-media PVC). Every writer merges before it pushes, so
+# two writers (council.py on the host, the in-cluster site-chronicle CronJob on the ops-state PVC) never drop each
+# other's chapters; the repo's bots/data/chronicle.jsonl is the seed of a fresh $RSARMY_CHRONICLE.
+SEED_CHRONICLE = os.path.join(ROOT, "bots", "data", "chronicle.jsonl")
+CHRONICLE = os.environ.get("RSARMY_CHRONICLE") or SEED_CHRONICLE
 
 
 def key():
@@ -109,17 +116,41 @@ def push_stewards(houses=None):
             print(f"steward: {house}: {e}", file=sys.stderr)
 
 
+def _chapters(text):
+    out = []
+    for l in text.splitlines():
+        try:
+            out.append(json.loads(l))
+        except ValueError:
+            pass
+    return out
+
+
 def push_chronicle(force=False):
-    """the whole file; skipped when the site already holds the same bytes (its GET answers their sha256). Asking the
-    site, not a local stamp, so a fresh site or another SITE_URL always gets it."""
+    """the whole file, after merging in the site's chapters this copy lacks (by id); skipped when the site already holds
+    the same bytes (its GET answers their sha256). Asking the site, not a local stamp, so a fresh site or another
+    SITE_URL always gets it."""
+    if not os.path.exists(CHRONICLE) and CHRONICLE != SEED_CHRONICLE and os.path.exists(SEED_CHRONICLE):
+        os.makedirs(os.path.dirname(CHRONICLE), exist_ok=True)
+        open(CHRONICLE, "wb").write(open(SEED_CHRONICLE, "rb").read())
+        print(f"chronicle: seeded {CHRONICLE} from the repo")
     if not os.path.exists(CHRONICLE):
         print("chronicle: no file"); return
     data = open(CHRONICLE, "rb").read()
-    sha = hashlib.sha256(data).hexdigest()
-    if not force:
-        st, _, body = _req("GET", "chronicle")
-        if st == 200 and json.loads(body).get("sha") == sha:
-            print("chronicle: unchanged on the site"); return
+    st, _, body = _req("GET", "chronicle")
+    if st != 200:
+        raise RuntimeError(f"GET chronicle: HTTP {st} {body[:200]!r}")
+    site = json.loads(body)
+    mine = _chapters(data.decode())
+    ids = {c.get("id") for c in mine}
+    extra = [c for c in site.get("chapters") or [] if c.get("id") not in ids]
+    if extra:
+        merged = sorted(mine + extra, key=lambda c: (c.get("chapter") or 0, c.get("at") or ""))
+        data = "".join(json.dumps(c) + "\n" for c in merged).encode()
+        open(CHRONICLE, "wb").write(data)
+        print(f"chronicle: merged {len(extra)} chapter(s) from the site into {CHRONICLE}")
+    if not force and site.get("sha") == hashlib.sha256(data).hexdigest():
+        print("chronicle: unchanged on the site"); return
     r = put_bytes("chronicle", data, "application/x-ndjson")
     print(f"chronicle: {r['chapters']} chapters")
 
