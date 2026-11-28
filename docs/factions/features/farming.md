@@ -148,6 +148,17 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
   buying a plant cure at Sarah's if it holds none. The test harness ages the patches one 5-minute tick at a time, as
   the wall clock would. Design call: no scheduled check visits for patches out of view (a diseased crop dies at its
   next tick, one cycle later; a Woodcutter at Falador's trees is mostly in view).
+- **F2, trees (built third shift):** `scripts/skill_farming/scripts/farming_tree.rs2` at the four rev-377 tree sites
+  (Falador Park, Taverley, Varrock, Lumbridge; the Gnome Stronghold's patch has no 377 parent): the sapling flow
+  (plant pot filled on a weeded patch with a trowel, seed sown, seedling watered, a sapling at the next 5-minute tick),
+  planting with a spade, 40-minute growth with the per-account offset, disease and pruning with secateurs, the tree
+  gardeners (Heskel, Alain, Treznor, Fayeth: protection payments from Tree_patch, felling for 200 coins), check-health
+  xp, chopping with the wild tree's own woodcutting row to a stump, regrowth, digging the stump for roots. One varp
+  per tree patch holds state and clock (394-397). Test: `farmingtest --phase trees`. Bots: the farm run works the
+  site's tree patch with the run's tools (`task::farming::tree_work`; `farmingrun --trees`).
+- **F2 not built: fruit trees, bushes, hops.** Their placements are on the map (inert), but the Farming varp range
+  has two ids left (398, 399) for 11 more patches (4 fruit trees, 3 bushes, 4 hops). Packing state and clock in one
+  varp per patch, as the trees do, needs 11 more perm varps: a range extension from the orchestrator.
 - **F1 / F2 split:** content commits up to `farming F1: a growth-tick catch-up ...` are the F1 release set; the F2
   placements follow in their own commit.
 
