@@ -1154,3 +1154,9 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
 - **A sworn Unbanked never banks:** it goes only if everything it carries may go in and it has a slot for tickets;
   otherwise `CASTLEWARS SKIP` with the reason, and it stays at its job. Every sworn member today is a Thief carrying
   coins, which may not go in, so none can go until coins are handed to Oathbreaker (a user question).
+- **Proved on tw-castle-wars (2026-11-27):** `castlewarstest` ALL PASS with the 377 interfaces and case 11 (a god's
+  portal). Three rcarmy round trips from different jobs (a Steel, a Carrier, a sworn Steel) in a 23-player game
+  (4-4 draw, 2 tickets each), back at their jobs after 23-25 min; a sworn Thief with coins and a Cook whose job had
+  dropped its ring skipped with the reason. Found on the way: a lock-order deadlock (Shared/TRIPS), a false "no ring"
+  in a login's first frames, bank chests need op1 (the lobby chest; Exec used op2), random events reached the arena
+  and waiting rooms (now excluded, OSRS: "not in most minigames"), and the fleet's Cook drops a Ring of Duelling.
