@@ -65,8 +65,15 @@ pub struct Objs { pub rake: u16, pub dibber: u16, pub spade: u16, pub cans: Vec<
 pub struct Npcs { pub leprechaun: u16, pub master_farmer: u16, pub sarah: u16 }
 #[derive(Deserialize, Debug, Clone)]
 pub struct Coms { pub store: u16, pub store_grid: u16, pub store_side: u16 }
+/// F2: a tree patch (one 3x3 base loc; the view is keyed by its south-west tile)
+#[derive(Deserialize, Debug, Clone)]
+pub struct TreeSite { pub patch: u16, pub base: u16, pub tile: [i32; 2], pub gardener: Gardener }
+#[derive(Deserialize, Debug, Clone)]
+pub struct Tree { pub name: String, pub level: u8, pub ticks: u8, pub cycle: u32, pub seed: u16, pub seedling: u16, pub watered: u16, pub sapling: u16, pub roots: u16, pub payment: (u16, u32) }
 #[derive(Deserialize, Debug, Clone)]
 pub struct Data {
+    #[serde(default)] pub tree_sites: HashMap<String, TreeSite>,
+    #[serde(default)] pub trees: Vec<Tree>,
     pub children: HashMap<String, Shows>, pub sites: HashMap<String, Site>, pub crops: Vec<Crop>, pub master_farmers: Vec<[i32; 2]>,
     pub npcs: Npcs, pub sarah_at: [i32; 2], pub objs: Objs, pub coms: Coms, pub store_grid: Vec<String>,
 }

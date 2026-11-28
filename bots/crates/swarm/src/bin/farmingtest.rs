@@ -7,6 +7,9 @@
 //! store and noting; and a second account at the same patch seeing its own (weedy) patch. Growth is driven by the
 //! test world's clock cheat (~farmadvance). Ids come from the content checkout's pack files.
 //! `--phase drops`: kill the Lumbridge farmers (seed drop 2/19, allotment seed table) until a seed lands.
+//! `--phase trees` (F2): the Falador Park tree patch: rake, a sapling from a plant pot, trowel, acorn and can, compost,
+//! plant, disease and pruning, Heskel's protection, growth, check-health, chopping to a stump, regrowth, digging the
+//! stump for roots, Heskel felling a tree for 200 coins, a tree dying.
 //! `--phase stale`: the stale-view reproduction (a weed regrows at the 5-minute tick of a raked, empty allotment; an
 //! op that catches up and refuses must carry the new view). Natural: it waits for the account's next growth tick.
 //! `--phase restart-check` (after `kubectl rollout`-free container restart) checks a planted crop kept its stage.
@@ -149,6 +152,9 @@ async fn main() -> Result<()> {
     }
     if phase == "sites" {
         return sites(&ep, &ids, &content, a, &a_name).await;
+    }
+    if phase == "trees" {
+        return trees(&ep, &ids, a, &a_name).await;
     }
     if phase == "stale" {
         return stale(&ep, &ids, a, &a_name, (ax, az, abase)).await;
@@ -651,5 +657,137 @@ async fn stale(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str, (ax, az, abase)
     a.ss.out.logout(); a.send().await?;
     anyhow::ensure!(natural && det != Some(false), "FAIL stale: natural {natural}, deterministic {det:?}");
     pass(&format!("stale: after a growth tick the refusing op carried the new view (natural tick, {polls} polls; deterministic {det:?})"));
+    Ok(())
+}
+
+/// A dialogue choice: continue any NPC/player chat until the multi-choice box `multi` is up, then pick `com`.
+async fn choose(a: &mut Bot, ids: &Ids, multi: &str, n: u32) -> Result<()> {
+    let want = ids.c(multi);
+    let t = Instant::now();
+    while a.w.chat != Some(want) {
+        anyhow::ensure!(t.elapsed() < Duration::from_secs(15), "{}: no {multi} box (chat {:?})", a.name, a.w.chat);
+        if a.w.chat.is_some() { a.ss.out.resume(); a.send().await?; }
+        a.pump(700).await?;
+    }
+    a.ss.out.if_button(ids.c(&format!("{multi}:com_{n}"))); a.send().await?;
+    a.pump(900).await
+}
+
+async fn trees(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()> {
+    let d = swarm::task::farming::data().context("farming.json")?;
+    let ts = &d.tree_sites["falador"];
+    let (tx, tz, tbase) = (ts.tile[0], ts.tile[1], ts.base);
+    let kind = |b: &Bot| b.w.loc_changed_shape(tx, tz, 10).and_then(|id| d.shows(id)).map(|s| (s.kind.clone(), s.stage));
+    let is = |b: &Bot, k: &str| kind(b).is_some_and(|x| x.0 == k);
+    for c in ["setvar tutorial 1000", "tele 0,46,52,62,40", "setstat farming 99", "setstat woodcutting 99"] { a.cheat(c).await?; }
+    a.ss.out.logout(); a.send().await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut a = Bot::login(ep, name).await?;
+    a.pump(2500).await?;
+    let starter: Vec<(usize, u16)> = a.w.inv.slots.iter().enumerate().filter_map(|(i, s)| s.map(|(o, _)| (i, o))).collect();
+    for (i, o) in starter { a.ss.out.drop_slot(o, i); a.send().await?; a.pump(600).await?; }
+    for c in ["give obj377_5341 1", "give spade 1", "give obj377_5325 1", "give obj377_5329 1", "give obj377_5350 1", "give obj377_5312 1",
+              "give obj377_5340 1", "give obj377_6032 1", "give obj377_5968 1", "give coins 300", "give rune_axe 1"] { a.cheat(c).await?; }
+    let (pot, filled, acorn, seedling, watered, sapling) = (ids.o("obj377_5350"), ids.o("obj377_5354"), ids.o("obj377_5312"), ids.o("obj377_5358"), ids.o("obj377_5364"), ids.o("obj377_5370"));
+    let (rake, spade, secateurs, can8, compost, roots, oak_logs) = (ids.o("obj377_5341"), ids.o("spade"), ids.o("obj377_5329"), ids.o("obj377_5340"), ids.o("obj377_6032"), ids.o("obj377_6043"), ids.o("oak_logs"));
+    println!("{name}: at {:?}, tree patch at {tx},{tz} shows {:?}", a.w.pos(), kind(&a));
+    anyhow::ensure!(is(&a, "weeds"), "FAIL tree view: a fresh account should see a weedy tree patch, got {:?}", kind(&a));
+    pass("tree view: the Falador Park tree patch is weedy for a fresh account");
+    let seq = a.use_on(tx, tz, tbase, rake).await?;
+    a.wait_msg(seq, "successfully clear", 40).await?;
+    a.wait("the clear tree patch", 5, |b| is(b, "empty")).await?;
+    pass("tree rake: weeded");
+    // a sapling: fill the pot on the weeded patch (trowel held), sow the acorn, water it, wait for the farming tick
+    let seq = a.use_on(tx, tz, tbase, pot).await?;
+    a.wait_msg(seq, "fill the plant pot", 15).await?;
+    let (s1, s2) = (a.w.inv.first_slot(acorn).context("acorn")?, a.w.inv.first_slot(filled).context("filled pot")?);
+    let seq = a.w.msg_seq;
+    a.ss.out.op_held_u(acorn, s1, filled, s2); a.send().await?;
+    a.wait_msg(seq, "sow the seed", 10).await?;
+    let (s1, s2) = (a.w.inv.first_slot(can8).context("can")?, a.w.inv.first_slot(seedling).context("seedling")?);
+    let seq = a.w.msg_seq;
+    a.ss.out.op_held_u(can8, s1, seedling, s2); a.send().await?;
+    a.wait_msg(seq, "water the seedling", 10).await?;
+    anyhow::ensure!(a.count(watered) == 1, "FAIL sapling: no watered seedling");
+    pass("sapling: pot filled on the patch, acorn sown, seedling watered");
+    a.wait("the sapling (next 5-minute tick)", 320, move |b| b.count(sapling) == 1).await?;
+    pass("sapling: the watered seedling grew into an oak sapling at the farming tick");
+    let seq = a.use_on(tx, tz, tbase, compost).await?;
+    a.wait_msg(seq, "treat the tree patch with compost", 15).await?;
+    let seq = a.use_on(tx, tz, tbase, sapling).await?;
+    a.wait_msg(seq, "plant the oak sapling", 15).await?;
+    a.wait("the oak sapling view", 5, |b| kind(b).is_some_and(|k| k.0 == "growing" && k.1 == Some(0))).await?;
+    anyhow::ensure!(a.count(pot) == 1, "FAIL plant: the empty plant pot should come back");
+    pass("tree plant: compost, oak sapling planted (stage 0 shown), plant pot back");
+    a.cheat("~farmtreeadvance 40").await?;
+    a.wait("oak stage 1", 5, |b| kind(b).is_some_and(|k| k.0 == "growing" && k.1 == Some(1))).await?;
+    a.cheat("~farmtreedisease 0").await?;
+    a.wait("the diseased oak", 5, |b| is(b, "diseased")).await?;
+    let seq = a.use_on(tx, tz, tbase, secateurs).await?;
+    a.wait_msg(seq, "restored to health", 15).await?;
+    a.wait("the pruned oak", 5, |b| kind(b).is_some_and(|k| k.0 == "growing" && k.1 == Some(1))).await?;
+    pass("tree disease: diseased oak shown, pruned with secateurs, healthy again");
+    // Heskel: protection for a basket of tomatoes
+    let heskel = ts.gardener.npc;
+    let nid = a.w.npcs.list.iter().find(|n| n.ntype == heskel).map(|n| n.nid).context("Heskel is not in view")?;
+    a.ss.out.op_npc(1, nid); a.send().await?;
+    choose(&mut a, ids, "multi3", 1).await?;
+    choose(&mut a, ids, "multi2", 1).await?;
+    a.ss.out.resume(); a.send().await?; a.pump(900).await?;
+    let seq = a.op(2, tx, tz, tbase).await?;
+    a.wait_msg(seq, "A gardener is looking after this patch", 15).await?;
+    anyhow::ensure!(a.count(ids.o("obj377_5968")) == 0, "FAIL pay: the tomatoes should be gone");
+    pass("tree payment: Heskel took the tomatoes(5) and protects the oak");
+    a.cheat("~farmtreeadvance 160").await?;
+    a.wait("the grown oak", 5, |b| is(b, "grown")).await?;
+    pass("tree growth: 4 stages of 40 minutes to fully grown");
+    let seq = a.op(1, tx, tz, tbase).await?;
+    a.wait_msg(seq, "perfect health", 15).await?;
+    a.wait("the checked oak", 5, |b| is(b, "checked")).await?;
+    let xp = a.w.stats.get(&19).map_or(0, |s| s.0);
+    pass(&format!("check-health: the oak checked (Farming xp now {xp})"));
+    // chop to a stump (the wild oak's loop), then it regrows at the next tick, chop again, dig the stump
+    for round in 1..=2 {
+        let logs0 = a.count(oak_logs);
+        let _ = a.op(1, tx, tz, tbase).await?;
+        a.wait("the stump", 240, |b| is(b, "stump")).await?;
+        println!("{name}: chopped {} oak logs to the stump (round {round})", a.count(oak_logs) - logs0);
+        anyhow::ensure!(a.count(oak_logs) > logs0, "FAIL chop: no logs");
+        if round == 1 {
+            a.cheat("~farmtreeadvance 40").await?;
+            a.wait("the regrown oak", 5, |b| is(b, "checked")).await?;
+            pass("tree chop: chopped to a stump, regrown at the next tick");
+        }
+    }
+    let seq = a.use_on(tx, tz, tbase, spade).await?;
+    a.wait_msg(seq, "cleared this patch", 15).await?;
+    a.wait("the cleared patch", 5, |b| is(b, "empty")).await?;
+    anyhow::ensure!(a.count(roots) == 1, "FAIL dig: want oak roots");
+    pass("stump: dug up (oak roots), patch clear");
+    // Heskel fells a tree for 200 coins
+    a.cheat("give obj377_5370 1").await?;
+    let seq = a.use_on(tx, tz, tbase, sapling).await?;
+    a.wait_msg(seq, "plant the oak sapling", 15).await?;
+    a.ss.out.op_npc(1, nid); a.send().await?;
+    choose(&mut a, ids, "multi3", 2).await?;
+    choose(&mut a, ids, "multi2", 1).await?;
+    a.wait("the felled patch", 10, |b| is(b, "empty")).await?;
+    anyhow::ensure!(a.count(swarm::ids::COINS) == 100, "FAIL fell: want 100 coins left, have {}", a.count(swarm::ids::COINS));
+    pass("gardener: Heskel chopped the tree down for 200 coins, patch clear");
+    // death: diseased at stage 1, dies at the next tick, dug up
+    a.ss.out.resume(); a.send().await?; a.pump(900).await?;
+    a.cheat("give obj377_5370 1").await?;
+    let seq = a.use_on(tx, tz, tbase, sapling).await?;
+    a.wait_msg(seq, "plant the oak sapling", 15).await?;
+    a.cheat("~farmtreeadvance 40").await?;
+    a.cheat("~farmtreedisease 0").await?;
+    a.cheat("~farmtreeadvance 40").await?;
+    a.wait("the dead oak", 5, |b| is(b, "dead")).await?;
+    let seq = a.use_on(tx, tz, tbase, spade).await?;
+    a.wait_msg(seq, "cleared this patch", 15).await?;
+    a.wait("the cleared patch", 5, |b| is(b, "empty")).await?;
+    pass("tree death: a diseased oak died at its next tick, dug up");
+    a.ss.out.logout(); a.send().await?;
+    println!("TREES ALL PASS");
     Ok(())
 }

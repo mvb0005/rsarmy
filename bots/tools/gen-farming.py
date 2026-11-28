@@ -253,8 +253,57 @@ def main():
     rs.append('return(null, 0);\n')
     os.makedirs(OUT_RS, exist_ok=True)
     open(os.path.join(OUT_RS, 'farming_gen.rs2'), 'w').write('\n'.join(rs))
+    trees_gen(hdr)
     bots_json()
-    print(f'wrote {OUT}: {len(PATCHES)} patches, {len(CROPS)} crops; {BOTS_JSON}')
+    print(f'wrote {OUT}: {len(PATCHES)} patches, {len(CROPS)} crops, {len(TREE_PATCHES)} tree patches; {BOTS_JSON}')
+
+
+# ---- F2: tree patches (OSRS wiki Tree_patch, Farming_tick: 40-minute cycle) ----
+# (patch, site, later base loc, square, gardener later npc id). The Gnome Stronghold's tree patch has no rev 377 parent.
+TREE_PATCHES = [
+    (0, 'falador', 8389, (46, 52), 2340),    # Heskel, Falador Park
+    (1, 'taverley', 8388, (45, 53), 2339),   # Alain
+    (2, 'varrock', 8390, (50, 54), 2341),    # Treznor, Varrock Palace
+    (3, 'lumbridge', 8391, (49, 50), 2342),  # Fayeth
+]
+# (name, level, plant xp x10, check-health xp x10, 377 base value, growth ticks, seed, seedling, watered seedling,
+#  sapling, roots, our woodcutting row, payment later obj, count). Tree_patch: levels, xp, stages, payments.
+TREES = [
+    ('oak', 15, 140, 4673, 8, 4, 5312, 5358, 5364, 5370, 6043, 'oak_tree_table', 5968, 1),
+    ('willow', 30, 250, 14565, 15, 6, 5313, 5359, 5365, 5371, 6045, 'willow_tree_table', 5386, 1),
+    ('maple', 45, 450, 34034, 24, 8, 5314, 5360, 5366, 5372, 6047, 'maple_tree_table', 5396, 1),
+    ('yew', 60, 810, 70699, 35, 10, 5315, 5361, 5367, 5373, 6049, 'yew_tree_table', 6016, 10),
+    ('magic', 75, 1455, 137683, 48, 12, 5316, 5362, 5368, 5374, 6051, 'magic_tree_table', 5974, 25),
+]
+
+
+def trees_gen(hdr):
+    locs = pack('loc')
+    kids = children(TREE_PATCHES[0][2])
+    enum = [hdr, '[farming_children_tree]\ninputtype=int\noutputtype=loc\ndefault=null']
+    enum += [f'val={v},{kids[v]}' for v in sorted(kids) if kids[v]]
+    enum += ['', '[farming_child_ids_tree]\ninputtype=int\noutputtype=int\ndefault=-1']
+    enum += [f'val={v},{locs[kids[v]]}' for v in sorted(kids) if kids[v]]
+    enum.append('')
+    open(os.path.join(OUT, 'farming_tree_gen.enum'), 'w').write('\n'.join(enum))
+    rows = [hdr]
+    for (pid, site, base, sq, gar) in TREE_PATCHES:
+        bn = later_name('loc', base)
+        ts = tiles(bn, sq)
+        if len(ts) != 1:
+            sys.exit(f'tree patch {pid} ({site}): want one {bn} in maps/m{sq[0]}_{sq[1]}.jm2, found {ts}')
+        (lv, mx, mz, x, z) = ts[0]
+        rows.append(f'[farming_tree_patch_{pid}]\ntable=farming_tree_patch\ndata=patch,{pid}\ndata=base,{bn}\ndata=tile,{lv}_{mx}_{mz}_{x}_{z}')
+        rows.append(f'data=site,{site}\ndata=gardener,{later_name("npc", gar)}\n')
+    for idx, t in enumerate(TREES, 1):
+        (name, lvl, pxp, cxp, base, ticks, seed, sdl, wsdl, sap, roots, wc, pay, payn) = t
+        n = lambda i: later_name('obj', i)
+        rows.append(f'[farming_tree_{name}]\ntable=farming_tree_crop\ndata=crop,{idx}\ndata=name,{name}\ndata=level,{lvl}')
+        rows.append(f'data=plantxp,{pxp}\ndata=checkxp,{cxp}\ndata=base,{base}\ndata=ticks,{ticks}')
+        rows.append(f'data=seed,{n(seed)}\ndata=seedling,{n(sdl)}\ndata=watered,{n(wsdl)}\ndata=sapling,{n(sap)}\ndata=roots,{n(roots)}')
+        rows.append(f'data=seedling_n,{n(sdl)}\ndata=watered_n,{n(wsdl)}\ndata=sapling_n,{n(sap)}')
+        rows.append(f'data=wc,{wc}\ndata=payment,{n(pay)},{payn}\n')
+    open(os.path.join(OUT, 'farming_tree_gen.dbrow'), 'w').write('\n'.join(rows))
 
 
 # growth cycle in minutes per patch type (Farming_tick): allotments 10, flowers 5, herbs 20
@@ -362,8 +411,43 @@ def bots_json():
         prod_n = prod if isinstance(prod, str) else later_name('obj', prod)
         crops.append({'name': name, 'type': TYPE_NAME[t], 'seed': o(seed), 'product': objs[prod_n],
                       'note': objs.get(f'cert_{prod_n}'), 'level': lvl, 'ticks': ticks, 'cycle': CYCLE[t], 'seeds': seeds})
+    # trees: the same encoding over farming_tree.rs2's values (weeds 0-3, base+stage growing, base+ticks grown,
+    # +1 checked (choppable), +2 stump, +64 diseased, +128 dead)
+    tkids = children(TREE_PATCHES[0][2])
+    tshows = {}
+    def tput(value, kind, stage=None, crop=None):
+        child = tkids.get(value)
+        if not child:
+            return
+        e = tshows.setdefault(locs[child], {'type': 'tree', 'kind': kind, 'stage': stage, 'crops': []})
+        if (e['kind'], e['stage']) != (kind, stage) and value < 64:
+            sys.exit(f'tree child {child} shows two states: {e} and {kind} {stage}')
+        if crop and crop not in e['crops']:
+            e['crops'].append(crop)
+    for w in range(4):
+        tput(w, 'weeds' if w < 3 else 'empty', stage=w)
+    for t in TREES:
+        (name, _l, _p, _c, base, ticks, *_r) = t
+        for st in range(ticks + 1):
+            tput(base + st, 'grown' if st == ticks else 'growing', st, name)
+            if 0 < st < ticks:
+                tput(base + st + 64, 'diseased', st, name)
+                tput(base + st + 128, 'dead', st, name)
+        tput(base + ticks + 1, 'checked', ticks, name)
+        tput(base + ticks + 2, 'stump', ticks, name)
+    for k, v in tshows.items():
+        shows[k] = v
+    tree_sites = {}
+    for (pid, site, base, sq, gar) in TREE_PATCHES:
+        (_lv, mx, mz, x, z) = tiles(later_name('loc', base), sq)[0]
+        gs = spawns(sq, npcs[later_name('npc', gar)])
+        tree_sites[site] = {'patch': pid, 'base': locs[later_name('loc', base)], 'tile': [mx * 64 + x, mz * 64 + z],
+                            'gardener': {'npc': npcs[later_name('npc', gar)], 'at': list(gs[0]) if gs else None}}
+    trees = [{'name': t[0], 'level': t[1], 'ticks': t[5], 'cycle': 40, 'seed': o(t[6]), 'seedling': o(t[7]), 'watered': o(t[8]),
+              'sapling': o(t[9]), 'roots': o(t[10]), 'payment': [o(t[12]), t[13]]} for t in TREES]
     out = {
         '_': 'GENERATED by bots/tools/gen-farming.py from the content checkout; our ids (rerun after rebase-ids)',
+        'tree_sites': tree_sites, 'trees': trees, 'pot': o(5350), 'pot_filled': o(5354),
         'children': {str(k): v for k, v in sorted(shows.items())},
         'sites': sites, 'crops': crops, 'master_farmers': sorted(mfs),
         'npcs': {'leprechaun': npcs[later_name('npc', 3021)], 'master_farmer': mf, 'sarah': npcs[later_name('npc', 2304)]},
