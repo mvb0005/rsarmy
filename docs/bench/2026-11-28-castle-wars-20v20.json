@@ -216,7 +216,8 @@
     "p99": 560,
     "max": 560
    },
-   "over_budget_ticks": 5
+   "over_budget_ticks": 5,
+   "note": "40 bots at one spot (3094,3106), 39 others in view each, in no game"
   },
   "waiting_20_20": {
    "ticks": 150,
@@ -431,6 +432,22 @@
     "max": 3623
    },
    "over_budget_ticks": 0
+  },
+  "empty_before_printed": {
+   "note": "ticks 320-619, from a printed summary (JSON not kept)",
+   "cycle_ms_precise": {
+    "mean": 84.983,
+    "p99": 290.033
+   },
+   "phases_ms_mean": {
+    "world": 0.673,
+    "client_in": 0.02,
+    "player": 0.023,
+    "zone": 0.367,
+    "client_out": 0,
+    "cleanup": 10.45
+   },
+   "players": 0
   }
  },
  "game": "13-13 scoring draw, 26 captures, 2 tickets each to all 40, longest Taken 63/65 s; game ticks ~830-1130 in the mid window"

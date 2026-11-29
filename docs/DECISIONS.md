@@ -1193,11 +1193,16 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
 
   **A game costs 2.1x an idle crowd of the same size** (+37.6 ms of density phases, +36 ms of cycle here): fighting,
   chasing and re-clicking (player +16.7), combat masks (client_out +13.7) and the bots' ops (client_in +6.7).
-- **On world-0** the participants' base cost moves with them, so the added cost is that 1.1x activity on top of the
-  crowd. Scaled by world-0's 0.28 ms per player-tick (40 bots ≈ 11 ms), a 20 v 20 game adds **about 12 ms**: inside the
-  15 ms budget but not by much, so **the cap stays 20** and 30 v 30 is not offered. This is a projection: this pod's
-  per-player cost (0.85 ms idle) is about 3x world-0's average, and the test driver (one process, bots pumped in turn)
-  acts each bot about once per 0.8-0.9 s, against every tick for an rcarmy bot, so the activity share is an
-  underestimate. The world-0 ladder (10 → 20 → 30 a side) waits for the orchestrator's deploy.
+- **On world-0 (a projection; the cap is unproven until the world-0 ladder).** The speed factor is taken from the NPC
+  phase, which density doesn't touch: 7,323-7,324 npcs cost 11.0 ms mean (10 p50) on world-0
+  (`docs/bench/2026-11-26-baseline.json`) against ~70 (59 p50) on this pod, so the pod is about **6x slower**. Scaled
+  by 6x: a 20 v 20 game's player/client phases come to **~12 ms on world-0** (71.7/6), and **~6 ms** of that is
+  the activity on top of an idle crowd (37.6/6). The same 40 bots spread over their jobs cost about 9 ms of those phases
+  today (world-0: 116.6 ms over 498 players, 0.23 ms each), so **the added cost is roughly 3-6 ms**, inside the 15 ms
+  budget. Reasons to doubt it: an empty world's NPC phase may not scale like a full one's; the pod and world-0 run
+  different branches (engine `rsarmy` against `release`); and the test driver (one process, bots pumped in turn) acts
+  each bot about once per 0.8-0.9 s, against every tick for an rcarmy bot, so the activity is an underestimate.
+  **The cap stays 20** (ours, unchanged); 30 v 30 is not offered until the world-0 ladder (10 -> 20 -> 30 a side)
+  runs in the orchestrator's deploy window.
 - `castlewarstest` gained `CW_IDLE=<n>` (the idle-crowd control). Phase means in `/rsarmy/ticks` can include one
   tick wrapped by the Uint16 phase ring (65,441 ms seen in an empty window); use `cycle_ms_precise` and the medians.

@@ -98,8 +98,9 @@ chosen and labelled **ours** in the scripts.
 **Met on the test world:** `castlewarstest` ALL PASS (every rule case above), then an unattended 20 v 20 bot game:
 autofill 20/20, the controller's own countdown, 20 minutes, **13-13 (a scoring draw), 2 tickets each to all 40**,
 26 captures. Ticks over game ticks ~830-1130 on the pod: cycle 166.3 ms mean, p99 446, no tick over 600; a game
-costs 2.1x an idle 40-bot crowd (+37.6 ms of player/client phases on that pod), projected **about +12 ms on world-0**
-for 20 v 20 (docs/DECISIONS.md 2026-11-28; `docs/bench/2026-11-28-castle-wars-20v20.json`). The cap stays 20.
+costs 2.1x an idle 40-bot crowd (+37.6 ms of player/client phases on that pod). Scaled by the NPC phase (the pod is
+~6x slower than world-0), 20 v 20 projects to **roughly +3-6 ms on world-0** over the same bots at their jobs, unproven
+until the world-0 ladder (docs/DECISIONS.md 2026-11-28; `docs/bench/2026-11-28-castle-wars-20v20.json`). The cap stays 20.
 The world-0 ladder waits for the orchestrator's deploy.
 
 ### Team cap and performance shape

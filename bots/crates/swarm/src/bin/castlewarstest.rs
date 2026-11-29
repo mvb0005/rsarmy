@@ -126,13 +126,13 @@ async fn main() -> Result<()> {
     }
     anyhow::ensure!(port != 43594, "refusing to run against world-0's port (43594): castlewarstest uses cheats");
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
-    // CW_IDLE=<n> [CW_IDLE_S=<secs>]: the density control for a game's tick numbers. n bots stand idle in the lobby,
+    // CW_IDLE=<n> [CW_IDLE_S=<secs>]: the density control for a game's tick numbers. n bots stand idle at one spot,
     // all in one view and in no game, while `scripts/ticks.sh` is read from the pod. It ends a running game (setup).
     if let Ok(n) = std::env::var("CW_IDLE") {
         let names: Vec<String> = (0..n.parse::<usize>()?).map(|i| format!("{prefix}i{i}")).collect();
         let mut b = setup(&ep, &names, &[]).await?;
         let secs: u64 = std::env::var("CW_IDLE_S").ok().and_then(|s| s.parse().ok()).unwrap_or(240);
-        println!("idle: {} bots in the lobby at {:?}..; holding {secs} s", b.len(), b[0].pos());
+        println!("idle: {} bots at one spot {:?}..; holding {secs} s", b.len(), b[0].pos());
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_secs(secs) { step(&mut b, 300).await?; }
         let seen: usize = b.iter().map(|x| x.w.others.order.len()).sum();
