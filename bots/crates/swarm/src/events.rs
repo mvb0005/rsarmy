@@ -471,6 +471,13 @@ impl EventCtl {
                             self.log.push(format!("flee: from {x},{z} level {} downstairs to near {},{} (origin {ox},{oz}, try {tries}, hp {:?})", w.pos().map(|p| p.2).unwrap_or(1), g.0, g.1, w.stats.get(&3)));
                             return Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, g.0, g.1, 6))]);
                         }
+                        // the mugger flee (Varrock, 3254,3398 to 3290,3385): move_click's simulated end is past a fence the walk cannot cross, 13+8 Miners timed
+                        // out short at 3287,3412 (2026-11-28): webwalk goes round through the doors
+                        if hostile.is_some_and(|h| h.2 == NPC_MUGGER) && walk.is_some() {
+                            self.flee_to = None;
+                            self.log.push(format!("flee: from {x},{z} travel to near {},{} (mugger; origin {ox},{oz}, try {tries}, hp {:?})", to.0, to.1, w.stats.get(&3)));
+                            return Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, to.0, to.1, 6))]);
+                        }
                         self.flee_to = Some((to.0, to.1, Instant::now()));
                         // instrument (triffid deaths 2026-11-21: Fen Dyer / Nia Miller stayed on their tile after 'leaving'): where from/to, try, hp
                         self.log.push(format!("flee: from {x},{z} to {},{} (origin {ox},{oz}, try {tries}, hp {:?}, poison due {})", to.0, to.1, w.stats.get(&3), w.poison_left()));
