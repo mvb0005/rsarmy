@@ -2,11 +2,13 @@
 # Minimal test worlds, one per Season 1 feature (docs/factions/features/*.md), in the rsarmy cluster.
 # Standalone engine (no login/friend/logger, no DB, saves in an emptyDir, cheats on). Manifest: infra/k8s/testworlds/.
 #   scripts/testworld.sh up [feature...]       apply and wait until ready (default: every feature)
-#   scripts/testworld.sh image <feature> [content-dir] [engine-dir]
+#   scripts/testworld.sh image <feature> [content-dir] [engine-dir] [webclient-dir]
 #                                              build rsarmy/engine:tw-<feature> from those checkouts (a feature's
 #                                              server/content worktree; default: server/content, server/engine) and
 #                                              restart its world. Until a feature has its own image, `up` tags
-#                                              rsarmy/engine:dev, which is world-0's image.
+#                                              rsarmy/engine:dev, which is world-0's image. The engine serves the
+#                                              bundle committed in its public/client/; with a webclient-dir the
+#                                              client is built from that checkout (bun) and used for this image.
 #   scripts/testworld.sh forward <feature>     port-forward to the host (foreground): web 18888+10k, game 53594+10k
 #   scripts/testworld.sh status                pods, images, ports
 #   scripts/testworld.sh down [feature...]     delete (saves are lost; they're tests)
@@ -39,6 +41,11 @@ case "${1:-}" in
     mkdir -p "$ctx/server" "$ctx/infra/docker"
     rsync -a --exclude .git --exclude node_modules --exclude 'data/players' --exclude 'data/pack' --exclude 'data/config/world.json' --exclude '*.sqlite' "$engine/" "$ctx/server/engine/"
     rsync -a --exclude .git "$content/" "$ctx/server/content/"
+    if [[ -n "${4:-}" ]]; then
+      (cd "$4" && { [[ -d node_modules ]] || bun install >/dev/null; } && bun run build >/dev/null)
+      cp "$4/out/client.js" "$4/out/ondemandworker.js" "$ctx/server/engine/public/client/"
+      echo "webclient bundle from $4"
+    fi
     cp infra/docker/engine.Dockerfile infra/docker/entrypoint.sh "$ctx/infra/docker/"
     echo "building rsarmy/engine:tw-$f (content $content, engine $engine; $(du -sh "$ctx" | cut -f1))"
     dock build -q -f "$ctx/infra/docker/engine.Dockerfile" -t "rsarmy/engine:tw-$f" "$ctx"
@@ -52,5 +59,5 @@ case "${1:-}" in
       echo "tw-$f: image ${id:-none}, forward ports web $((18888 + 10 * n)) game $((53594 + 10 * n))"; done ;;
   down) shift
     for f in $(pick "$@"); do idx "$f" >/dev/null; render "$f" | k delete --ignore-not-found -f - >/dev/null; echo "tw-$f: deleted"; done ;;
-  *) sed -n '2,14p' "$0"; exit 2 ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac

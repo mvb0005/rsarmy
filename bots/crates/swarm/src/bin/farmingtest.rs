@@ -77,7 +77,9 @@ impl Bot {
     }
     async fn wait_msg(&mut self, seq: u64, needle: &str, secs: u64) -> Result<()> {
         let n = needle.to_string();
-        self.wait(&format!("message '{needle}'"), secs, move |b| b.w.msg_since(seq, &n)).await
+        self.wait(&format!("message '{needle}'"), secs, move |b| b.w.msg_since(seq, &n)).await?;
+        // the view the same tick set can land in a later read than its message: drain the rest of that tick
+        self.pump(700).await
     }
     /// use an inventory item on the patch tile (the client sends the type it was shown)
     async fn use_on(&mut self, x: i32, z: i32, base: u16, obj: u16) -> Result<u64> { self.use_on_from(x, z, (x, z), base, obj).await }
@@ -453,6 +455,8 @@ async fn main() -> Result<()> {
     a.drop_all(&junk).await?;
     let need = 15u32.saturating_sub(a.count(weeds));
     if need > 0 { a.cheat(&format!("give obj377_6055 {need}")).await?; }
+    // a give's inventory update can trail the cheat's pump on a busy host
+    a.wait("the weeds given", 15, move |b| b.count(weeds) >= 15).await?;
     println!("bin: {} weeds, inventory used {}", a.count(weeds), a.w.inv.used());
     let seq = a.use_on_from(bx, bz, (bx, bz - 1), bbase, weeds).await?;
     a.wait_msg(seq, "now full", 20).await?;
@@ -468,6 +472,7 @@ async fn main() -> Result<()> {
     a.wait_msg(seq, "open the compost bin", 20).await?;
     a.wait("the bin full of compost", 10, |b| b.shown(bx, bz) == Some(child(7815))).await?;
     a.cheat("give bucket_empty 15").await?;
+    a.wait("the buckets given", 15, move |b| b.count(bucket) >= 15).await?;
     let c0 = a.count(compost);
     let seq = a.use_on_from(bx, bz, (bx, bz - 1), bbase, bucket).await?;
     a.wait_msg(seq, "now empty", 90).await?;
