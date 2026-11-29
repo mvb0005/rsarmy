@@ -30,6 +30,7 @@ spec:
               imagePullPolicy: IfNotPresent
               # works.py sync: the Architect's tally from the swarm pods → Work status; stage crossings post once each
               # (Work .status.stagesPosted is the book, shared with any other runner)
+              # then requirements.py --push: the Season 1 requirements table to the site (live/requirements.json)
               command: [scripts/works-sync.sh]
               env:
                 - {name: BOARD_URL, value: "http://spectate-web.rsarmy.svc:8899"}

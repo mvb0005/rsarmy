@@ -1,0 +1,127 @@
+{
+ "at": "2026-11-29T04:32:12Z",
+ "facts": {
+  "blast-furnace": {
+   "blast-furnace": {
+    "content": {
+     "sha": "03fbbcc9d",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    }
+   }
+  },
+  "farming": {
+   "farming": {
+    "content": {
+     "sha": "0d7f26218",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    },
+    "engine": {
+     "sha": "438e0af1",
+     "date": "2026-11-28",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    }
+   },
+   "stats-18-19": {
+    "content": {
+     "sha": "eba59c590",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    },
+    "engine": {
+     "sha": "ea3b504b",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    },
+    "webclient": {
+     "sha": "332e7b2",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    }
+   }
+  },
+  "slayer": {
+   "slayer": {
+    "content": {
+     "sha": "cc6dea8bb",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    },
+    "engine": {
+     "sha": "55833236",
+     "date": "2026-11-28",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    }
+   },
+   "stats-18-19": {
+    "content": {
+     "sha": "eba59c590",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    },
+    "engine": {
+     "sha": "ea3b504b",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    },
+    "webclient": {
+     "sha": "332e7b2",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    }
+   }
+  },
+  "abyss-essence-pouches": {
+   "abyss": {
+    "content": {
+     "sha": "2db9dd18a",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    },
+    "engine": {
+     "sha": "7493ee64",
+     "date": "2026-11-28",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    }
+   }
+  },
+  "castle-wars": {
+   "castle-wars": {
+    "content": {
+     "sha": "58312be5e",
+     "date": "2026-11-27",
+     "release": false,
+     "rsarmy": false,
+     "worktree": true
+    }
+   }
+  }
+ }
+}

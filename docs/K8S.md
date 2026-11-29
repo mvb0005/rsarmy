@@ -45,7 +45,7 @@ These were the host crontab and the recorder's systemd unit (ADR "The host jobs 
 
 | Name | Kind | Schedule | What |
 |---|---|---|---|
-| `works-sync` | CronJob | :02 past each ten | `scripts/works-sync.sh` (works.py sync: tally → Work status, stage posts) |
+| `works-sync` | CronJob | :02 past each ten | `scripts/works-sync.sh` (works.py sync: tally → Work status, stage posts; then requirements.py --push → the site's live/requirements.json) |
 | `steward` | CronJob | :07 past each ten | `scripts/steward-run.sh`, a **dry run** (no `--apply`, as on the host) |
 | `site-chronicle` | CronJob | :04 past each ten | `site_push.py chronicle` (merge-only, PVC copy) |
 | `board-poster` | CronJob, **suspended** | :15, :45 | needs the Secret `ops-llm` (`claude setup-token`) and the `rsarmy/ops-llm` image |

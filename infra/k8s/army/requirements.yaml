@@ -1,0 +1,77 @@
+# Season 1 requirements: who owns each toll row and each feature build, and what blocks it. Hand-edited by the Architect's
+# keeper (Claude) or the orchestrator; read by bots/tools/requirements.py (docs/factions/REQUIREMENTS.md, the site's
+# live/requirements.json). NOT a Kubernetes object: never `kubectl apply` this file.
+#
+# A feature unlocks when its toll is paid AND its build has shipped and been approved (docs/factions/RELEASE.md).
+# Each row: owner (an agent or a tool, with its scope), blocker (what stops it, if anything), next (overrides the computed
+# next step). A row with neither owner nor blocker prints as UNOWNED. Leave owner empty rather than guess.
+#
+# tolls: key "<work>/<house>/<item>", one per aspect in infra/k8s/army/works.yaml.
+# The default owner of a row the stewards can pay from stock is the steward planner (bots/tools/steward.py, the CronJob
+# `steward`); it is listed only where a row needs more than that.
+tolls:
+  blast-furnace/falador-charter/steel_bar:
+    next: "the set-aside moves Zed Cooper's bars over XP_RESERVE (~4,200); the rest needs a toll pile at the Quartermaster (Rust, STEWARDS.md 'Steel')"
+  blast-furnace/falador-charter/mithril_ore:
+    next: "Wilderness mithril rocks into the Digger sites (gen-fleet-sites.py excludes them), and a reserve so the smelter stops melting the ore first (audit F3)"
+  blast-furnace/falador-charter/runite_bar: {}
+  blast-furnace/iron-oath/big_bones: {}
+  farming/greenwardens/maple_logs: {}
+  farming/greenwardens/magic_logs: {}
+  farming/greenwardens/magic_longbow: {}
+  slayer/iron-oath/dragon_bones: {}
+  abyss-essence-pouches/ninth-altar/firerune: {}
+  abyss-essence-pouches/ninth-altar/earthrune: {}
+  abyss-essence-pouches/ninth-altar/waterrune: {}
+  abyss-essence-pouches/falador-charter/mithril_bar:
+    next: "723 held against the 500 running floor (steward KEEP): the furnace's mithril (~385/h) must bank with a giver; the set-aside covers a Smith over 1,028"
+  abyss-essence-pouches/ninth-altar/law_talisman:
+    next: "a Steel completes Troll Stronghold (open on 2) and hands the talisman to an Altar account; architect.rs ITEMS needs law_talisman (1458, no note)"
+  abyss-essence-pouches/ninth-altar/cosmic_talisman:
+    next: "big-net fishing for caskets (8/128 a cosmic talisman), handed to an Altar account; architect.rs ITEMS needs cosmic_talisman (1454, note 1455)"
+  castle-wars/falador-charter/runite_ore: {}
+  castle-wars/greenwardens/yew_longbow: {}
+  castle-wars/ninth-altar/water_orb:
+    next: "Magic 1 -> 56 on the Altar's own runes, an unpowered orb (Crafting 46 or a trade), Charge Water Orb at the obelisk; architect.rs ITEMS needs water_orb (571, note 572)"
+  castle-wars/iron-oath/rune_scimitar: {}
+
+# builds: one per feature. branches: the sub-repo branches the feature lives on (server/<repo>, worktrees wt/<repo>-<branch>);
+# testworld: the tw-<name> Deployment (scripts/testworld.sh); spec: the research spec; exit: its exit criterion, in short.
+builds:
+  blast-furnace:
+    title: The Blast Furnace (under Falador)
+    work: blast-furnace
+    spec: docs/factions/features/blast-furnace.md
+    branches: {content: blast-furnace}
+    testworld: blast-furnace
+    exit: "one 8-bot furnace team runs 300 ticks from existing jobs; mean tick <= 139.3 ms, p99 <= 256; >= 1,000 steel bars at 1 coal each; beats the same bots as Falador furnace Smiths"
+  farming:
+    title: Farming
+    work: farming
+    spec: docs/factions/features/farming.md
+    branches: {content: farming, engine: farming}
+    depends: [stats-18-19]
+    testworld: farming
+    exit: "on tw-farming a scripted test of every patch action passes; personal crops per account and across a restart; a Warden bot does 10 unattended farm runs; Farming in the skill tab, total level and hiscores"
+  slayer:
+    title: Slayer
+    work: slayer
+    spec: docs/factions/features/slayer.md
+    branches: {content: slayer, engine: slayer}
+    depends: [stats-18-19]
+    testworld: slayer
+    exit: "all 20 Steels run Slayer >= 1 h on world-0, each completes a Vannaka task (SLAYER lines, Slayer xp in saves); ticks.sh 300 within noise of the 2026-11-26 baseline"
+  abyss-essence-pouches:
+    title: The Abyss and essence pouches
+    work: abyss-essence-pouches
+    spec: docs/factions/features/abyss-pouches.md
+    branches: {content: abyss, engine: abyss}
+    testworld: abyss-pouches
+    exit: "on tw-abyss-pouches a scripted test (miniquest, pouches, obstacles, rifts, the Mage's shop) passes; a bot runs the miniquest then 20 unattended Abyss laps for each of 3 rune types"
+  castle-wars:
+    title: Castle Wars
+    work: castle-wars
+    spec: docs/factions/features/castle-wars.md
+    branches: {content: castle-wars}
+    testworld: castle-wars
+    exit: "benchmark ladder 10v10 -> 20v20 -> 30v30, one 20-min game each; cap = largest step with mean <= ~154 ms and p99 < 600 ms; one full game at the cap with a capture and tickets paid"
