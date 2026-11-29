@@ -140,7 +140,18 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
   The test harness had races on a loaded host (load average 30 to 40): a view landed a read after its message, a give
   trailed its cheat, and a Talk-to was sent in the ticks after planting or pruning. The engine drops an NPC op while
   the player is delayed (`OpNpcHandler`: "cannot interact while delayed"), so `talk()` now re-sends it.
-- **Proof on tw-farming:** `farmingtest`: ALL PASS. `statstest` (Slayer's binary, run against port 53634): PASS.
+- **Proof on tw-farming:** `farmingtest`: ALL PASS. `--phase trees`: TREES ALL PASS. `--phase f2`: F2 ALL PASS.
+  - **Restart:** the container was restarted in the same pod (`node -e 'process.kill(1,"SIGTERM")'`: `safeExit` saves
+    and exits, the emptyDir is kept). `--phase restart-check` then passed: the potato was planted at stage 8559 and
+    showed 8560 after the restart, so it kept growing on the wall clock.
+  - **Ten runs:** `farmingrun --bots 2 --runs 10 --kit --trees`. Bot b1 finished 10 runs: harvests
+    allotment/flower/herb 57/7/14, plantings 15/9/4, 4 cures, 3 dead cleared, STALEVIEW 0, and farmcheck 45 patches
+    with 0 server stale and 0 client diff.
+  - Bot b0 **lost its bronze axe after run 3. Cause not found.** Its keep lists hold 1351, and no message names the
+    axe. It kept farming without the axe, failing every chop, and reached 7 runs before the restart closed it.
+  - The partial 25-bot run reached 57 runs (harvests: potato 264, guam 68, marigold 26; 13 cures). It had 0
+    STALEVIEW, 1 race and 40 farmcheck ok. It was stopped at about 15 minutes per run because 25 × 10 runs would
+    take about 2.5 h. `statstest` (Slayer's binary, run against port 53634): PASS.
   Login sends 21 stats, `::advancestat farming 20` opens the level-up dialogue, the total goes from 30 to 78,
   combat stays at 3, and the stats survive a relog.
 - **Tick at 25 farm-running bots at Falador** (`scripts/ticks.sh 300`, the 25-bot run): mean 175.2 ms, p50 115.6,
