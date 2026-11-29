@@ -40,6 +40,17 @@ const SPOT_ARRIVE: i32 = 4;
 const SPOT_TIMEOUT: u64 = 1800;
 /// at most this many nearest locs go to the claims table (a tier catalog holds thousands)
 const NEAREST: usize = 200;
+/// picks per think whose walk from here is exposed (each is shunned for claims::REFUSED_FOR) before the think gives up
+const EXPOSED_TRIES: usize = 8;
+
+/// what the server paths a click on loc `l` to (its shape and size from the map data), else its tile
+fn loc_target(l: &Key) -> crate::webwalk::pathfinder::Target {
+    use crate::webwalk::pathfinder::Target;
+    match crate::webwalk::graph().and_then(|g| g.loc_goal(l.0, 0, l.1, l.2)) {
+        Some(Goal::Loc { x, z, w, h, angle, shape, block_access, .. }) => Target { x, z, w, h, angle, shape, block_access },
+        _ => Target::tile(l.1, l.2),
+    }
+}
 
 pub enum Source {
     /// trees, rocks: claimed, at most `per` bots on one; `home` gives this bot its own loc
@@ -119,6 +130,8 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
             // never work a tree inside a hostile spawn's reach (Ned Mason cut oaks at 2925,3262 in the Dark Wizards' reach and died,
             // 2026-11-23); if the whole site is in reach, work it anyway
             let calm: Vec<Key> = locs.iter().filter(|l| crate::nav::spawns_near((l.1, l.2), 2) == 0).copied().collect();
+            // (and only then is a walk into reach worth avoiding, for a fragile bot: pick_and_op `wary`)
+            let wary = !calm.is_empty() && w.base_level(3) < crate::webwalk::graph::FRAGILE_HP;
             if !calm.is_empty() { locs = calm; }
             // a fragile bot never picks a tree the exec's mountain guard would refuse (Kai Glazer relogged in a loop at 2873,3495)
             if let (true, Some(p)) = (crate::routes::guarded(w), w.pos()) {
@@ -141,22 +154,34 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
                 }
                 None => locs,
             };
-            pick_and_op(who, w, &pool, *per, st, claims)
+            pick_and_op(who, w, &pool, *per, wary, st, claims)
         }
     }
 }
 
-fn pick_and_op(who: &str, w: &World, locs: &[Key], per: usize, st: &mut State, claims: &mut Claims) -> Vec<Action> {
+fn pick_and_op(who: &str, w: &World, locs: &[Key], per: usize, wary: bool, st: &mut State, claims: &mut Claims) -> Vec<Action> {
     // a felled tree or an empty rock is a different loc id (World::loc_changed)
     let standing = |l: &Key| w.loc_changed(l.1, l.2).is_none_or(|id| id == l.0);
     let mut cands: Vec<Cand> = locs.iter().map(|l| Cand { key: *l, dist: w.dist(l.1, l.2), up: standing(l) }).collect();
     if cands.len() > NEAREST { cands.select_nth_unstable_by_key(NEAREST, |c| c.dist); cands.truncate(NEAREST); }
-    let p = claims.pick(who, &cands, per).unwrap_or_else(|| {
-        // every candidate full: one of the 3 nearest standing ones, unclaimed
-        let mut up: Vec<&Key> = locs.iter().filter(|l| standing(l)).collect();
-        if up.is_empty() { *locs.iter().min_by_key(|l| w.dist(l.1, l.2)).unwrap() }
-        else { up.sort_by_key(|l| w.dist(l.1, l.2)); *up[(st.seed + st.i) % up.len().min(3)] }
-    });
+    let mut tries = 0;
+    let p = loop {
+        let p = claims.pick(who, &cands, per).unwrap_or_else(|| {
+            // every candidate full: one of the 3 nearest standing ones, unclaimed
+            let mut up: Vec<&Key> = locs.iter().filter(|l| standing(l)).collect();
+            if up.is_empty() { *locs.iter().min_by_key(|l| w.dist(l.1, l.2)).unwrap() }
+            else { up.sort_by_key(|l| w.dist(l.1, l.2)); *up[(st.seed + st.i) % up.len().min(3)] }
+        });
+        // a loc in sight is clicked, and the server walks there by its own path, which knows no danger: a calm tree whose walk
+        // from here crosses a hostile spawn's reach is skipped for a while (the trees north of White Wolf Mountain, reached from
+        // 2872,3524 along the reach-22 band: Ivo Hewer and Hal Fisher stuck at 2848,3528, 2026-11-28). A far one is web-walked
+        // (danger-aware) below.
+        let near = wary && w.dist(p.1, p.2) <= SIGHT && w.pos().is_some_and(|q| q.2 == 0);
+        if !near || !w.pos().is_some_and(|q| crate::nav::walk_exposed((q.0, q.1), loc_target(&p))) { break p; }
+        claims.shun(who, p);
+        tries += 1;
+        if tries >= EXPOSED_TRIES { return vec![]; }
+    };
     st.i += 1;
     // out of sight, or on another floor (the locs are all on level 0): web-walk beside it first. Four Varrock cutters
     // stood upstairs by the knife desk clicking the trees below, 1,300+ timeouts each (2026-11-21)

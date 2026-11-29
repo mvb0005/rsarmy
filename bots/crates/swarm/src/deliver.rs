@@ -44,6 +44,7 @@ static REQS: Mutex<Vec<Delivery>> = Mutex::new(Vec::new());
 fn all() -> Vec<Delivery> { ENTRIES.lock().iter().chain(REQS.lock().iter()).cloned().collect() }
 static DONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(std::fs::read_to_string(DONE_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()));
 static ACTIVE: LazyLock<Mutex<HashMap<String, Hand>>> = LazyLock::new(Default::default);
+/// key → when the entry may start again
 static ABANDONED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// ask for a delivery (any job, any pod: the entry only needs to reach the giver's own process)
@@ -64,11 +65,13 @@ pub fn set_control(v: &serde_json::Value) {
     *ENTRIES.lock() = parse(&serde_json::Value::Array(arch));
     crate::handover::set_deliveries(to_handovers(&serde_json::Value::Array(to)));
 }
-/// `deliver` entries with a `to` → hand-over entries, pure: one per item, key `<tag>:<item>`, at the Edgeville bank
+/// `deliver` entries with a `to` → hand-over entries, pure: one per item, key `<tag>:<item>`, at the entry's `bank` (the
+/// meeting bank the planner picked: steward.py writes the giver's nearest, "bank to bank"), else the Edgeville bank. An unknown
+/// bank name drops the entry (as a raw handover's does).
 pub fn to_handovers(v: &serde_json::Value) -> Vec<crate::handover::Entry> {
-    let bank = crate::chatmarket::bank_index("edgeville").unwrap_or(3);
-    v.as_array().into_iter().flatten().filter_map(|e| Some((e["from"].as_str()?, e["to"].as_str()?, e["tag"].as_str().unwrap_or(""), e["items"].as_array()?)))
-        .flat_map(|(from, to, tag, items)| items.iter().filter_map(move |i| {
+    v.as_array().into_iter().flatten().filter_map(|e| Some((e["from"].as_str()?, e["to"].as_str()?, e["tag"].as_str().unwrap_or(""), e["items"].as_array()?,
+            crate::chatmarket::bank_index(e["bank"].as_str().unwrap_or("edgeville"))?)))
+        .flat_map(|(from, to, tag, items, bank)| items.iter().filter_map(move |i| {
             let item = i["item"].as_str()?;
             let obj = obj_of(item)?;
             let n = i["n"].as_u64()? as u32;
@@ -80,7 +83,8 @@ fn done(key: &str) -> bool { DONE.lock().contains(key) }
 fn mark_done(key: &str) { let mut d = DONE.lock(); d.insert(key.to_string()); if let Ok(t) = serde_json::to_string(&*d) { let _ = std::fs::write(DONE_PATH, t); } }
 fn next_for(name: &str) -> Option<Delivery> {
     let ab = ABANDONED.lock();
-    all().iter().find(|e| e.from.eq_ignore_ascii_case(name) && !done(&e.key()) && ab.get(&e.key()).is_none_or(|t| t.elapsed() > RETRY)).cloned()
+    let now = Instant::now();
+    all().iter().find(|e| e.from.eq_ignore_ascii_case(name) && !done(&e.key()) && ab.get(&e.key()).is_none_or(|t| now >= *t)).cloned()
 }
 pub fn busy(name: &str) -> bool { ACTIVE.lock().contains_key(name) }
 
@@ -116,7 +120,9 @@ impl Hand {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Do { Travel(i32, i32), Bank(Vec<BankOp>), Pm(String), Request(u16), Offer(usize, u16), OfferOne(usize, u16), OfferX(usize, u16), Count(u32), Accept(u16), Wait, Done(String), Abandon(String) }
+pub enum Do { Travel(i32, i32), Bank(Vec<BankOp>), Pm(String), Request(u16), Offer(usize, u16), OfferOne(usize, u16), OfferX(usize, u16), Count(u32), Accept(u16), Wait, Done(String), Abandon(String),
+    /// web walking refused the trip (tick, from a Travel): ended now, once, for handover::REFUSED_RETRY
+    Refused(String) }
 
 fn pid_of(w: &World, who: &str) -> Option<u16> {
     let n = norm_name(who);
@@ -262,6 +268,12 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     let Some(h) = active.get_mut(name) else { return false };
     let busy_exec = exec.busy() && !exec.traveling();
     let d = step(h, w, Instant::now(), busy_exec);
+    // a trip web walking already refused ends the delivery now, once (handover::refuse; fleet::ww never takes Shared)
+    let d = match d {
+        Do::Travel(x, z) if !exec.traveling() => match crate::fleet::refused(w, &crate::webwalk::render::Goal::near(0, x, z, 2)) {
+            Some(why) => Do::Refused(why), None => d },
+        d => d,
+    };
     match d {
         Do::Travel(x, z) => { if !exec.traveling() { exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 2))]); } }
         Do::Bank(ops) => { exec.set(vec![Action::BankOps { booth: BOOTH, ops, timeout: 60 }]); }
@@ -296,8 +308,16 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
             let key = h.d.key();
             active.remove(name);
             drop(active);
-            ABANDONED.lock().insert(key, Instant::now()); exec.set(vec![]);
+            ABANDONED.lock().insert(key, Instant::now() + RETRY); exec.set(vec![]);
             sh.lock().event(format!("{name}: DELIVER abandoned ({why})")); return false;
+        }
+        Do::Refused(why) => {
+            let key = h.d.key();
+            active.remove(name);
+            drop(active);
+            ABANDONED.lock().insert(key, Instant::now() + crate::handover::REFUSED_RETRY); exec.set(vec![]);
+            sh.lock().event(format!("{name}: DELIVER REFUSED, no way to the Architect ({why}); again in {} min", crate::handover::REFUSED_RETRY.as_secs() / 60));
+            return false;
         }
     }
     true
@@ -321,9 +341,21 @@ mod tests {
         assert_eq!((h[0].from.as_str(), h[0].to.as_str(), h[0].obj, h[0].n, h[0].noted, h[0].tag.as_str()), ("Bo Chandl", "Tuff", 532, 900, true, "stw-iron-oath-00001:big_bones"));
         assert_eq!(h[0].give(), 533, "as notes");
         assert!(!h[1].noted, "runes stack: no notes");
-        assert_eq!(crate::chatmarket::BANK_NAMES[h[0].bank], "edgeville");
+        assert_eq!(crate::chatmarket::BANK_NAMES[h[0].bank], "edgeville", "no bank: Edgeville");
         let arch = parse(&serde_json::json!([v[1], v[2]]));
         assert_eq!(arch.len(), 2, "no `to`, or `to` the Architect: a delivery");
+    }
+    /// the planner's meeting bank (steward.py: the giver's nearest): Ned Smith at the fishing guild gives Edda Reeve 1,900
+    /// swordfish at Ardougne, not over White Wolf Mountain at Edgeville (exposed 1615 > 330, 23,665 refusals, 2026-11-28);
+    /// a bank name we don't know drops the entry
+    #[test]
+    fn a_handover_meets_at_the_planners_bank() {
+        let v = serde_json::json!([
+            {"from": "Ned Smith", "to": "Edda Reeve", "items": [{"item": "swordfish", "n": 1900}], "tag": "stw-falador-charter-00007", "bank": "ardougne"},
+            {"from": "Ned Smith", "to": "Edda Reeve", "items": [{"item": "swordfish", "n": 5}], "tag": "y", "bank": "catherby"}]);
+        let h = to_handovers(&v);
+        assert_eq!(h.len(), 1, "{h:?}");
+        assert_eq!((crate::chatmarket::BANK_NAMES[h[0].bank], h[0].n, h[0].noted), ("ardougne", 1900, true));
     }
     #[test]
     fn fetch_withdraws_as_notes() {

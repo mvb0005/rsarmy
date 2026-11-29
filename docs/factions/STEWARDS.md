@@ -155,8 +155,16 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
     2.5 s, no fletch or bank batch running, no desk turn. In the RC/Steel loop (`rcarmy`): no trade, no desk turn, the Crafter
     between trades, a Steel between fights and meets. While it runs, every role tick yields.
   - With no `to`, or `to` the Architect, the receiver is the Architect. With `"to": "<account>"` (the planner's consolidation
-    to its steward), each item becomes one `handover` entry. handover.rs runs both sides at the Edgeville bank, as notes for a
-    notable item, keyed `<tag>:<item>`. Only handover has a receiving side for any account.
+    to its steward), each item becomes one `handover` entry. handover.rs runs both sides at the entry's meeting bank, as notes
+    for a notable item, keyed `<tag>:<item>`. Only handover has a receiving side for any account.
+    - `"bank": "<bank name>"` (one of the raw handover's names below) is the meeting bank; without it, Edgeville; an unknown
+      name drops the entry. steward.py writes the **giver's nearest bank** (straight line from its state `pos`, booths from
+      fleet.rs `BANKS`): "bank to bank", the goods stay where they are and the receiver comes with its coins (the boats). It
+      also fills the bank into a live entry issued without one, which restarts that errand at the new bank. Ned Smith at the
+      fishing guild meets at Ardougne: Edgeville was over White Wolf Mountain, refused 23,665 times (2026-11-28).
+    - A side whose trip to the meeting bank web walking refuses (no safe path) ends the errand at once with one line,
+      `HANDOVER … REFUSED, no way to the <bank> bank (…)`, and waits `REFUSED_RETRY` (60 min), or less if the bank changes
+      (the wait is keyed by entry and bank). A delivery to the Architect does the same (`DELIVER REFUSED, no way to the Architect`).
     - The steward's pod must also get the entry. steward.py does this: `rpod` is the steward's pod, and `control_patches`
       writes the entry into the giver's and the receiver's pods.
     - Unlike an Architect delivery, a giver whose pack + bank holds less than `n` gives nothing and ends at once. The planner

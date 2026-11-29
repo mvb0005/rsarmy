@@ -179,6 +179,26 @@ class Control(unittest.TestCase):
         self.assertEqual(p["steward"], {CH: "Edda Reeve"})
         self.assertNotIn("pod", p["deliver"][-1]); self.assertNotIn("base", p["deliver"][-1])
 
+    def test_a_consolidation_meets_at_the_givers_nearest_bank(self):
+        """Ned Smith at the fishing guild gives at Ardougne (not Edgeville over White Wolf Mountain, 2026-11-28); a live entry
+        issued without a bank gets one; an unknown position leaves it to the Edgeville default"""
+        banks = st.banks_table()
+        self.assertEqual(len(banks), 8)
+        self.assertEqual(dict(banks)["edgeville"], (3095, 3489))
+        self.assertEqual(st.meeting_bank([2586, 3418, 0], banks), "ardougne")
+        self.assertEqual(st.meeting_bank([3093, 9891, 0], banks), "edgeville", "a dungeon tile: the ground above")
+        self.assertIsNone(st.meeting_bank(None, banks))
+        ws = [work("blast-furnace", [asp(CH, "swordfish", 5_000)])]
+        s = state(bots=[("Ned Smith", [(SWORD + 1, 2_000)]), ("Edda Reeve", [])])
+        for b in s["fleet"]["bots"]: b["pos"] = {"Ned Smith": [2586, 3418, 0], "Edda Reeve": [3093, 3491, 0]}[b["name"]]
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s}), {}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["bank"]) for e in r["consolidate"]], [("Ned Smith", "ardougne")])
+        ps = st.control_patches({CH: r}, {}, {CH: "Edda Reeve"}, [CH])
+        self.assertEqual(ps["swarm"]["deliver"][0]["bank"], "ardougne", "the bank reaches the control file")
+        old = {**r["consolidate"][0]}; old.pop("bank")
+        r2 = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s}, now=10_060), {"issued": [old], "nextSeq": 2}, ITEMS, lv={})
+        self.assertEqual([e.get("bank") for e in r2["issued"] if e.get("to")], ["ardougne"])
+
     def test_consolidation_goes_to_both_pods(self):
         rec = {"issued": [{"from": "Bo Chandl", "to": "Tuff", "items": [{"item": "big_bones", "n": 900}], "tag": "stw-iron-oath-00003",
                            "pod": "swarm", "rpod": "swarm-rc", "at": 0, "base": 900}],

@@ -887,6 +887,11 @@ pub(crate) fn ww(w: &World, goal: &Goal) -> Option<Lookup> {
     Some(svc.lookup((p.2, p.0, p.1), goal, &crate::webwalk::graph::Caps::of(w), &crate::travel::avoid()))
 }
 
+/// Web walking's refusal of this trip, if it already gave one (no safe path, no path): None while it renders or when ready
+pub(crate) fn refused(w: &World, goal: &Goal) -> Option<String> {
+    match ww(w, goal) { Some(Lookup::Failed(why)) => Some(why), _ => None }
+}
+
 /// Is `dest` reachable for this bot (a cached render, or one still rendering: assume yes)?
 fn reachable(w: &World, dest: (i32, i32), arrive: i32) -> bool {
     !matches!(ww(w, &Goal::near(0, dest.0, dest.1, arrive)), Some(Lookup::Failed(_)))
@@ -1339,11 +1344,28 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
 fn hold_safe(name: &str, m: &Member, w: &World, exec: &mut Exec, sh: &Arc<Mutex<Shared>>) {
     if !matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) || w.region() != Region::Surface || in_trade(w) { return; }
     let Some((x, z, 0)) = w.pos() else { return };
-    if let Some((tx, tz)) = crate::nav::safe_hold((x, z), 1) {
-        sh.lock().event(format!("{name}: holding at {x},{z} inside a hostile spawn's reach; stepping out to {tx},{tz}"));
-        exec.set(vec![Action::Travel(Goal::near(0, tx, tz, 2))]);
+    // the nearest clear tile by walking, and a plain click there (the server's path): an escape is never sent through web
+    // walking, whose risk cap refused the bot the danger it already stood in (audit F12: Ivo Hewer, 742 relogs, 2026-11-28)
+    match crate::nav::escape_tile((x, z), 1, crate::nav::ESCAPE_STEPS) {
+        None => {}
+        Some(Some((tx, tz))) => {
+            sh.lock().event(format!("{name}: holding at {x},{z} inside a hostile spawn's reach; stepping out to {tx},{tz}"));
+            exec.set(vec![Action::WalkTo(tx, tz)]);
+        }
+        Some(None) => {
+            // once a minute per bot: nothing to send (a Travel would be refused); the plan's next think may still lead out
+            let say = {
+                let mut l = ESCAPE_LOGGED.lock();
+                let due = l.get(name).is_none_or(|t| t.elapsed() > Duration::from_secs(60));
+                if due { l.insert(name.to_string(), Instant::now()); }
+                due
+            };
+            if say { sh.lock().event(format!("{name}: holding at {x},{z} inside a hostile spawn's reach; no clear tile within {} steps", crate::nav::ESCAPE_STEPS)); }
+        }
     }
 }
+/// hold_safe's "no way out" line, rate-limited per bot (taken and dropped before Shared: the lock order)
+static ESCAPE_LOGGED: std::sync::LazyLock<Mutex<HashMap<String, Instant>>> = std::sync::LazyLock::new(Default::default);
 
 /// go() without its bank stop, for a trip that carries money to spend at the end. go() banks what we hold before a
 /// risky road, coins included (has_bankables): a fisher paid at Lumbridge for a net banked the 5 coins on its way to
