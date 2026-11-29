@@ -430,6 +430,11 @@ impl Shared {
         self.event(format!("{name}: quest stage → {}", stage::name(st)));
     }
     pub fn set_job(&mut self, name: &str, job: Job) {
+        // a fleet account never takes an RC job (fleet::job_ok: its session and password are the fleet's)
+        if self.roster.iter().find(|m| m.name == name).is_some_and(|m| !crate::fleet::job_ok(&m.name, m.job, job)) {
+            self.event(format!("{name}: fleet account: RC job {job:?} refused"));
+            return;
+        }
         if let Some(m) = self.roster.iter_mut().find(|m| m.name == name) { if m.job != job { m.job = job; self.save_roster(); } }
         self.event(format!("{name}: job → {job:?}"));
     }

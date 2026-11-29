@@ -525,6 +525,40 @@ pub fn assign_job(s: &mut Shared, name: &str) {
     s.save_roster();
 }
 
+/// Whether an account was created by the fleet (its password is `PASS`), by its origin, not its current job: a fleet name
+/// ("<Given> <Trade>", `names()`) is the fleet's, an RC army name (`army::names()`) is the army's, and only a name in neither
+/// (the Unbanked thieves, the Steels) falls back to the job. The two name families never overlap (test). By job alone, a guild
+/// Fisher made a Hide Runner and then a Miner logged in with the army's password, and an army Hide Runner drafted as a loot
+/// Carrier with the fleet's: "invalid username or password" ×983 (2026-11-28).
+pub fn fleet_account(name: &str, job: Job) -> bool {
+    static FLEET: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
+    static ARMY: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
+    if FLEET.get_or_init(|| names().into_iter().collect()).contains(name) { return true; }
+    if ARMY.get_or_init(|| crate::army::names().into_iter().collect()).contains(name) { return false; }
+    job.is_fleet()
+}
+/// Whether a roster member is a fleet account (`fleet_account`).
+pub fn is_fleet_account(s: &Shared, name: &str) -> bool { s.roster.iter().find(|m| m.name == name).is_some_and(|m| fleet_account(&m.name, m.job)) }
+/// Whether `job` may be given to `name`: a fleet account only takes fleet jobs (its session runs fleet::think and it logs in with
+/// the fleet's password). An army account may take any job (an Oath Hide Runner becomes a loot Carrier, courier.rs loot).
+pub fn job_ok(name: &str, cur: Job, job: Job) -> bool { !fleet_account(name, cur) || job.is_fleet() }
+/// Back to a fleet job: every fleet account holding an RC job (Miner, HideRunner, BankFerry, …). Its own pass, outside the
+/// planner's 4-move budget. A bot with no site to deal (offline: no levels or pack seen) becomes a site-less Woodcutter, which
+/// fleet::think deals on its first think. Returns how many were repaired.
+pub fn repair_rc_jobs(s: &mut Shared) -> usize {
+    // (another group's accounts are never logged in here, kube_bots foreign: not ours to re-job)
+    let foreign = |n: &str| s.kube.as_ref().is_some_and(|k| k.foreign.contains(n));
+    let bad: Vec<(String, Job)> = s.roster.iter().filter(|m| !m.retired && !m.job.is_fleet() && fleet_account(&m.name, m.job) && !foreign(&m.name))
+        .map(|m| (m.name.clone(), m.job)).collect();
+    for (n, j) in &bad {
+        s.event(format!("{n}: fleet account in RC job {j:?} → fleet job (repair)"));
+        assign_job(s, n);
+        if let Some(m) = member_mut(s, n).filter(|m| !m.job.is_fleet()) { m.job = Job::Woodcutter; m.site = None; }
+    }
+    if !bad.is_empty() { s.save_roster(); }
+    bad.len()
+}
+
 /// Grow the fleet by one toward `size` (one per control poll, like the RC army: first-login bcrypt is slow).
 /// The first member is the Quartermaster; the rest go straight to a site.
 pub fn enlist(s: &mut Shared) -> Option<String> {
@@ -4588,5 +4622,52 @@ mod fish_tier_tests {
         let w = cook_world(2615, 3396, vec![Some((381, 2)), Some((379, 4))]);
         let v = plan(&m, &w, &rt, &mut rot, &sh);
         assert!(matches!(v.first(), Some(Action::Drop { keep }) if keep.contains(&379) && !keep.contains(&381)), "{v:?}");
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+    fn mem(n: &str, j: Job) -> Member { Member { name: n.into(), job: j, stage: 0, retired: false, site: None, anvil: None } }
+
+    /// the password follows the account's origin, not its job (12 fleet accounts relogged on "invalid username or password", 2026-11-28)
+    #[test]
+    fn fleet_account_by_origin() {
+        let f: std::collections::HashSet<String> = names().into_iter().collect();
+        assert!(crate::army::names().iter().all(|n| !f.contains(n)), "the two name families never overlap");
+        assert!(fleet_account("Gwen Reeve", Job::Miner), "a guild Fisher re-jobbed Miner is still a fleet account");
+        assert!(fleet_account("Bram Glazer", Job::HideRunner));
+        assert!(!fleet_account("Coral", Job::Carrier), "an army Hide Runner drafted as a loot Carrier keeps the army's password");
+        assert!(!fleet_account("Tuff", Job::HideRunner));
+        assert!(fleet_account("Rue Turncoat", Job::Thief), "neither family (the Unbanked): by job");
+        assert!(!fleet_account("Tam Steel", Job::Duelist), "neither family (the Steels): by job");
+        assert!(!job_ok("Gwen Reeve", Job::Carrier, Job::HideRunner) && !job_ok("Gwen Reeve", Job::Fisher, Job::Miner));
+        assert!(job_ok("Gwen Reeve", Job::Fisher, Job::Carrier));
+        assert!(job_ok("Coral", Job::HideRunner, Job::Carrier) && job_ok("Coral", Job::Carrier, Job::HideRunner) && job_ok("Tuff", Job::Miner, Job::HideRunner));
+    }
+
+    /// set_job (the RC planner's balancers: HideRunner → Miner, Miner → BankFerry …) refuses an RC job for a fleet account
+    #[test]
+    fn set_job_refuses_rc_jobs_for_fleet_accounts() {
+        let mut s = Shared::default();
+        s.roster = vec![mem("Gwen Reeve", Job::Carrier), mem("Coral", Job::HideRunner)];
+        s.set_job("Gwen Reeve", Job::Miner);
+        s.set_job("Coral", Job::Miner);
+        assert_eq!(s.roster[0].job, Job::Carrier);
+        assert_eq!(s.roster[1].job, Job::Miner, "an army account still balances");
+    }
+
+    /// the fleet accounts in RC jobs go back to fleet jobs on the next control poll; army accounts and foreign ones stay
+    #[test]
+    fn repair_rc_jobs_restores_fleet_accounts() {
+        let mut s = Shared::default();
+        s.roster = vec![mem("Gwen Reeve", Job::Miner), mem("Bram Glazer", Job::HideRunner), mem("Coral", Job::Miner), mem("Tuff", Job::HideRunner),
+            mem("Cy Wright", Job::Carrier), mem("Bo Mason", Job::Miner)];
+        s.kube = Some(crate::kube_bots::KubeView { foreign: ["Bo Mason".to_string()].into_iter().collect(), ..Default::default() });
+        assert_eq!(repair_rc_jobs(&mut s), 2);
+        let job = |s: &Shared, n: &str| s.roster.iter().find(|m| m.name == n).unwrap().job;
+        assert!(job(&s, "Gwen Reeve").is_fleet() && job(&s, "Bram Glazer").is_fleet(), "{:?} {:?}", job(&s, "Gwen Reeve"), job(&s, "Bram Glazer"));
+        assert_eq!((job(&s, "Coral"), job(&s, "Tuff"), job(&s, "Cy Wright"), job(&s, "Bo Mason")), (Job::Miner, Job::HideRunner, Job::Carrier, Job::Miner));
+        assert_eq!(repair_rc_jobs(&mut s), 0, "once");
     }
 }

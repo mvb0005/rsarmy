@@ -124,8 +124,9 @@ async fn bot(name: String, ep: Endpoint, sh: Arc<Mutex<Shared>>, routes: Arc<Has
         // giver (relog 9.0 → 8.0 ticks per cycle). Pids don't matter: getNextPlayerSlot reuses the lowest free slot. Wait until every other active member (all
         // but 10) is in a session; fallback when logins stall: 60 s with no login started (a straggler failing), or 20 min in all.
         if crafter_wait_pending(&sh, &name, &mut crafter_wait) { tokio::time::sleep(Duration::from_secs(2)).await; continue; }
-        // the curriculum fleet's accounts were created with their own password
-        let pass = if sh.lock().roster.iter().any(|m| m.name == name && m.job.is_fleet()) { swarm::fleet::PASS } else { PASS };
+        // the curriculum fleet's accounts were created with their own password: by the account's origin (fleet::fleet_account),
+        // not its current job (a guild Fisher re-jobbed Miner, or an army Hide Runner drafted as a loot Carrier, failed every relog)
+        let pass = if swarm::fleet::is_fleet_account(&sh.lock(), &name) { swarm::fleet::PASS } else { PASS };
         login_wait.set(); // the pod-level LOGIN DOWN alarm (swarm::login_watch)
         let (stream, enc, dec) = match gated_connect(&ep, &name, pass).await {
             Ok(c) => { swarm::login_watch::note_ok(); login_wait.clear(); c }
@@ -396,6 +397,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                     continue;
                 }
+                // a fleet account in an RC job (Miner, HideRunner, …) never runs the RC planner: back to a fleet job first
+                if swarm::fleet::is_fleet_account(&sh.lock(), name) { swarm::fleet::repair_rc_jobs(&mut sh.lock()); exec.set(vec![]); continue; }
                 let member = sh.lock().roster.iter().find(|m| m.name == name).cloned().unwrap();
                 if let Some(st) = army::update_stage(&member, &w) { sh.lock().set_stage(name, st); }
                 let member = sh.lock().roster.iter().find(|m| m.name == name).cloned().unwrap();
@@ -1022,6 +1025,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         for (a, j) in &edited { k.seen.insert(a.clone(), *j); }
         let changes: Vec<(String, Job, Job)> = edited.into_iter()
             .filter_map(|(n, to)| s.roster.iter().find(|m| m.name == n && !m.retired && m.job != to).map(|m| (n.clone(), m.job, to))).collect();
+        // (a fleet account never takes an RC job, from a Bot spec either: fleet::job_ok)
+        let (changes, refused): (Vec<_>, Vec<_>) = changes.into_iter().partition(|(n, from, to)| swarm::fleet::job_ok(n, *from, *to));
+        for (n, from, to) in refused { s.event(format!("kube: {n} job {from:?} → {to:?} (Bot spec) refused: a fleet account takes no RC job")); }
         for (n, from, to) in changes {
             if let Some(m) = s.roster.iter_mut().find(|m| m.name == n) { m.job = to; }
             s.event(format!("kube: {n} job {from:?} → {to:?} (Bot spec)"));
@@ -1047,7 +1053,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             if let Some(m) = s.roster.iter_mut().find(|m| m.name == n && m.retired) {
                 // (a Feeder comes back a Feeder: as a Miner, the nature line's two Ferries unretired with their talismans went mining, 2026-11-27)
                 let feeder = m.job == Job::Feeder || m.site.as_deref() == Some(swarm::crafter2::FEEDER_SITE);
-                m.retired = false; if feeder { m.job = Job::Feeder; } else if !m.job.is_fleet() && m.job != Job::Duelist && m.job != Job::Crafter && m.job != Job::HideRunner { m.job = Job::Miner; } back.push(n.to_string());
+                m.retired = false; if feeder { m.job = Job::Feeder; } else if !swarm::fleet::fleet_account(&m.name, m.job) && m.job != Job::Duelist && m.job != Job::Crafter && m.job != Job::HideRunner { m.job = Job::Miner; } back.push(n.to_string());
             }
         }
         if !back.is_empty() { s.event(format!("control: unretired {}: {}", back.len(), back.join(", "))); s.spawn_q.extend(back); s.save_roster(); }
@@ -1118,6 +1124,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     let fmo = swarm::fleet::FleetMode::parse(f["mode"].as_str().unwrap_or("all"));
     if fmo != s.fleet.mode { s.event(format!("control: fleet mode {fmo:?}")); s.fleet.mode = fmo; }
     swarm::fleet::enlist(&mut s);
+    swarm::fleet::repair_rc_jobs(&mut s);
     swarm::fleet::draft(&mut s);
     // the combat family (docs/COMBAT.md): enlist up to "duelists" accounts, one per poll
     // crafter 2's share of the surplus essence and its line's cap (crafter2.rs, status `split`)

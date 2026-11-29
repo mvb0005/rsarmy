@@ -1744,6 +1744,43 @@ pub mod loot {
             assert!(!swap_ok(Some("falador-charter"), OATH, true, true, false), "a Steel in line");
             assert!(!swap_ok(Some("falador-charter"), OATH, true, false, true), "on an errand");
         }
+        /// only an army runner (drafted from hide running) goes back to it when weak; a guild Fisher (fleet account) stays
+        #[test]
+        fn weak_toll_runner_is_an_army_account() {
+            assert!(weak_toll_runner(false, Some(7), Some(OATH)), "Coral, HP 7");
+            assert!(!weak_toll_runner(true, Some(22), Some(OATH)), "a guild Fisher stays the giants' runner (Gwen Reeve)");
+            assert!(!weak_toll_runner(false, Some(30), Some(OATH)), "strong enough");
+            assert!(!weak_toll_runner(false, Some(7), None), "not a toll pen");
+            assert!(!weak_toll_runner(false, None, Some(OATH)), "offline: no hp read");
+            assert!(!weak_toll_runner(false, Some(0), Some(OATH)), "no levels yet");
+        }
+        fn world(runner: &str, hp: u8) -> Shared {
+            let mut s = Shared::default();
+            let mem = |n: &str, j: Job, site: Option<&str>| Member { name: n.into(), job: j, stage: 0, retired: false, site: site.map(String::from), anvil: None };
+            s.roster = vec![mem(runner, Job::Carrier, Some("loot_giants")), mem("Tuff", Job::HideRunner, None), mem("Iris Mason", Job::Fisher, Some("fish_guild")), mem("Ada Mason", Job::Fisher, Some("fish_guild"))];
+            for (n, h) in [(runner, hp), ("Tuff", 10), ("Iris Mason", 18), ("Ada Mason", 15)] { let l = s.live.entry(n.into()).or_default(); l.online = true; l.hp = (h, h); }
+            if runner != "Coral" { s.roster.push(mem("Coral", Job::HideRunner, None)); s.live.entry("Coral".into()).or_default().online = true; }
+            s
+        }
+        /// the giants keep their guild Fisher runner over two passes; Coral (army, HP 7) goes back to hide running, never a fleet
+        /// Fisher drafted into the Hide Runners (12 fleet accounts ended as Miners, 2026-11-28)
+        #[test]
+        fn draft_keeps_a_fisher_runner_and_returns_a_weak_army_one() {
+            let mut s = world("Gwen Reeve", 20);
+            for _ in 0..2 { let mut moves = 0; draft(&mut s, &mut moves); }
+            let job = |s: &Shared, n: &str| s.roster.iter().find(|m| m.name == n).map(|m| m.job);
+            assert_eq!(job(&s, "Gwen Reeve"), Some(Job::Carrier), "the guild Fisher stays the runner");
+            assert_eq!((job(&s, "Tuff"), job(&s, "Coral")), (Some(Job::HideRunner), Some(Job::HideRunner)));
+            let at = |s: &Shared, n: &str| s.roster.iter().find(|m| m.name == n).and_then(|m| m.site.clone());
+            assert_eq!(at(&s, "Iris Mason").as_deref(), Some("loot_hobgoblins"), "the other pen's runner");
+            assert_eq!(job(&s, "Ada Mason"), Some(Job::Fisher), "no second draft for the giants");
+            let mut s = world("Coral", 7);
+            let mut moves = 0; draft(&mut s, &mut moves);
+            assert_eq!(job(&s, "Coral"), Some(Job::HideRunner), "a weak army runner goes back to hide running");
+            let mut moves = 0; draft(&mut s, &mut moves);
+            assert_eq!((job(&s, "Ada Mason"), at(&s, "Ada Mason").as_deref()), (Some(Job::Carrier), Some("loot_giants")), "then a guild Fisher, as before");
+            assert_eq!(job(&s, "Tuff"), Some(Job::HideRunner));
+        }
     }
 
     // ------------------------------------------------ the Steel's side (farm.rs)
@@ -1776,12 +1813,19 @@ pub mod loot {
         hiders.iter().filter(|(_, on, f, hp)| *on && f.as_deref() == Some(house) && *hp >= MIN_TOLL_RUNNER_HP).max_by_key(|(n, _, _, hp)| (*hp, std::cmp::Reverse(n.clone()))).map(|(n, ..)| n.clone())
     }
     /// A runner of another house is swapped out (pure) only when its pack is empty, its desk has no partner and it runs no errand.
+    /// A toll pen's runner goes back to hide running (pure) when it is too weak for the dungeon pens (MIN_TOLL_RUNNER_HP) and
+    /// came from hide running (an army account). A guild Fisher (a fleet account, hp 15-22) stays the runner, as before
+    /// MIN_TOLL_RUNNER_HP: made a Hide Runner, the balancer turned the extras into Miners, an RC job its session and password
+    /// can't do (Gwen Reeve and 11 more relogged on "invalid username or password", 2026-11-28). `hp`: base Hitpoints, if online.
+    pub fn weak_toll_runner(fleet_account: bool, hp: Option<u8>, house: Option<&str>) -> bool {
+        !fleet_account && house.is_some() && hp.is_some_and(|h| h > 0 && h < MIN_TOLL_RUNNER_HP)
+    }
     pub fn swap_ok(runner_house: Option<&str>, house: &str, empty: bool, desk_busy: bool, errand: bool) -> bool {
         runner_house.is_some_and(|f| f != house) && empty && !desk_busy && !errand
     }
     fn hiders(s: &Shared) -> Vec<(String, bool, Option<String>, u8)> {
         let fac = |n: &str| s.kube.as_ref().and_then(|k| k.faction.get(n).cloned());
-        s.roster.iter().filter(|m| m.job == Job::HideRunner && !m.retired)
+        s.roster.iter().filter(|m| m.job == Job::HideRunner && !m.retired && !crate::fleet::fleet_account(&m.name, m.job))
             .map(|m| (m.name.clone(), s.live.get(&m.name).is_some_and(|l| l.online), fac(&m.name), s.live.get(&m.name).map_or(0, |l| l.hp.1))).collect()
     }
     /// One guild Fisher per pen becomes its loot runner, once: the online one with the most hitpoints (the meet spots'
@@ -1796,8 +1840,8 @@ pub mod loot {
             if let Some(r) = s.roster.iter().find(|m| !m.retired && m.job == Job::Carrier && m.site.as_deref() == Some(tag)).map(|m| m.name.clone()) {
                 // a too-weak toll runner (drafted before MIN_TOLL_RUNNER_HP) goes back to hide running once it's empty and idle;
                 // the next pass drafts the strongest guild Fisher as before
-                let weak = s.live.get(&r).is_some_and(|l| l.online && l.hp.1 > 0 && l.hp.1 < MIN_TOLL_RUNNER_HP);
-                if weak && house.is_some() {
+                let hp = s.live.get(&r).filter(|l| l.online).map(|l| l.hp.1);
+                if weak_toll_runner(crate::fleet::is_fleet_account(s, &r), hp, house) {
                     let empty = s.live.get(&r).is_some_and(|l| l.inv.is_empty());
                     let desk_busy = s.desks.get(desk_name).is_some_and(|d| d.current.is_some() || !d.queue.is_empty());
                     let errand = crate::deliver::busy(&r) || crate::handover::busy(&r);
@@ -1817,7 +1861,9 @@ pub mod loot {
                 if !swap_ok(rh.as_deref(), h, empty, desk_busy, errand) { continue; }
                 if let Some(mm) = s.roster.iter_mut().find(|m| m.name == o) { mm.job = Job::Carrier; mm.site = Some(tag.to_string()); }
                 s.event(format!("{o}: Hide Runner → loot runner for the {pen} ({h}: its loot is the house's toll); {r} ({}) back to site work", rh.as_deref().unwrap_or("?")));
-                crate::fleet::assign_job(s, &r);
+                // back to its own work: a fleet Fisher to a site, an army account to hide running (never a fleet job: its password)
+                if crate::fleet::is_fleet_account(s, &r) { crate::fleet::assign_job(s, &r); }
+                else if let Some(mm) = s.roster.iter_mut().find(|m| m.name == r) { mm.job = Job::HideRunner; mm.site = None; }
                 s.save_roster();
                 *moves += 1;
                 continue;
