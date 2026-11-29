@@ -242,12 +242,18 @@ class SetAside(unittest.TestCase):
             if b["spec"]["account"] in banks: b["status"]["bank"] = {"steel_bar": banks[b["spec"]["account"]]}
         ws = [work("blast-furnace", [asp(CH, "steel_bar", 9000)])]
         r = st.plan_house(CH, ctx(ws, bots, {"swarm": state(bars={"steel": 10_690})}), {}, ITEMS, lv={})
-        self.assertEqual([(e["from"], e["items"][0]["n"]) for e in r["consolidate"]], [("Zed Cooper", 8588 - st.SMITH_FLOOR["steel_bar"])])
+        # it goes straight to the Architect (no hand-over to the steward that would park the Smith at the booth)
+        self.assertEqual(r["consolidate"], [])
+        self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Zed Cooper", None, 8588 - st.SMITH_FLOOR["steel_bar"])])
         # the fleet.qm.bars aggregate is the Smiths' banks summed: not counted again once status.bank names them
         self.assertEqual(r["stock"]["steel_bar"]["total"], 8588 + 2102 + 2856)
-        # a set-aside hand-over still in flight is kept, not cancelled as working stock
+        # in flight: kept, not re-sent, not cancelled as working stock
         r2 = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}, now=10_300), r, ITEMS, lv={})
-        self.assertEqual([e["tag"] for e in r2["issued"]], [r["consolidate"][0]["tag"]])
+        self.assertEqual([e["tag"] for e in r2["issued"]], [r["deliver"][0]["tag"]]); self.assertEqual(r2["dropped"], [])
+        # a Smith whose bank is under the floor gives nothing
+        bots[3]["status"]["bank"] = {"steel_bar": 3000}
+        r3 = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}), {}, ITEMS, lv={})
+        self.assertNotIn("Zed Cooper", [e["from"] for e in r3["issued"]])
 
 
 class Control(unittest.TestCase):

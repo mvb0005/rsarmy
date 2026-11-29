@@ -53,6 +53,20 @@ class Tolls(unittest.TestCase):
         self.assertEqual(r["status"], "stock, delivery pending (Bo Chandl -> Tuff -> Architect)")
         self.assertEqual(r["owner"], "steward planner (Tuff)")
 
+    def test_working_stock_is_not_payable_stock(self):
+        ws = [work("blast-furnace", [asp(CH, "steel_bar", 9000)])]
+        bots = [bot("Tia Turner", CH, "Carrier", {"steel_bar": 20_000}), bot("Zed Cooper", CH, "Smith", {"steel_bar": 6_028})]
+        r = self.rows(ws, bots)[0]
+        self.assertEqual(r["status"], "blocked (working stock: 2,000 of 9,000 collectable)")
+        self.assertTrue(r["unowned"], "an automatic blocker names nobody")
+
+    def test_a_superseded_live_aspect_is_listed_not_counted(self):
+        ws = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")])]
+        live = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone"), asp("ninth-altar", "chaos_talisman", 1, "keystone")])]
+        rows = self.rows(ws, [], live=live)
+        self.assertEqual([r.get("superseded", False) for r in rows], [False, True])
+        self.assertFalse(rows[1]["unowned"])
+
     def test_a_live_spec_that_differs_is_flagged(self):
         ws = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")])]
         live = [work("castle-wars", [asp(CH, "chaos_talisman", 1, "keystone")])]

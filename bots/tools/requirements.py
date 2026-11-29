@@ -54,20 +54,31 @@ def toll_rows(repo_works, live_works, ctx, plan, owners, items):
     live = {w["metadata"]["name"]: w for w in live_works}
     lh = ctx.get("loot_holders") or stw.loot_holders(ctx)
     label = {b["spec"]["account"]: stw.faction_of(b) for b in ctx["bots"]}
-    stock = {}   # (house, item) -> total, by the stewards' attribution
+    job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
+    runners = stw.loot_runners_of(ctx)
+    stewards = {h: (rec or {}).get("steward") for h, rec in plan.items()}
+    stock, coll = {}, {}   # (house, item) -> total, and what the stewards may move (not working stock), by their attribution
     for h in stw.holdings(ctx, items):
         house = stw.house_of(h["account"], h["item"], label.get(h["account"]), lh) if h["account"] else "falador-charter"
-        if house: stock[(house, h["item"])] = stock.get((house, h["item"]), 0) + h["n"]
+        if not house: continue
+        k = (house, h["item"])
+        stock[k] = stock.get(k, 0) + h["n"]
+        g = 0 if not h["account"] else (h["n"] if h["account"] == stewards.get(house) else stw.giveable(h, job, runners))
+        coll[k] = coll.get(k, 0) + g
+    for house, rec in plan.items():
+        for item, n in ((rec or {}).get("book") or {}).items():
+            coll[(house, item)] = coll.get((house, item), 0) + n
     keep = {}
     for f in ctx.get("factions") or []:
         keep[f["metadata"]["name"]] = {**stw.KEEP, **(((f.get("spec") or {}).get("steward") or {}).get("keep") or {})}
-    left = {}    # (house, item) -> stock not yet allocated to an earlier row
+    left, cleft = {}, {}    # (house, item) -> stock (collectable) not yet allocated to an earlier row
     rows = []
     for w in sorted(repo_works, key=lambda d: wk.order_key(d["metadata"]["name"])):
         name = w["metadata"]["name"]
         lw = live.get(name) or {}
         st = lw.get("status") or {}
-        live_items = {(a["house"], a["item"], a.get("qty")) for a in (lw.get("spec") or {}).get("aspects") or []}
+        live_aspects = (lw.get("spec") or {}).get("aspects") or []
+        live_items = {(a["house"], a["item"], a.get("qty")) for a in live_aspects}
         for a in w["spec"]["aspects"]:
             if not a.get("qty"): continue
             house, item, qty = a["house"], a["item"], a["qty"]
@@ -75,27 +86,43 @@ def toll_rows(repo_works, live_works, ctx, plan, owners, items):
             got = min(qty, (st.get("delivered") or {}).get(f"{house}/{item}", 0))
             owed = qty - got
             k = (house, item)
-            if k not in left: left[k] = max(0, stock.get(k, 0) - keep.get(house, stw.KEEP).get(item, 0))
+            if k not in left:
+                left[k] = max(0, stock.get(k, 0) - keep.get(house, stw.KEEP).get(item, 0))
+                cleft[k] = min(coll.get(k, 0), left[k])
             cover = min(left[k], owed); left[k] -= cover
+            ccover = min(cleft[k], owed); cleft[k] -= ccover
             o = owners["tolls"].get(key) or {}
             path, step = path_of(plan.get(house) or {}, item)
             r = {"key": key, "work": name, "house": house, "item": item, "kind": a.get("kind", "bulk"), "qty": qty, "delivered": got,
-                 "stock": stock.get(k, 0), "owner": o.get("owner"), "blocker": o.get("blocker"), "next": o.get("next"),
+                 "stock": stock.get(k, 0), "collectable": ccover, "owner": o.get("owner"), "blocker": o.get("blocker"), "next": o.get("next"),
                  "applied": (house, item, qty) in live_items, "phase": st.get("phase"), "paid": st.get("paid")}
             if owed <= 0:
                 r["status"] = "done"
-            elif cover >= owed:
+            elif ccover >= owed:
                 r["status"] = f"stock, delivery pending ({path or 'no entry planned'})"
                 if not r["owner"] and path: r["owner"] = f"steward planner ({(plan.get(house) or {}).get('steward')})"
             elif r["blocker"]:
                 r["status"] = f"blocked ({r['blocker']})"
+            elif cover >= owed:
+                # the house holds it, but as working stock (Smiths' and Carriers' bars): the stewards can't collect it all
+                r["status"] = f"blocked (working stock: {ccover:,} of {owed:,} collectable" + (f"; {path}" if path and ccover else "") + ")"
             elif r["owner"]:
                 r["status"] = f"capability being built ({r['owner']})"
             else:
                 r["status"] = "not started"
-            r["unowned"] = r["status"] != "done" and not r["owner"] and not r["blocker"]
+            r["unowned"] = r["status"] != "done" and not (r["owner"] or r["blocker"])
             if not r["next"]: r["next"] = step or next_step(plan.get(house) or {}, item, r)
             rows.append(r)
+        # live aspects the repo no longer asks (superseded, until works.yaml is applied)
+        repo_items = {(a["house"], a["item"]) for a in w["spec"]["aspects"]}
+        for a in live_aspects:
+            if not a.get("qty") or (a["house"], a["item"]) in repo_items: continue
+            rows.append({"key": f"{name}/{a['house']}/{a['item']}", "work": name, "house": a["house"], "item": a["item"],
+                         "kind": a.get("kind", "bulk"), "qty": a["qty"],
+                         "delivered": min(a["qty"], (st.get("delivered") or {}).get(f"{a['house']}/{a['item']}", 0)),
+                         "stock": stock.get((a["house"], a["item"]), 0), "collectable": 0, "owner": None, "blocker": None,
+                         "superseded": True, "status": "superseded (live until works.yaml is applied)", "unowned": False, "applied": True,
+                         "next": "apply works.yaml once architect.rs ITEMS books the new items", "phase": st.get("phase"), "paid": st.get("paid")})
     return rows
 
 
@@ -230,10 +257,11 @@ def doc(ctx=None):
             src = "none"
     builds = build_rows(owners, facts, testworlds(), ctx["works"])
     un = [r["key"] for r in tolls + builds if r["unowned"]]
+    cur = [r for r in tolls if not r.get("superseded")]
     return {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "tolls": tolls, "builds": builds,
             "buildFacts": src, "facts": facts,
-            "summary": {"tolls": len(tolls), "done": sum(r["status"] == "done" for r in tolls),
-                        "stock": sum(r["status"].startswith("stock") for r in tolls), "builds": len(builds),
+            "summary": {"tolls": len(cur), "done": sum(r["status"] == "done" for r in cur),
+                        "stock": sum(r["status"].startswith("stock") for r in cur), "superseded": len(tolls) - len(cur), "builds": len(builds),
                         "released": sum(r["status"] == "done" for r in builds), "unowned": len(un), "unownedKeys": un}}
 
 

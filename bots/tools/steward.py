@@ -325,9 +325,14 @@ def plan_house(house, ctx, prev, items, lv=None):
     owed = {}
     for r in rows: owed[r["item"]] = owed.get(r["item"], 0) + r["owed"]
     # item -> the direct giver's holding (the largest), when it is worth a trip
-    direct = {h["item"]: h for h in sorted(mine, key=lambda h: h["n"]) if h["account"] and job.get(h["account"]) in DIRECT_JOBS
-              and owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], MIN_MOVE["bulk"])}
     def set_aside(a, it): return job.get(a) == "Smith" and it in SMITH_FLOOR
+    # A set-aside Smith delivers direct too: credit follows the giver's label, and a trade with the Architect's desk is one-
+    # sided and proven, where a hand-over to the steward needs both at the booth and none had completed by 2026-11-29 (a
+    # Smith waiting there is the bar-ferry harm moved onto the xp lead).
+    cand = [{**h, "n": h["n"] if job.get(h["account"]) in DIRECT_JOBS else giveable(h, job, runners)} for h in mine
+            if h["account"] and (job.get(h["account"]) in DIRECT_JOBS or (set_aside(h["account"], h["item"]) and h["src"] == "bot-status bank"))]
+    direct = {h["item"]: h for h in sorted(cand, key=lambda h: h["n"])
+              if owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], MIN_MOVE["bulk"])}
     live, settled, expired = settle(prev.get("issued") or [], ctx["works"], house, hold, now)
     # a consolidation still in flight from a giver that is working stock now (issued before it was, or before it took the job),
     # or of an item a direct giver now delivers itself: dropped, so the hand-over is cancelled on this run (it would hold the

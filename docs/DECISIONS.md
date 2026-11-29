@@ -1400,7 +1400,7 @@ The state the host left behind stays in `~/.local/state/rsarmy`; the PVC copy ha
 - **Steward:**
   - a pen's loot is the pen house's (current, former and remembered loot runners);
   - the Mule is a direct giver to the Architect;
-  - a Smith's own bars over XP_RESERVE plus a pack are collectable;
+  - a Smith's own bars over XP_RESERVE plus a pack are collectable, delivered direct to the Architect like the Mule's;
   - the `fleet.qm.bars` aggregate is no longer double-counted.
 **Why:** the user asked "can you make sure we are working towards all of the requirements", and the rule for a keystone is
 "one rune bar or one rune ore" (rare, and held by nobody). The tolls agent checked packs only. Banks held 25 chaos

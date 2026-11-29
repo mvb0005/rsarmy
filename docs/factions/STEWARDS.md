@@ -140,7 +140,10 @@ The verified keystones, the re-sized tolls and the replaced candidates are in do
   still working stock.
 - **The steel set-aside:** a Smith's own bars, by Bot status.bank, over stock.rs `XP_RESERVE` plus a pack (`SMITH_FLOOR`:
   steel 4,028, mithril 1,028) are house stock the steward may collect. Today that is the xp lead, Zed Cooper (8,188 →
-  4,160 collectable). xp mode smiths only bars over XP_RESERVE plus the reserve, so with the reserve in force they sat
+  4,160 collectable). Like the Mule, it delivers **direct to the Architect**. Credit follows the giver's label, and a
+  trade with the desk is one-sided and proven. A hand-over to the steward needs both at the booth, and none had completed
+  by 2026-11-29: Edda Reeve's receiver starts, but no `done` line was logged. Parking the xp lead there would move the
+  bar-ferry harm onto it. xp mode smiths only bars over XP_RESERVE plus the reserve, so with the reserve in force they sat
   idle. A Smith's pack (the furnace load) and every Carrier stay working stock. The `fleet.qm.bars` aggregate is no
   longer added once status.bank names the holders: it is the same bars, counted twice (46.8k steel against ~26k real).
   - **Still short:** about 4,200 of the 13,500 steel owed is collectable this way.
