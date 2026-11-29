@@ -62,7 +62,9 @@ points shown. Source [SR] https://oldschool.runescape.wiki/w/Slayer_Rewards (pri
   Fletching (no broad arrowtips or bolts), Seeing Red, Watch the Birdie, Hot Stuff, Like a Boss, Reptile Got Ripped,
   Bigger and Badder, Duly Noted, Stop the Wyvern, Double Trouble, Basilocked, Actual Vampyre Slayer, I Wildy More
   Slayer, Warped Reality, Lured In, Wings Spread, Chance of Heavy Frost (their monsters or masters). **Task Storage
-  (500)** is a generic mechanic with nothing missing: left out for now and listed as a question.
+  (500): in** (coordinator ruling 2026-11-29): permanent; one stored task; Store needs a task and an empty slot, Unstore
+  needs no current task, else it swaps; free; any master, Krystilia's too (27 Aug 2025) [SR]. Streaks untouched (ours: the
+  wiki is silent). State `slayer_stored_task`/`slayer_stored_count` (varps 438-439), `slayer_unlocks` bit 3.
 - State: `slayer_points` (existing), `slayer_unlocks` (varp 437, perm: the Extend bits).
 
 **Larran's keys (user ruling 2026-11-27: "the key drops for now (we can add the chest later)"): keys in, chests out.**
@@ -71,8 +73,9 @@ Krystilia task for them, at 1/(floor(3/10 x (80 - L)^2) + 100) for combat level 
 for (80,350], 1/50 above (the +20% for Slayer monsters and +15% in the Wilderness Slayer Cave don't apply: neither
 exists here). Stackable, tradeable, 90 coins, weight 0, Drop only, examine "Opens Larran's chests in the Wilderness."
 A ground drop to the killer, rolled in `~slayer_npc_death` (no drop table touched). The model is our `inv_key`
-recoloured (ours: OSRS-only item). **Always lost on death** [LK] is not built: our death keeps the 3 priciest items and
-the key's 90 coins keeps it out of them for any armed player (a shared death.rs2 edit would make it exact). No
+recoloured (ours: OSRS-only item). **Always lost on death** [LK]: built (coordinator ruling 2026-11-29): a new obj param `death_never_kept`
+keeps it out of the kept items in `death.rs2` (`~move_priciest_item_on_hero_to_death`, PvE and PvP); it drops as unkept
+items do. **Shared-file change:** abyss-pouches and castle-wars also edit `death.rs2`. No
 Larran's chests, so the key has no use yet. Test cheat: `%slayer_key_test` (varp 436, temp) = 1 forces 1 in 1.
 Turael's reassignment is in Season 1 (below); the points-based skip and block stay out (an open question with the user).
 
@@ -161,7 +164,8 @@ of them Krystilia's. (3) The live hour on world-0 and the `scripts/ticks.sh 300`
 the deploy (tick is not a gate, ruling 8).
 
 **Exit run 2026-11-29 (tw-slayer image e21e2591c0e1: content `slayer` cc6dea8bb, engine `slayer` 55833236 = rsarmy
-4da6c7ca merged, webclient `stats-18-19` 332e7b2).** (1) `slayertest` 41/41 PASS (a first run failed only check 1,
+4da6c7ca merged, webclient `stats-18-19` 332e7b2).** (1) `slayertest` 41/41 PASS (50 checks from 2026-11-29, with Task Storage and the key's loss on death: 49/50, the miss the
+known first-talk harness flake) (a first run failed only check 1,
 the combat-3 refusal, whose dialogue stalled after the greeting on the first talk after the relog; it passed on the
 rerun: a harness timing flake on a contended node, not content). (1b) `every_task_has_a_way_out` and
 `parses_the_game_lines` pass. (2) PASS: one Steel-stat account (`slayertest --prep`, combat 73) under rcarmy

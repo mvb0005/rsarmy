@@ -68,7 +68,7 @@ impl Bot {
                 let t = self.w.chat_text(); self.seen.push(t);
                 self.w.chat = None; self.ss.out.resume(); self.ss.flush().await?;
                 idle = 0;
-            } else { idle += 1; if idle >= 3 { break; } }
+            } else { idle += 1; if idle >= 5 { break; } } // 5 x 0.9 s: the first talk after a relog on a busy test node can lag 3 s
         }
         Ok(self.seen.join(" | "))
     }
@@ -132,6 +132,13 @@ async fn main() -> Result<()> {
     if let Some(log) = watch { return watch_log(&log, minutes).await; }
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
     if prep { return prep_steel(&ep, &name, &stats, points, task).await; }
+    if std::env::var("SLAYERTEST_ONLY").as_deref() == Ok("keydeath") {
+        let mut b = Bot::login(&ep, &name).await?; b.pump(2500).await?;
+        b.cheat("setvar tutorial 1000").await?; b.ss.out.logout(); b.ss.flush().await?; tokio::time::sleep(Duration::from_secs(10)).await;
+        let mut b = Bot::login(&ep, &name).await?; b.pump(2500).await?; b.cheat(AT_VANNAKA).await?;
+        let mut f = vec![]; key_death(&mut b, &mut f).await?; b.ss.out.logout(); b.ss.flush().await?;
+        anyhow::ensure!(f.is_empty(), "FAIL {f:?}"); return Ok(());
+    }
     let mut b = Bot::login(&ep, &name).await?;
     b.pump(2500).await?;
     let mut fails = vec![];
@@ -223,13 +230,13 @@ async fn main() -> Result<()> {
     for c in ["setvar slayer_task 101", "setvar slayer_count 7"] { b.cheat(c).await?; }
     let slot = b.slot(GEM).context("no gem")?;
     b.w.chat = None; b.ss.out.op_held1(GEM, slot); b.ss.flush().await?;
-    let mut seen = vec![];
-    for _ in 0..12 {
+    let (mut seen, mut idle) = (vec![], 0);
+    for _ in 0..20 {
         b.pump(900).await?;
         if let Some(opts) = b.w.choice_options() {
             let Some((com, t)) = opts.iter().find(|(_, t)| t.contains("How many monsters")).cloned() else { break };
             seen.push(format!("> {t}")); b.w.chat = None; b.ss.out.if_button(com); b.ss.flush().await?;
-        } else if b.w.chat.is_some() { seen.push(b.w.chat_text()); b.w.chat = None; b.ss.out.resume(); b.ss.flush().await?; } else if !seen.is_empty() { break; }
+        } else if b.w.chat.is_some() { seen.push(b.w.chat_text()); b.w.chat = None; b.ss.out.resume(); b.ss.flush().await?; idle = 0; } else if !seen.is_empty() { idle += 1; if idle >= 4 { break; } }
     }
     let t = seen.join(" | ");
     check!(t.contains("Vannaka") && t.contains("You're assigned to kill hill giants; only 7 more to go."), "gem Activate: {t}");
@@ -334,8 +341,55 @@ async fn main() -> Result<()> {
     let t2 = b.talk(VANNAKA, &["rewards for me", "Rewards.", "Extend a task", "It's Dark in Here"]).await?;
     check!(t.contains("You have 0 Slayer points left.") && t2.contains("You've already got that one."), "It's Dark in Here for 100 points, once: {t} / {t2}");
 
+    // Task Storage [SR] (coordinator ruling 2026-11-29): 500 points, permanent; one stored task; store needs a task and an
+    // empty slot; unstore with no task, swap with one
+    const TS: [&str; 3] = ["rewards for me", "Rewards.", "Task Storage."];
+    let ts = |x: &'static str| -> Vec<&'static str> { let mut v = TS.to_vec(); v.push(x); v };
+    b.cheat("setvar slayer_points 499").await?;
+    let t = b.talk(VANNAKA, &ts("Unlock Task Storage")).await?;
+    check!(t.contains("You need 500 Slayer points for that; you have 499."), "Task Storage refused at 499 points: {t}");
+    b.cheat("setvar slayer_points 500").await?;
+    let t = b.talk(VANNAKA, &ts("Unlock Task Storage")).await?;
+    check!(t.contains("you can store a task with any Slayer master now. You have 0 Slayer points left."), "Task Storage unlocked for 500: {t}");
+    for c in ["setvar slayer_task 0", "setvar slayer_count 0"] { b.cheat(c).await?; }
+    let t = b.talk(VANNAKA, &ts("Store my task.")).await?;
+    check!(t.contains("You don't have a task to store."), "store refused with no task: {t}");
+    for c in ["setvar slayer_task 101", "setvar slayer_count 7"] { b.cheat(c).await?; }
+    let t = b.talk(VANNAKA, &ts("Store my task.")).await?;
+    let g = b.gem_check().await?;
+    check!(t.contains("Your task is stored: 7 hill giants.") && g.contains("You need something new to hunt."), "store: {t} / gem {g}");
+    for c in ["setvar slayer_task 102", "setvar slayer_count 4"] { b.cheat(c).await?; }
+    let t = b.talk(VANNAKA, &ts("Store my task.")).await?;
+    check!(t.contains("You already have a task stored."), "store refused with a task stored: {t}");
+    let t = b.talk(VANNAKA, &ts("Unstore or swap")).await?;
+    let g = b.gem_check().await?;
+    check!(t.contains("Swapped.") && t.contains("Stored: 4 hobgoblins") && g.contains("kill hill giants; only 7 more to go"), "swap: {t} / gem {g}");
+    for c in ["setvar slayer_task 0", "setvar slayer_count 0"] { b.cheat(c).await?; }
+    let t = b.talk(VANNAKA, &ts("Unstore or swap")).await?;
+    let g = b.gem_check().await?;
+    check!(t.contains("Unstored.") && g.contains("kill hobgoblins; only 4 more to go"), "unstore with no task: {t} / gem {g}");
+    let t = b.talk(VANNAKA, &ts("Unstore or swap")).await?;
+    check!(t.contains("You don't have a task stored."), "unstore refused with none stored: {t}");
+
+    // Larran's key is always lost on death [LK]: with a bronze dagger (1 coin) and keys (90), the 3 kept are not the keys
+    key_death(&mut b, &mut fails).await?;
+
     b.ss.out.logout(); b.ss.flush().await?;
     if fails.is_empty() { println!("PASS slayertest (content)"); Ok(()) } else { anyhow::bail!("FAIL slayertest: {} check(s): {fails:?}", fails.len()) }
+}
+
+/// Larran's key is always lost on death [LK]: with a bronze dagger (1 coin) and keys (90), the 3 kept are not the keys
+async fn key_death(b: &mut Bot, fails: &mut Vec<String>) -> Result<()> {
+    for c in ["~clearinv inv", "~clearinv worn", "give larrans_key 5", "give bronze_dagger 1"] { b.cheat(c).await?; }
+    b.pump(1500).await?;
+    let before = (b.w.inv.count(KEY), b.w.inv.count(1205));
+    b.cheat("~death").await?;
+    b.pump(8000).await?;
+    let ok = before == (5, 1) && b.w.inv.count(KEY) == 0 && b.w.inv.count(1205) == 1;
+    let m = format!("keys lost on death, the dagger kept: before {before:?}, after {} keys {} daggers, at {:?}, messages {:?}", b.w.inv.count(KEY), b.w.inv.count(1205), b.w.pos(), b.w.messages.iter().rev().take(6).collect::<Vec<_>>());
+    println!("{} {m}", if ok { "ok  " } else { "FAIL" });
+    if !ok { fails.push(m); }
+    Ok(())
 }
 
 /// Part 2 setup: a test account with a Steel's stats (`--stats att,str,def,hp,prayer`; default 60,60,55,60,43, combat
