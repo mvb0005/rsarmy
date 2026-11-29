@@ -33,7 +33,7 @@ image() {
   # recorder/llm sit on rsarmy/ops:<sha>: build it first when this sha has none
   if [[ $what == ops || $what == default || $what == all ]] || ! dock image inspect "rsarmy/ops:$sha" >/dev/null 2>&1; then
     mkdir -p "$ctx/ops/app"
-    git archive "$sha" bots/tools bots/data bots/crates/swarm/src/architect.rs docs scripts infra/k8s | tar -x -C "$ctx/ops/app"
+    git archive "$sha" bots/tools bots/data bots/crates/swarm/src/architect.rs bots/crates/swarm/src/fleet.rs bots/crates/swarm/src/chatmarket.rs docs scripts infra/k8s | tar -x -C "$ctx/ops/app"
     cp "$(command -v kubectl)" "$ctx/ops/kubectl"
     git show "$sha:infra/docker/ops.Dockerfile" > "$ctx/ops/Dockerfile"
     echo "building rsarmy/ops:$sha ($(du -sh "$ctx/ops" | cut -f1))"
