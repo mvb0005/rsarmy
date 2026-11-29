@@ -130,7 +130,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         let mut s = sh.lock();
         for who in w.messages.iter().filter_map(|m| m.strip_suffix(":tradereq:")) {
             let Some(pid) = pid_of(w, who) else { continue };
-            if !s.roster.iter().any(|m| norm_name(&m.name) == norm_name(who)) {
+            if !runs_here(&s, who) {
                 let l = s.live.entry(who.to_string()).or_insert_with(Live::default);
                 l.online = true; l.pid = Some(pid); l.pos = w.pos();
             }
@@ -139,7 +139,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         // foreign partners in line or served: in view = near; refresh pid
         let names: Vec<String> = s.desks.get(DESK.name).map(|d| d.queue.iter().cloned().chain(d.current.clone()).collect()).unwrap_or_default();
         for n in names {
-            if s.roster.iter().any(|m| norm_name(&m.name) == norm_name(&n)) { continue; }
+            if runs_here(&s, &n) { continue; }
             let pid = pid_of(w, &n);
             if let Some(l) = s.live.get_mut(&n) { l.online = pid.is_some(); if pid.is_some() { l.pid = pid; l.pos = w.pos(); } }
         }
@@ -174,6 +174,12 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         append(&rec);
         sh.lock().event(format!("TALLY {rec}"));
     }
+}
+
+/// an account this pod drives itself (its own `live` is kept by its session). A roster member of another group's pod is
+/// not: its `live` is never written here, so the desk would drop it as "walked off" at every pick (Ned Sunstone, 2026-11-28)
+fn runs_here(s: &Shared, who: &str) -> bool {
+    s.roster.iter().any(|m| norm_name(&m.name) == norm_name(who)) && !s.kube.as_ref().is_some_and(|k| k.foreign.contains(who))
 }
 
 impl Shared {
@@ -228,6 +234,15 @@ mod tests {
         let c: HashMap<String, (String, u64)> = [("ada steel".to_string(), ("slayer".to_string(), 5u64))].into_iter().collect();
         let back: HashMap<String, (String, u64)> = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!(back, c, "the file round-trips");
+    }
+    #[test]
+    fn other_pod_roster_members_are_mirrored() {
+        let mut s = Shared::default();
+        s.roster.push(crate::army::Member { name: "Ned Sunstone".into(), job: crate::army::Job::Duelist, stage: 0, retired: false, site: None, anvil: None });
+        assert!(runs_here(&s, "Ned Sunstone"));
+        s.kube = Some(crate::kube_bots::KubeView { foreign: ["Ned Sunstone".to_string()].into_iter().collect(), ..Default::default() });
+        assert!(!runs_here(&s, "Ned Sunstone"), "foreign group: mirrored into live");
+        assert!(!runs_here(&s, "Stranger"));
     }
     #[test]
     fn claims_parse() {
