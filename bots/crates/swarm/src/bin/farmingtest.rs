@@ -694,11 +694,13 @@ async fn stale(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str, (ax, az, abase)
 /// Talk-to an NPC until a dialogue opens: the engine drops an NPC op sent while the player is delayed (OpNpcHandler:
 /// "cannot interact while delayed"), e.g. in the ticks after planting or pruning
 async fn talk(a: &mut Bot, nid: u16) -> Result<()> {
+    // a chat the world still holds (a closing line never continued) is not this one: wait for a new IF_OPENCHAT
     for _ in 0..6 {
+        let seq = a.w.chat_seq;
         a.ss.out.op_npc(1, nid); a.send().await?;
         let t = Instant::now();
-        while a.w.chat.is_none() && t.elapsed() < Duration::from_secs(4) { a.pump(300).await?; }
-        if a.w.chat.is_some() { return Ok(()); }
+        while a.w.chat_seq == seq && t.elapsed() < Duration::from_secs(4) { a.pump(300).await?; }
+        if a.w.chat_seq != seq { return Ok(()); }
     }
     bail!("{}: Talk-to npc {nid} opened no dialogue", a.name)
 }
@@ -708,8 +710,9 @@ async fn choose(a: &mut Bot, ids: &Ids, multi: &str, n: u32) -> Result<()> {
     let want = ids.c(multi);
     let t = Instant::now();
     while a.w.chat != Some(want) {
-        anyhow::ensure!(t.elapsed() < Duration::from_secs(15), "{}: no {multi} box (chat {:?})", a.name, a.w.chat);
-        if a.w.chat.is_some() { a.ss.out.resume(); a.send().await?; }
+        anyhow::ensure!(t.elapsed() < Duration::from_secs(15), "{}: no {multi} box (chat {:?}; chat text {:?}; last messages {:?})", a.name, a.w.chat,
+            a.w.chat_text(), a.w.recent.iter().rev().take(4).map(|(_, m)| m.clone()).collect::<Vec<_>>());
+        if a.w.chat.is_some() { println!("{}: continue past {:?}", a.name, a.w.chat_text()); a.ss.out.resume(); a.send().await?; }
         a.pump(700).await?;
     }
     a.ss.out.if_button(ids.c(&format!("{multi}:com_{n}"))); a.send().await?;
