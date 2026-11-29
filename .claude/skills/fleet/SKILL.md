@@ -9,7 +9,12 @@ Plan and why: docs/CURRICULUM.md. The fleet runs **inside rcarmy** (one binary, 
 user, 2026-11-16: no parallel systems), in the cluster pod `swarm-0` (StatefulSet `swarm`, groups fleet, steels and
 supply; docs/BOTS.md). Its jobs (`Job::is_fleet`: Quartermaster, Gatherer, Quester,
 Woodcutter, Digger, Fisher) are planned by `bots/crates/swarm/src/fleet.rs`: `fleet::think` is called from rcarmy's
-session before the RC planner. Accounts are "<Given> <Trade>" with password `rsarmy-fleet`. `Digger` (drop-mining) is
+session before the RC planner. Accounts are "<Given> <Trade>" with password `rsarmy-fleet`, chosen by the account's
+origin (`fleet::fleet_account`: the fleet / army name families, else the job), never by its current job. A fleet account
+never takes an RC job (`fleet::job_ok`, enforced in `Shared::set_job`, the Bot-spec path and unretire), and
+`fleet::repair_rc_jobs` (every control poll) puts one found in an RC job back on a fleet job: log
+`<name>: fleet account in RC job <Job> → fleet job (repair)`. (2026-11-28: the toll runner's weak check made 12 guild Fishers
+Hide Runners, the balancer made them Miners; they looped on Aubury and relogged on "invalid username or password".) `Digger` (drop-mining) is
 deliberately not `Miner`, so the RC army never recruits it as a ferry.
 
 ## Run it (the `swarm` pod; see the rc-army skill for the pods and deploys)
@@ -233,7 +238,9 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   every bone held at once (never kept or banked). At 43+ bones are loot and go with the runner's load.
 - **Hides** are kept only in the cows pen. 15 of 20 Steels had carried 13 hides each into the giants and the Wilderness.
 - **Runners:** one guild Fisher per pen (`loot::draft`: most hp, not on a shift) becomes a `Job::Carrier` tagged `loot_giants`
-  or `loot_hobgoblins`. `courier::special` keeps it, like the food couriers, out of the carriers target, the shipper, the
+  or `loot_hobgoblins`. At the giants (an Iron Oath toll pen) an online Oath Hide Runner with base Hitpoints ≥ 30
+  (`MIN_TOLL_RUNNER_HP`) takes over instead; a weaker *army* runner goes back to hide running (`weak_toll_runner`), a guild
+  Fisher never does. `courier::special` keeps it, like the food couriers, out of the carriers target, the shipper, the
   deliverers and the weapon orders. It banks everything at the Edgeville booth, then stands at its meet spot with an empty pack:
   - giants: 3097,9872 by the trapdoor (risk 6). 3110,9907, past the north door, took Bo Chandl (16 hp) to 7 hp on the way;
   - hobgoblins: 3088,3722.
