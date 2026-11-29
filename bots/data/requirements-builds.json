@@ -1,11 +1,11 @@
 {
- "at": "2026-11-29T04:40:50Z",
+ "at": "2026-11-29T04:44:28Z",
  "facts": {
   "blast-furnace": {
    "blast-furnace": {
     "content": {
-     "sha": "03fbbcc9d",
-     "date": "2026-11-27",
+     "sha": "17c627532",
+     "date": "2026-11-28",
      "release": false,
      "rsarmy": false,
      "worktree": true
