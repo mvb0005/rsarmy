@@ -213,6 +213,14 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
   - deliver and handover never read it: they are the paths meant to spend it.
 - **`"steward"`** (toll.rs): `"steward": {"<house faction id>": "<account>"}`. It records the steward of each house; it is
   shown in status `toll.steward`, and `toll::is_steward` is there for later use. No behaviour hangs on it yet.
+- **`"altars"`** (altar.rs, the N-altar rune line; skill rc-army "Altar crafters"): `"altars": {"<account>": "fire" | "earth" |
+  "water" | …}` in the crafter's pod (swarm-rc). Each account becomes an altar crafter (status job "Altar") working that site
+  solo from its own bank; `{}` sends them back to mining. "Altar" is in steward.py `DIRECT_JOBS`: a crafter delivers its own
+  runes to the Architect. Its status `altars` ({account: {site, working, level, talisman, want, bank_ess, runes_banked}}) is
+  what `talisman_moves` reads: a crafter whose `want` is its site's talisman is handed one, from the account whose Bot
+  status.bank shows most of it (`fire_talisman`, `earth_talisman`, `water_talisman`: toll.rs VIEW_EXTRA), as a raw
+  `handover` entry tagged `stw-tal-…` in the giver's and the crafter's pods (only those entries are replaced; hand-written
+  ones stay). It settles when the crafter reports the talisman and is re-issued under a new tag after 30 min.
 - **A raw `"handover"`** (handover.rs), for a hand-written move (the planner uses `deliver` + `to`):
   `"handover": [{"from": "<holder>", "to": "<steward>", "obj": <base obj id>, "n": N, "bank": "<bank name>", "noted": true, "tag": "<unique>"}]`
   - `obj` is the numeric base id (steel_bar 2353, mithril_ore 447, big_bones 532, swordfish 373, yew_logs 1515, maple_logs

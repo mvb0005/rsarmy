@@ -34,10 +34,13 @@ tolls:
     owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
   abyss-essence-pouches/ninth-altar/firerune:
     owner: "W1 rune line (Opus agent, branch rune-line): generic N-altar crafter line (audit F14) + talisman supply"
+    next: "no fire talisman exists (saves 2026-11-28): the wizards pen (farm.rs, 2 Steels, bearded dark wizards 2/128) drops it and steward.py talisman_moves hands it over; then control altars {<account>: fire}. Quartz (RC 77, 3 a essence, 56k essence banked) ~7 h solo; a trainee from 14 ~13 h"
   abyss-essence-pouches/ninth-altar/earthrune:
     owner: "W1 rune line (Opus agent, branch rune-line): generic N-altar crafter line (audit F14) + talisman supply"
+    next: "ready now: 172 earth talismans in the Steels' banks (Ula 46, Sol 35); set control altars {<account>: earth} and steward.py hands one over. A trainee (air 1 -> 9, ~200 essence) ~4 h solo; Quartz (3 a essence) ~2 h"
   abyss-essence-pouches/ninth-altar/waterrune:
     owner: "W1 rune line (Opus agent, branch rune-line): generic N-altar crafter line (audit F14) + talisman supply"
+    next: "no water talisman exists: the wizards pen drops it (2/128); then control altars {<account>: water}, bank Draynor. Quartz (5 a essence) ~5 h; a trainee from 5 ~8 h"
   abyss-essence-pouches/falador-charter/mithril_bar:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
     next: "723 held against the 500 running floor (steward KEEP): the furnace's mithril (~385/h) must bank with a giver; the set-aside covers a Smith over 1,028"

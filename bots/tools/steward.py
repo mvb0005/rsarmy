@@ -95,7 +95,9 @@ def house_of(account, item, label, holders):
 # Architect's stand. It delivers to the Architect itself instead of consolidating to the steward. The Mule (Talc, 14.4M body
 # runes) is the one: the Altar's steward, Ned Sunstone, mines essence, so every Talc -> Ned hand-over waited 20 min for a
 # receiver in the essence mine ("not now: region Mine") and was abandoned, 16 times by 2026-11-29.
-DIRECT_JOBS = {"Mule"}
+# The altar crafters (altar.rs, Bot status.job "Altar") are direct too: each banks its own runes at its site's bank, and
+# deliver.rs withdraws them as one stack at the Edgeville booth (one bank per account) for the Architect beside it.
+DIRECT_JOBS = {"Mule", "Altar"}
 # The steel set-aside: a Smith's own bars over stock.rs XP_RESERVE plus a pack are house stock the steward may collect. The xp
 # lead holds them (Zed Cooper, 8,588 steel); xp mode smiths only bars over XP_RESERVE + the toll reserve, so with the reserve
 # in force they sit idle. Every other holder of steel is a working Smith or a Carrier. Only a status.bank view counts (a pack
@@ -488,6 +490,56 @@ def plan_house(house, ctx, prev, items, lv=None):
     return rec
 
 
+# ---------------------------------------------------------------- the altar talismans (altar.rs; REQUIREMENTS.md W1)
+# One talisman a crafter, never used up. An altar crafter reports in its pod's status `altars` {account: {site, talisman,
+# want, ...}}; one that wants its site's talisman ("a fire talisman") gets it by a raw hand-over (handover.rs) from whoever
+# banks most of it (Bot status.bank: toll.rs VIEW_EXTRA), at the giver's nearest bank. Cross-house is fine: the Steels' loot
+# is the Oath's, and the Altar asks for it (GAPS "needs"). A Steel gives between fights (rcarmy's safe point).
+ALTAR_TALISMANS = {"fire": ("fire_talisman", 1442), "earth": ("earth_talisman", 1440), "water": ("water_talisman", 1444)}
+TAL_TAG = f"{TAG}-tal-"
+TAL_SETTLE_S = 30 * 60   # handover.rs MAX_TIME is 20 min: an entry not settled by then is re-issued under a new tag
+
+
+def altar_crafters(ctx):
+    """account -> (pod, view) for every altar crafter a pod reports"""
+    out = {}
+    for pod, s in (ctx.get("states") or {}).items():
+        for a, v in ((s or {}).get("altars") or {}).items(): out[a] = (pod, v)
+    return out
+
+
+def talisman_moves(ctx, prev, now):
+    """-> (live + new raw handover entries, notes). An entry settles when its crafter reports the talisman, expires after
+    TAL_SETTLE_S. Each giver gives at most what it banks, across every live entry."""
+    crafters = altar_crafters(ctx)
+    owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
+    banks, pos = banks_table(), positions(ctx)
+    def wants(a, site):
+        c = crafters.get(a)
+        return bool(c) and c[1].get("site") == site and not c[1].get("talisman") and str(c[1].get("want") or "").endswith(f"{site} talisman")
+    live = [e for e in prev or [] if now - e["at"] < TAL_SETTLE_S and wants(e["to"], e["site"])]
+    out, notes = list(live), []
+    used = {}
+    for e in live: used[(e["from"], e["obj"])] = used.get((e["from"], e["obj"]), 0) + e["n"]
+    for a, (pod, v) in sorted(crafters.items()):
+        site = v.get("site")
+        if site not in ALTAR_TALISMANS or not wants(a, site) or any(e["to"] == a for e in live): continue
+        item, obj = ALTAR_TALISMANS[site]
+        held = sorted(((n - used.get((b["spec"]["account"], obj), 0), b["spec"]["account"]) for b in ctx["bots"]
+                       for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a), reverse=True)
+        held = [h for h in held if h[0] > 0]
+        if not held:
+            notes.append(f"{a} wants a {site} talisman: no bank shows one ({item} has no holder in Bot status.bank)"); continue
+        n, giver = held[0]
+        e = {"from": giver, "to": a, "obj": obj, "n": 1, "noted": False, "tag": f"{TAL_TAG}{now}-{len(out)}", "at": now, "site": site,
+             "pod": owner_pod.get(giver), "rpod": pod}
+        b = meeting_bank(pos.get(giver), banks)
+        if b: e["bank"] = b
+        used[(giver, obj)] = used.get((giver, obj), 0) + 1
+        out.append(e)
+    return out, notes
+
+
 def entry(house, seq, frm, to, item, n, work, now, base, pod):
     """one deliver entry. `base`: the house's delivered total (to the Architect) or the giver's holding (to the steward)
     when issued, to see it land; `pod`: the giver's pod (its control file runs it)"""
@@ -572,7 +624,8 @@ def control_patches(recs, current, stewards, houses):
     """pod -> the JSON to merge into its control file. `recs`: every house's record this run (only `houses` are being
     written; the others' entries already in the control files are kept as they are). `current`: pod -> control file."""
     out = {}
-    pods = set(current) | {p for r in recs.values() for p in r["reservePods"]} | {p for r in recs.values() for e in r.get("issued") or [] for p in (e.get("pod"), e.get("rpod")) if p}
+    pods = set(current) | {p for r in recs.values() for p in r["reservePods"]} | {p for r in recs.values() for e in r.get("issued") or [] for p in (e.get("pod"), e.get("rpod")) if p} \
+        | {p for h in houses for e in (recs.get(h) or {}).get("talismans") or [] for p in (e.get("pod"), e.get("rpod")) if p}
     mine_pfx = tuple(f"{TAG}-{h}-" for h in houses)
     for pod in sorted(pods):
         cur = current.get(pod) or {}
@@ -592,6 +645,12 @@ def control_patches(recs, current, stewards, houses):
             for item in {x["item"] for x in r["works"]} | set((r.get("prevReserveItems") or {}).get(pod, [])):
                 res[item] = res.get(item, 0) + r["reservePods"].get(pod, {}).get(item, 0)
         out[pod] = {"deliver": keep + ours, "reserve": res, "steward": stewards}
+        # the altar talisman hand-overs (talisman_moves): ours replaced, every other entry (hand-written ones) kept
+        tal = [e for h in houses for e in (recs.get(h) or {}).get("talismans") or [] if pod in (e.get("pod"), e.get("rpod"))]
+        cur_h = cur.get("handover") or []
+        if tal or any(str(e.get("tag", "")).startswith(TAL_TAG) for e in cur_h):
+            out[pod]["handover"] = [e for e in cur_h if not str(e.get("tag", "")).startswith(TAL_TAG)] + \
+                [{k: e[k] for k in ("from", "to", "obj", "n", "noted", "bank", "tag") if k in e} for e in tal]
     return out
 
 
@@ -777,6 +836,11 @@ def plan_all(ctx):
         recs[h] = plan_house(h, ctx, prev, items, lv)
         recs[h]["prevReserveItems"] = {p: list(v) for p, v in (prev.get("reservePods") or {}).items()}
         recs[h]["posted"] = prev.get("posted", [])
+    # the altar talismans ride on the Altar's record (its pods' control keys, its notes)
+    if "ninth-altar" in recs:
+        r = recs["ninth-altar"]
+        r["talismans"], tn = talisman_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
+        r["notes"] += tn
     # an ask is a demand row on the house asked (STEWARDS.md "Inter-house asks"): it sees it in its own record
     for h, r in recs.items():
         r["asked"] = [{"by": o, **{k: q[k] for k in ("item", "n", "for")}} for o, ro in recs.items() if o != h
@@ -792,6 +856,7 @@ def summary(r):
         out.append(f"  stock {i:14} {s['total']:>9,}  reserve {r['reserve'].get(i, 0):>8,}  keep {r['keep'].get(i, 0):>5,}  surplus {r['surplus'].get(i, 0):>9,}  top {s['holders'][:2]}")
     for e in r["consolidate"]: out.append(f"  consolidate {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e['to']} at {e.get('bank', 'edgeville')} [{e['tag']}]")
     for e in r["deliver"]: out.append(f"  deliver     {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> Architect for {e['work']} [{e['tag']}]")
+    for e in r.get("talismans") or []: out.append(f"  talisman    {e['site']:>8} {e['from']} -> {e['to']} at {e.get('bank', 'edgeville')} [{e['tag']}]")
     for e in r.get("dropped") or []: out.append(f"  cancelled   {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e.get('to', ARCHITECT)} [{e['tag']}]")
     for q in r["requests"]: out.append(f"  request {json.dumps(q)}")
     for q in r.get("asked") or []: out.append(f"  asked of us {json.dumps(q)}")

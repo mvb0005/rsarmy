@@ -52,9 +52,12 @@ pub fn is_steward(name: &str) -> bool { STEWARD.lock().values().any(|a| a.eq_ign
 /// The toll items this bot holds, read while its bank is open (the only time the bank view changes): bank + pack, unnoted and
 /// notes summed, by Architect item name (architect::ITEMS: every item a Work asks for), zero counts left out. None: the bank is
 /// not open now (the last view stands). Bot status `bank` (kube_bots.rs) carries it for the steward planner.
+/// held items the planner routes that no Work asks for: the altar talismans (altar.rs; steward.py `talisman_moves` hands one
+/// to an altar crafter from whoever banks it). (name, obj, notable)
+pub const VIEW_EXTRA: &[(&str, u16, bool)] = &[("earth_talisman", 1440, true), ("fire_talisman", 1442, true), ("water_talisman", 1444, true)];
 pub fn bank_view(w: &crate::world::World) -> Option<std::collections::BTreeMap<String, u32>> {
     if w.main_if != Some(crate::ids::IF_BANK) || !w.bank_seen { return None; }
-    Some(crate::architect::ITEMS.iter().filter_map(|(name, o, notable)| {
+    Some(crate::architect::ITEMS.iter().chain(VIEW_EXTRA).filter_map(|(name, o, notable)| {
         let n = w.bank.count(*o) + w.inv.count(*o) + if *notable { w.bank.count(o + 1) + w.inv.count(o + 1) } else { 0 };
         (n > 0).then(|| (name.to_string(), n))
     }).collect())
@@ -105,6 +108,11 @@ mod tests {
         assert_eq!(v.get("lawrune"), Some(&40));
         assert_eq!(v.get("big_bones"), Some(&3));
         assert_eq!(v.len(), 3, "only toll items, no zeros");
+        w.bank.slots.push(Some((1442, 1)));
+        w.inv.slots.push(Some((1441, 2)));
+        let v = bank_view(&w).unwrap();
+        assert_eq!(v.get("fire_talisman"), Some(&1), "the altar talismans are shown for the planner");
+        assert_eq!(v.get("earth_talisman"), Some(&2), "noted too");
     }
     #[test]
     fn spendable_saturates() {

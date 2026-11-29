@@ -107,6 +107,14 @@ pub fn talisman(o: u16) -> Option<&'static str> { TALISMANS.iter().find(|(t, _)|
 /// every player in the Wilderness and hit ~3 hp a kill, hence food like the giants; route from Edgeville bank 79 s, risk 187.
 pub const HOBGOBLINS: Pen = Pen { name: "hobgoblins", npcs: &[122], zone: (3064, 3734, 3116, 3782), camp: (3088, 3758), loot: NATURE_TALISMAN, cap: 6,
     bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+/// The fire and water talisman pen (the altar line, altar.rs): bearded dark wizards (npc 172, level 20, max hit 6) at the
+/// Varrock stone circle, content m50_52 spawns x 3223-3232, z 3363-3374 (two bearded among nine young, 174, whose table
+/// has no talisman). dark_wizard.rs2: fire 2/128 and water 2/128 a kill; no other pen's npc drops either (saves
+/// 2026-11-28: 0 fire and 0 water talismans held, 172 earth). A talisman is never used up, so one drop each opens an
+/// altar. Webwalk: Varrock east bank → the circle 48 ticks, risk 0 for a 70-hp Steel. Talismans are taken on any pen and
+/// banked (loot_bank_plan); the pen's own loot is none.
+pub const DARK_WIZARDS: Pen = Pen { name: "wizards", npcs: &[172], zone: (3216, 3356, 3240, 3382), camp: (3224, 3370), loot: 0, cap: 2,
+    bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
 /// the bank a food pen's fighter retreats to and fetches its food at: Edgeville (the RC group's site bank) for the
 /// Wilderness pen, Draynor for the giants (unchanged)
 pub fn food_bank(pen: &Pen) -> ((i32, i32), (u16, i32, i32)) {
@@ -123,7 +131,7 @@ pub const RECRUIT_MAX: u8 = 20;
 /// every site, in fill order: the giants first (only for fighters who can take them), then the pens with a hide desk and
 /// chickens (they keep their half of the old split)
 /// (the talisman pen first: its cap is the user's ask; the giants take the next strong fighters)
-pub const PENS: [&Pen; 6] = [&HOBGOBLINS, &GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
+pub const PENS: [&Pen; 7] = [&HOBGOBLINS, &GIANTS, &DARK_WIZARDS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
 /// the Edgeville dungeon around the giants and the way in (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
 pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3085..=3160).contains(&x) && (9820..=9925).contains(&z)) }
 
