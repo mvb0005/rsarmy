@@ -1088,7 +1088,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     }
     for (n, from, back) in &moved {
         if *back { s.spawn_q.push(n.clone()); }
-        s.event(format!("control: altars: {n} {from:?} → {:?}{}", s.roster.iter().find(|m| m.name == *n).map(|m| m.job), if *back { " (unretired)" } else { "" }));
+        let to = s.roster.iter().find(|m| m.name == *n).map(|m| m.job);
+        s.event(format!("control: altars: {n} {from:?} → {to:?}{}", if *back { " (unretired)" } else { "" }));
     }
     if !moved.is_empty() { s.save_roster(); }
     // (an altar crafter named in "crafter2" stays an altar crafter: the altars key wins)
