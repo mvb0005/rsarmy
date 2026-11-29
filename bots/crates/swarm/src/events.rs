@@ -831,7 +831,7 @@ mod tests {
         w.npcs.list = vec![rs_proto::npc::Npc { nid: 40, ntype: 152, x: 3101, z: 3340, anim: 0, anim_n: 0, face: if face_us { 7 + 32768 } else { 0xffff } }];
         w
     }
-    fn flees(p: &Option<Vec<Action>>) -> bool { matches!(p.as_deref(), Some([Action::WalkNear(..)])) }
+    fn flees(p: &Option<Vec<Action>>) -> bool { matches!(p.as_deref(), Some([Action::WalkNear(..)]) | Some([Action::Travel(..)])) }
 
     /// upstairs (the Cutler's room, level 1) a flee is a webwalk Travel down to level 0, not a same-floor walk
     #[test]
