@@ -153,6 +153,9 @@ class TollsV2(unittest.TestCase):
         self.assertEqual(works.size({"kind": "bulk", "rate": 1530, "hours": 6, "qty": 1}), 9200)
         self.assertEqual(works.size({"kind": "stretch", "rate": 500, "hours": 2}), 1000)
         self.assertEqual(works.size({"kind": "keystone", "rate": 99, "hours": 6, "qty": 3}), 3)   # never resized
+        # a stretch sits on top of every house's stock, so new production is needed (fire runes, 2026-11-29)
+        self.assertEqual(works.size({"kind": "stretch", "rate": 1000, "hours": 2, "stock": 15295}), 18000)
+        self.assertEqual(works.size({"kind": "bulk", "rate": 1000, "hours": 2, "stock": 15295}), 2000)   # bulk: stock counts toward it
 
     def test_the_live_works_parse_and_follow_the_rules(self):
         _, docs = works.load()

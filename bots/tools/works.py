@@ -71,9 +71,13 @@ GATE = 60.0             # paid can't pass this until a keystone lands
 
 
 def size(a):
-    """an aspect's qty by its kind: bulk and stretch = rate x hours (2 significant figures, up); a keystone keeps its own"""
+    """an aspect's qty by its kind: bulk and stretch = rate x hours (2 significant figures, up); a keystone keeps its own.
+    A stretch with `stock` (every house's holding of the item when it was sized) asks stock + rate x hours, so existing
+    stock never covers it and it needs new production (2026-11-29: fire, water and earth runes and mithril ore were held
+    already, mostly as drops in the loot runners' banks)."""
     if a.get("kind") == "keystone" or a.get("rate") is None or a.get("hours") is None: return a.get("qty")
-    return sig2(a["rate"] * a["hours"])
+    base = a.get("stock", 0) if a.get("kind") == "stretch" else 0
+    return sig2(base + a["rate"] * a["hours"])
 
 
 def plan(hours, dry):

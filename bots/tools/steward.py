@@ -61,6 +61,57 @@ def loot_runners_of(ctx):
             for lr in ((s.get("fleet") or {}).get("loot_runners") or {}).values() if lr.get("runner")}
 
 
+# Loot ownership (orchestrator's ruling, 2026-11-28): a loot runner's banked loot belongs to the house of the pen it serves,
+# not to the runner's own label. The pens are the Steels' kills, so both are the Iron Oath's. works.py credits a delivery by
+# the giver's label, so the loot must reach the pen house's steward (a consolidation) before it goes to the Architect.
+PEN_HOUSE = {"giants": "iron-oath", "hobgoblins": "iron-oath"}
+# Former runners whose banks still hold a pen's loot (hand-edited; the planner also remembers every runner it has seen, in
+# each record's lootHolders). Bo Chandl ran the giants pen until 2026-11-28 and banked 11,856 big bones, 20 chaos talismans
+# and most of the drop runes; he fishes now.
+FORMER_LOOT_RUNNERS = {"Bo Chandl": "giants"}
+# what a pen drops, so a former runner's own banking (a Fisher's swordfish) stays with its house
+LOOT_ITEMS = {"big_bones", "dragon_bones", "rune_scimitar", "chaos_talisman", "law_talisman", "cosmic_talisman",
+              "airrune", "mindrune", "waterrune", "earthrune", "firerune", "bodyrune", "cosmicrune", "chaosrune", "naturerune", "lawrune"}
+
+
+def loot_holders(ctx, prevs=()):
+    """account -> pen, for every account whose bank holds a pen's loot: the current runners (fleet.loot_runners, keyed by
+    pen), FORMER_LOOT_RUNNERS, and every runner an earlier record saw (`prevs`: records' lootHolders)"""
+    out = dict(FORMER_LOOT_RUNNERS)
+    for p in prevs: out.update(p or {})
+    for s in (ctx.get("states") or {}).values():
+        for pen, lr in (((s or {}).get("fleet") or {}).get("loot_runners") or {}).items():
+            if lr.get("runner"): out[lr["runner"]] = pen
+    return {a: pen for a, pen in out.items() if pen in PEN_HOUSE}
+
+
+def house_of(account, item, label, holders):
+    """the house a holding belongs to: a pen's loot in a (current or former) loot runner's bank is the pen house's"""
+    pen = holders.get(account)
+    return PEN_HOUSE[pen] if pen and item in LOOT_ITEMS else label
+
+
+# Direct givers: a house account whose bank is the house's store and that already stands at the Edgeville bank, beside the
+# Architect's stand. It delivers to the Architect itself instead of consolidating to the steward. The Mule (Talc, 14.4M body
+# runes) is the one: the Altar's steward, Ned Sunstone, mines essence, so every Talc -> Ned hand-over waited 20 min for a
+# receiver in the essence mine ("not now: region Mine") and was abandoned, 16 times by 2026-11-29.
+DIRECT_JOBS = {"Mule"}
+# The steel set-aside: a Smith's own bars over stock.rs XP_RESERVE plus a pack are house stock the steward may collect. The xp
+# lead holds them (Zed Cooper, 8,588 steel); xp mode smiths only bars over XP_RESERVE + the toll reserve, so with the reserve
+# in force they sit idle. Every other holder of steel is a working Smith or a Carrier. Only a status.bank view counts (a pack
+# alone is the furnace load).
+SMITH_FLOOR = {"steel_bar": 4000 + 28, "mithril_bar": 1000 + 28}
+
+
+def giveable(h, job, runners):
+    """how much of holding h may be consolidated (0: working stock)"""
+    a = h["account"]
+    j = job.get(a)
+    if j == "Smith" and h["item"] in SMITH_FLOOR and h["src"] == "bot-status bank":
+        return max(0, h["n"] - SMITH_FLOOR[h["item"]])
+    return 0 if working_stock(a, j, runners) else h["n"]
+
+
 MIN_MOVE = {"bulk": 500, "stretch": 50, "keystone": 1}   # smaller pack holdings are not worth a trade
 # house running stock, by item: never reserved or moved (pantry.rs reserve for swordfish; stock.rs XP_RESERVE-sized
 # floor for the kit bars). A Faction's spec.steward.keep overrides.
@@ -93,6 +144,13 @@ GAPS = {
     "chaosrune": {"skill": "rc", "level": 35, "job": "Crafter", "bots": 1, "site": "the chaos altar in the north", "needs": [("chaos_talisman", 1, "iron-oath")]},
     # a drop below ground (the gem table): the Oath's dungeon giants. The Altar asks for it rather than fighting.
     "chaos_talisman": {"skill": "rc", "level": 1, "job": "Crafter", "bots": 0, "site": "", "needs": [("chaos_talisman", 1, "iron-oath")], "ask_only": True},
+    # the keystones re-picked 2026-11-29 (WORKS.md): a Troll Stronghold reward (the Steels), a big-net casket (the Charter's
+    # fishers), and the Altar's first Magic gate
+    "law_talisman": {"skill": "rc", "level": 1, "job": "Crafter", "bots": 0, "site": "", "needs": [("law_talisman", 1, "iron-oath")], "ask_only": True},
+    "cosmic_talisman": {"skill": "rc", "level": 1, "job": "Crafter", "bots": 0, "site": "", "needs": [("cosmic_talisman", 1, "falador-charter")], "ask_only": True},
+    "water_orb": {"skill": "magic", "level": 56, "job": "Crafter", "bots": 1, "site": "the water obelisk",
+                  "needs": [("stafforb", 1, None), ("cosmicrune", 3, "iron-oath")]},
+    "stafforb": {"skill": "craft", "level": 46, "job": "Crafter", "bots": 1, "site": "the furnace"},
 }
 FLEET_SKILLS = ["wc", "fish", "mine", "cook", "thieve", "smith"]
 
@@ -160,6 +218,9 @@ def holdings(ctx, items):
         bars = (f.get("qm") or {}).get("bars") or {}
         for metal, n in bars.items():
             name = f"{metal}_bar"
+            # the aggregate is the Smiths' own banks summed: once status.bank names the holders it would count them twice
+            # (46.8k steel read against ~25k real, 2026-11-29)
+            if any(k[1] == name and v["src"] == "bot-status bank" for k, v in best.items()): continue
             if name in items and n: put(None, name, n, f"the Smiths' bars ({pod} fleet.qm.bars: holders not exported)", pod)
     return list(best.values())
 
@@ -249,26 +310,42 @@ def plan_house(house, ctx, prev, items, lv=None):
     lv = lv if lv is not None else levels(ctx)
     owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
     job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
-    members = {b["spec"]["account"] for b in ctx["bots"] if faction_of(b) == house}
+    label = {b["spec"]["account"]: faction_of(b) for b in ctx["bots"]}
     runners = loot_runners_of(ctx)
+    lh = ctx.get("loot_holders")
+    if lh is None: lh = loot_holders(ctx, [prev.get("lootHolders")])
     def held_as_stock(a): return bool(a) and working_stock(a, job.get(a), runners)
     rows = owed_by_house(ctx["works"], house)
     allh = holdings(ctx, items)
-    # unattributed aggregates belong to the house whose group the pod's fleet is (the Charter's Smiths)
-    mine = [h for h in allh if (h["account"] in members) or (h["account"] is None and house == "falador-charter")]
+    # a holding is the house's by its holder's label, except a pen's loot (loot_holders); unattributed aggregates belong to
+    # the house whose group the pod's fleet is (the Charter's Smiths)
+    mine = [h for h in allh if (h["account"] is not None and house_of(h["account"], h["item"], label.get(h["account"]), lh) == house)
+            or (h["account"] is None and house == "falador-charter")]
     hold = {(h["account"], h["item"]): h["n"] for h in mine}
+    owed = {}
+    for r in rows: owed[r["item"]] = owed.get(r["item"], 0) + r["owed"]
+    # item -> the direct giver's holding (the largest), when it is worth a trip
+    direct = {h["item"]: h for h in sorted(mine, key=lambda h: h["n"]) if h["account"] and job.get(h["account"]) in DIRECT_JOBS
+              and owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], MIN_MOVE["bulk"])}
+    def set_aside(a, it): return job.get(a) == "Smith" and it in SMITH_FLOOR
     live, settled, expired = settle(prev.get("issued") or [], ctx["works"], house, hold, now)
-    # a consolidation still in flight from a giver that is working stock now (issued before it was, or before it took the job):
-    # dropped, so the hand-over is cancelled on this run (it would hold the bot up to SETTLE_S otherwise)
-    live = [e for e in live if e.get("to", ARCHITECT) == ARCHITECT or not held_as_stock(e["from"])]
+    # a consolidation still in flight from a giver that is working stock now (issued before it was, or before it took the job),
+    # or of an item a direct giver now delivers itself: dropped, so the hand-over is cancelled on this run (it would hold the
+    # bot up to SETTLE_S otherwise). Likewise the steward's own Architect entry for that item: a direct giver takes the slot.
+    def keep_live(e):
+        it = e["items"][0]["item"]
+        if e.get("to", ARCHITECT) == ARCHITECT:
+            return not (it in direct and e["from"] == steward and direct[it]["account"] != steward)
+        return (not held_as_stock(e["from"]) or set_aside(e["from"], it)) and it not in direct
+    dropped = [e for e in live if not keep_live(e)]
+    live = [e for e in live if keep_live(e)]
     seq = prev.get("nextSeq", 1)
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "now": now, "house": house, "steward": steward,
            "works": rows, "keep": {}, "stock": {}, "reserve": {}, "reservePods": {}, "consolidate": [], "deliver": [],
-           "surplus": {}, "requests": [], "notes": [], "settled": settled, "expired": expired}
+           "surplus": {}, "requests": [], "notes": [], "settled": settled, "expired": expired, "dropped": dropped,
+           "lootHolders": lh}
     if not steward:
         rec["notes"].append("no steward (spec.steward.account unset): nothing reserved or moved")
-    owed = {}
-    for r in rows: owed[r["item"]] = owed.get(r["item"], 0) + r["owed"]
     flight_arch, flight_cons = {}, {}   # item -> n still in flight, to the Architect / to the steward
     for e in live:
         it = e["items"][0]
@@ -277,13 +354,14 @@ def plan_house(house, ctx, prev, items, lv=None):
     # the steward's book: what it received and hasn't passed on. It banks what it receives, and its bank isn't visible,
     # so its pack alone would read 0 and the next run would send the same stock again.
     book = dict(prev.get("book") or {})
+    # Only the steward's own entries move the book: a direct giver's delivery never passed through it.
     for e in settled:
         it = e["items"][0]
         if e.get("to", ARCHITECT) != ARCHITECT: book[it["item"]] = book.get(it["item"], 0) + e["rise"]
-        elif e["rise"] < it["n"]: book[it["item"]] = 0          # it gave short: it had no more
-    for e in expired:
+        elif e["rise"] < it["n"] and e["from"] == steward: book[it["item"]] = 0          # it gave short: it had no more
+    for e in expired + dropped:
         it = e["items"][0]
-        if e.get("to", ARCHITECT) == ARCHITECT: book[it["item"]] = book.get(it["item"], 0) + it["n"]   # never given
+        if e.get("to", ARCHITECT) == ARCHITECT and e["from"] == steward: book[it["item"]] = book.get(it["item"], 0) + it["n"]   # never given
     cons_live = {(e["from"], e["items"][0]["item"]) for e in live if e.get("to", ARCHITECT) != ARCHITECT}
     issued = list(live); new = 0
     for item, need in owed.items():
@@ -308,6 +386,16 @@ def plan_house(house, ctx, prev, items, lv=None):
         if total == 0 and kinds & {"stretch", "keystone"}:
             rec["requests"] += gap_requests(house, item, need, lv, mine, ctx)
         if not steward or need <= 0: continue
+        r = next((r for r in rows if r["item"] == item and r["owed"] > 0), None)
+        if item in direct:
+            # a direct giver (the Mule) delivers to the Architect itself: no consolidation, and the steward's entry steps aside
+            d = direct[item]
+            if not flight_arch.get(item) and new < MAX_NEW and r:
+                n = min(d["n"], need, r["owed"], cap_of(item))
+                e = entry(house, seq, d["account"], ARCHITECT, item, n, r["work"], now, delivered_total(ctx["works"], house, item),
+                          owner_pod.get(d["account"]) or d["pod"]); seq += 1; new += 1
+                rec["deliver"].append(e); issued.append(e)
+            continue
         # consolidation: bring the reserve (less what's in flight to the Architect) to the steward
         at_steward = max(hold.get((steward, item), 0), book.get(item, 0))
         want = min(res, need - flight_arch.get(item, 0)) - at_steward - flight_cons.get(item, 0)
@@ -316,10 +404,12 @@ def plan_house(house, ctx, prev, items, lv=None):
         # shafts in its pack against 550,000 owed waits for its bank to be visible)
         least = max(MIN_MOVE[kind], need // 20 if kind == "bulk" else 0)
         small = 0
-        for h in sorted(hs, key=lambda h: -h["n"]):
+        for h in sorted(hs, key=lambda h: -giveable(h, job, runners) if h["account"] else 0):
             if want <= 0 or new >= MAX_NEW: break
-            if h["account"] in (None, steward) or held_as_stock(h["account"]) or (h["account"], item) in cons_live: continue
-            n = min(h["n"], want, cap_of(item))
+            if h["account"] in (None, steward) or (h["account"], item) in cons_live: continue
+            g = giveable(h, job, runners)
+            if g <= 0: continue
+            n = min(g, want, cap_of(item))
             if n < min(least, want): small += 1; continue
             e = entry(house, seq, h["account"], steward, item, n, None, now, h["n"], owner_pod.get(h["account"]) or h["pod"]); seq += 1; new += 1
             # a consolidation is a hand-over (deliver.rs to_handovers): the steward's pod runs the receiving side, so it gets the entry too
@@ -330,14 +420,14 @@ def plan_house(house, ctx, prev, items, lv=None):
         if want > 0 and any(h["account"] is None for h in hs):
             rec["notes"].append(f"{item}: {sum(h['n'] for h in hs if h['account'] is None)} held by accounts the pods don't name "
                                 "(needs Bot status.bank): not consolidated")
-        stuck = [h for h in hs if held_as_stock(h["account"]) and h["n"] >= MIN_MOVE[kind]]
+        stuck = [h for h in hs if h["account"] and held_as_stock(h["account"]) and h["n"] >= MIN_MOVE[kind] and giveable(h, job, runners) < MIN_MOVE[kind]]
         if want > 0 and stuck:
             rec["notes"].append(f"{item}: " + ", ".join(f"{h['account']} ({job[h['account']]}) holds {h['n']}" for h in stuck)
-                                + " as working stock: not a giver (it reaches a bank through its own job)")
+                                + " as working stock: not a giver (it reaches a bank through its own job)"
+                                + (f"; a Smith's bank over {SMITH_FLOOR[item]:,} is set aside for the steward" if item in SMITH_FLOOR else ""))
         # delivery: what the steward holds, to the first Work in build order that still asks. One entry per item in
         # flight at a time: each settles on its own rise of the tally, so none is mistaken for another and re-sent.
         if flight_arch.get(item): continue
-        r = next((r for r in rows if r["item"] == item and r["owed"] > 0), None)
         n = min(at_steward, need, r["owed"] if r else 0, cap_of(item))
         if n > 0 and new < MAX_NEW:
             e = entry(house, seq, steward, ARCHITECT, item, n, r["work"], now, delivered_total(ctx["works"], house, item), owner_pod.get(steward)); seq += 1; new += 1
@@ -470,9 +560,10 @@ NAMES = {"steel_bar": ("steel bar", "steel bars"), "mithril_ore": ("mithril ore"
          "chaosrune": ("chaos rune", "chaos runes"), "bow_string": ("bowstring", "bowstrings"), "law_talisman": ("law talisman", "law talismans"),
          "cosmic_talisman": ("cosmic talisman", "cosmic talismans"), "chaos_talisman": ("chaos talisman", "chaos talismans"),
          "fire_talisman": ("fire talisman", "fire talismans"), "earth_talisman": ("earth talisman", "earth talismans"),
-         "water_talisman": ("water talisman", "water talismans")}
+         "water_talisman": ("water talisman", "water talismans"), "water_orb": ("water orb", "water orbs"),
+         "stafforb": ("unpowered orb", "unpowered orbs")}
 SKILL = {"wc": "Woodcutting", "mine": "Mining", "smith": "Smithing", "fletch": "Fletching", "rc": "Runecraft", "prayer": "Prayer",
-         "attack": "Attack", "fish": "Fishing", "cook": "Cooking"}
+         "attack": "Attack", "fish": "Fishing", "cook": "Cooking", "magic": "Magic", "craft": "Crafting"}
 WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
 
 
@@ -633,8 +724,10 @@ def plan_all(ctx):
     items = items_table()
     lv = levels(ctx)
     recs = {}
+    prevs = {h: load_rec(h) for h in stewarded(ctx)}
+    ctx["loot_holders"] = loot_holders(ctx, [p.get("lootHolders") for p in prevs.values()])
     for h in stewarded(ctx):
-        prev = load_rec(h)
+        prev = prevs[h]
         recs[h] = plan_house(h, ctx, prev, items, lv)
         recs[h]["prevReserveItems"] = {p: list(v) for p, v in (prev.get("reservePods") or {}).items()}
         recs[h]["posted"] = prev.get("posted", [])
@@ -653,6 +746,7 @@ def summary(r):
         out.append(f"  stock {i:14} {s['total']:>9,}  reserve {r['reserve'].get(i, 0):>8,}  keep {r['keep'].get(i, 0):>5,}  surplus {r['surplus'].get(i, 0):>9,}  top {s['holders'][:2]}")
     for e in r["consolidate"]: out.append(f"  consolidate {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e['to']} [{e['tag']}]")
     for e in r["deliver"]: out.append(f"  deliver     {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> Architect for {e['work']} [{e['tag']}]")
+    for e in r.get("dropped") or []: out.append(f"  cancelled   {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e.get('to', ARCHITECT)} [{e['tag']}]")
     for q in r["requests"]: out.append(f"  request {json.dumps(q)}")
     for q in r.get("asked") or []: out.append(f"  asked of us {json.dumps(q)}")
     for n in r["notes"]: out.append(f"  note: {n}")
