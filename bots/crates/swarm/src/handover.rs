@@ -334,6 +334,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     let mut active = ACTIVE.lock();
     if !active.contains_key(name) {
         let Some((e, giver)) = next_for(name) else { return false };
+        // a receiver the roster retired is offline: Ula Pumice waited 20 min at Falador for Sam Talc and tried again every 10 (2026-11-28)
+        let gone = if giver { e.to.as_str() } else { e.from.as_str() };
+        if sh.lock().roster.iter().any(|m| m.retired && m.name.eq_ignore_ascii_case(gone)) {
+            drop(active);
+            ABANDONED.lock().insert(e.wait_key(), Instant::now() + REFUSED_RETRY);
+            sh.lock().event(format!("{name}: HANDOVER {} → {}: skipped ({gone} is retired); again in {} min", e.from, e.to, REFUSED_RETRY.as_secs() / 60));
+            return false;
+        }
         if !safe || w.region() != Region::Surface || crate::army::in_trade(w) {
             let mut n = NOT_SAFE.lock();
             if n.get(name).is_none_or(|t| t.elapsed() > WHY_EVERY) {
