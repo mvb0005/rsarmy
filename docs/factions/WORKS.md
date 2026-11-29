@@ -51,8 +51,8 @@ one rune ore."
 | runite ore | the same rocks | Mining 77 |
 | magic logs | Woodcutting 75 at 13 trees (Seers', the Gnome Stronghold, Tirannwn) | WC 85 (Rhea Hewer); nobody banks logs today |
 | magic longbow | Fletching 85 to string (stringing/bows.dbrow), plus a bowstring | the 80–84 band; nobody spins flax, so this is an ask to the Charter |
-| dragon bones | green dragons, combat 79, 5 spawns at Wilderness level 37. No antifire in rev 274; the shield needs Dragon Slayer started. Protect from Magic caps the fire at 10 (dragon.rs2). | Prayer 43 (Pip Steel); best Steel 65/66/55 |
-| rune scimitar | the fire giant drop (3/128): the Waterfall dungeon or the deep-Wilderness dungeon. Smithing it needs 90. | Smithing 85; best Steel 65 attack |
+| dragon bones | green dragons, combat 79, 5 spawns at Wilderness level 37. No antifire in rev 274; the shield needs Dragon Slayer started. Protect from Magic caps the fire at 10 (dragon.rs2). Every kill drops the bones: 3 kills. Hunted by the `dragons` pen (swarm hunts.rs). | Prayer 43 (Pip Steel); best Steel 65/66/55 |
+| rune scimitar | the fire giant drop, **1/128** (fire_giant.rs2: `$random < 7` after `< 6`; corrected 2026-11-28, it read 3/128): the deep-Wilderness dungeon (5 spawns; the Waterfall dungeon's 10 are behind the quest door, no web-walk path). Smithing it needs 90. Hunted by the `firegiants` pen (swarm hunts.rs). | Smithing 85; best Steel 66 attack, 8 Steels at Prayer 43 |
 | yew longbow | Fletching 70 plus a bowstring | the 75–79 band (56 Wardens) |
 | law talisman | Troll Stronghold's reward, or Dunstan after it (quest_troll.rs2, death_smithy.rs2); obj 1458, no note form | open on 2 Steels: an ask to the Oath, handed to an Altar account |
 | cosmic talisman | a casket, 8/128 (memberfish.rs2); caskets come from big-net fishing (Fishing 16) | the Altar's Fishing is 1: an ask to the Charter's fishers; 3 caskets sit unopened |

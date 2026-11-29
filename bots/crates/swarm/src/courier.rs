@@ -1945,7 +1945,7 @@ pub mod loot {
         let free = w.free_slots();
         let window = in_trade(w) || ctl.seen().is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
         chatmarket::owner_listen(name, 0, &[spec.name], w, out, sh, &mut |s: &mut Shared, h: &Heard| {
-            let ours = s.roster.iter().any(|x| x.name == h.who && x.job == Job::Duelist && !x.retired) && crate::farm::pen_of(h.who).is_some_and(|p| p.name == pen);
+            let ours = s.roster.iter().any(|x| x.name == h.who && x.job == Job::Duelist && !x.retired) && crate::farm::pen_of(h.who).is_some_and(|p| p.runner == pen);
             let mut all = BOOK.lock();
             let b = all.entry(pen).or_default();
             let reserved = promised(&b.wants, h.who, Instant::now()) as usize;

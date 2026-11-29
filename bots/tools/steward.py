@@ -134,8 +134,8 @@ GAPS = {
                       "needs": [("magic_logs", 1, None), ("bow_string", 1, "falador-charter")]},
     "yew_longbow": {"skill": "fletch", "level": 70, "job": "Woodcutter", "bots": 1, "site": "the yews",
                     "needs": [("bow_string", 1, "falador-charter")]},
-    "dragon_bones": {"skill": "prayer", "level": 37, "job": "Duelist", "bots": 3, "site": "the green dragons in the north"},
-    "rune_scimitar": {"skill": "attack", "level": 60, "job": "Duelist", "bots": 3, "site": "the fire giants"},
+    "dragon_bones": {"skill": "prayer", "level": 37, "job": "Duelist", "bots": 3, "site": "the green dragons in the north"},   # swarm hunts.rs DRAGONS
+    "rune_scimitar": {"skill": "prayer", "level": 43, "job": "Duelist", "bots": 3, "site": "the fire giants in the deep dungeon"},   # hunts.rs FIRE_GIANTS: Protect from Melee, Attack 60
     "firerune": {"skill": "rc", "level": 14, "job": "Crafter", "bots": 1, "site": "the fire altar", "needs": [("fire_talisman", 1, "iron-oath")]},
     "earthrune": {"skill": "rc", "level": 9, "job": "Crafter", "bots": 1, "site": "the earth altar", "needs": [("earth_talisman", 1, "iron-oath")]},
     "waterrune": {"skill": "rc", "level": 5, "job": "Crafter", "bots": 1, "site": "the water altar", "needs": [("water_talisman", 1, "iron-oath")]},

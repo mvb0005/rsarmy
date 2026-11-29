@@ -24,6 +24,7 @@ tolls:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
   blast-furnace/iron-oath/big_bones:
     owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
+    next: "payable from stock (Bo Chandl 11,856): the ops image must carry steward.py's loot rule (the live run counts 3,342), and Tuff (HP 10, 0 coins) can't reach the Ardougne meeting; proposed Oath steward Ora Steel (505 banked, delivers from her own bank at once)"
   farming/greenwardens/maple_logs:
     owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
   farming/greenwardens/magic_logs:
@@ -32,6 +33,7 @@ tolls:
     owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
   slayer/iron-oath/dragon_bones:
     owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
+    next: "the dragons pen (hunts.rs, branch oath-hunts): 3 Steels at Prayer 37+ flick Protect from Magic at the Wilderness-37 green dragons; 3 kills = 3 bones, loot to the hobgoblins' runner, banked at Edgeville; deploy the swarm image"
   abyss-essence-pouches/ninth-altar/firerune:
     owner: "W1 rune line (Opus agent, branch rune-line): generic N-altar crafter line (audit F14) + talisman supply"
   abyss-essence-pouches/ninth-altar/earthrune:
@@ -56,6 +58,7 @@ tolls:
     next: "Magic 1 -> 56 on the Altar's own runes, an unpowered orb (Crafting 46 or a trade), Charge Water Orb at the obelisk; architect.rs ITEMS needs water_orb (571, note 572)"
   castle-wars/iron-oath/rune_scimitar:
     owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
+    next: "the fire giants pen (hunts.rs, branch oath-hunts): 3 Steels at Prayer 43 flick Protect from Melee in the deep Wilderness dungeon; 1/128 a kill (not 3/128), ~128 kills, a few hours; loot to the hobgoblins' runner; deploy the swarm image"
 
 # builds: one per feature. branches: the sub-repo branches the feature lives on (server/<repo>, worktrees wt/<repo>-<branch>);
 # testworld: the tw-<name> Deployment (scripts/testworld.sh); spec: the research spec; exit: its exit criterion, in short.

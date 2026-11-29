@@ -212,6 +212,15 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   `TALISMAN <kind> dropped by npc N at X,Z`, `TALISMAN picked up|banked|lost`. Count the Steels in the zone, not the deal.
 - After any swarm reload the Steels are stat-less for a while and walk to the open pens first; they're back ~10 min later.
 
+## Oath hunts (`hunts.rs` pens `dragons` and `firegiants`, W4, 2026-11-28; design in the module doc)
+- The Oath's keystones (3 dragon bones, 1 rune scimitar) as farm pens, first in `PENS`, cap 3, gated by base Prayer
+  (`Pen::min_prayer`): `dragons` (green dragons, Wilderness 37, Prayer 37: npc_attack.json marks them `magic`, so the flick
+  controller holds Protect from Magic) and `firegiants` (deep Wilderness dungeon, Prayer 43: Protect from Melee; food 8 is for
+  the walk's risk cap). 43+ Steels try `firegiants` before the giants; 37-42 fill `dragons` before the hobgoblins.
+- Loot goes to the hobgoblins' runner (`Pen::runner`), banked at Edgeville, Oath stock in steward.py. Keystone drops are never
+  buried or kept on the Steel. Check `farm.kills_60m.dragons|firegiants`, `fleet.loot_runners.hobgoblins.banked` (536, 1333);
+  logs `LOOT due`, `LOOT RUNNER took`, `FARM no target in dragons|firegiants`, `webwalk: no safe path` (short of food).
+
 ## Rune gear from the Champions' Guild (supply.rs `guild_plan`, 2026-11-25; doc 11 (e) 6)
 - Steels buy their own Guild-route orders (the Buyer has 0 QP; the door wants 32 both ways, varp 101; all 20 Steels have
   ~61). Scavvo (npc 537, 1,3191,3351): rune sword 20,800 (the weapon; WEAPONS head), chainbody 50,000, platelegs/plateskirt

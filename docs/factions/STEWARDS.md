@@ -233,6 +233,21 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
     Bo's banked big bones to the Oath steward on every run, as a `deliver` with `"to"` (Bo → steward, big_bones). Bo is
     labelled Charter, so the planner has to treat his big bones as Oath stock, or they count as Charter gifts. The Oath
     steward (factions.yaml) is Tuff, who is offline too, so this move can't complete until an Oath account is online.
+  - **Why Tuff can't complete it (W4, 2026-11-28, read live):** Tuff is online at the cow desk with base Hitpoints 10, an
+    empty pack and no coins. Bo Chandl fishes at the guild, so the meeting bank is Ardougne. For a 10-hp bot web walking
+    refuses that trip without the boat fares ("exposed 1716 > 330"); with 60 coins it is 274 s at risk 234. So the hand-over
+    ends as `HANDOVER … REFUSED, no way to the ardougne bank` and waits 60 min, every time. Coral is the same (HP 10). Also,
+    the live CronJob's ops image predates the loot rule: its run counts 3,342 big bones (the Steels' banks) and plans no Bo →
+    Tuff move, while the repo's planner counts 15,212.
+  - **Proposed (not applied): the Oath steward becomes Ora Steel.** She is a Steel at the Edgeville dungeon giants (HP 61,
+    Prayer 43). She is sturdy, so Ardougne is a 7-min walk at risk 43 with no fares. She already banks 505 big bones, which
+    the planner counts as the steward's own stock, so the first Architect delivery (300) needs no hand-over at all. The cost
+    is a few errands a day for one of eight Prayer-43 Steels. It is one line in factions.yaml (`steward: {account: Ora Steel}`),
+    to apply with the next Faction sync. Ned Steel leads, and the hunts (swarm hunts.rs) take the other strong Steels first.
+- **The Oath hunts** (swarm `hunts.rs`, W4): two more farm pens, `dragons` (green dragons, Wilderness 37, Prayer 37:
+  Protect from Magic) and `firegiants` (deep Wilderness dungeon, Prayer 43: Protect from Melee). Their loot goes to the
+  hobgoblins' loot runner, who banks it at Edgeville. The planner reads it as the Oath's (PEN_HOUSE "hobgoblins") and
+  consolidates it to the steward there.
 - **The Architect** banks between turns once fewer than 4 slots are free. Its PM work claims persist in
   `.tui/architect-claims.json`. `works.py sync` merges every swarm pod's `.tui/architect-tally.jsonl`, deduped by row
   content, so moving the `architect` group keeps the rows.
