@@ -44,6 +44,23 @@ CLOSED = ("Paid", "Built", "Unlocked")
 # accounts whose pack is working stock, never a giver: the Crafter mid-craft, Smiths at the furnace, Steels in a fight,
 # the desks (their packs are what they hand out)
 PROTECTED_JOBS = {"Crafter", "Smith", "Duelist", "Quartermaster", "Treasurer", "Buyer", "Architect"}
+
+
+def working_stock(account, job, loot_runners):
+    """the account's holdings are working stock, never a consolidation giver. A Carrier's pack is in transit: the bar notes it
+    ferries from the furnace Smiths to the anvils, the wares it delivers. Consolidating them parked the three armour Carriers at
+    Edgeville in a hand-over to the steward that never traded (abandoned at 20 min, re-issued every run), and the anvils got no
+    bars for 2 h (armour_flow ferried 4068, idle 127 min, 2026-11-29). A loot runner (fleet.loot_runners) is the exception: its
+    banked loot is the house's toll, which the steward collects."""
+    return job in PROTECTED_JOBS or (job == "Carrier" and account not in loot_runners)
+
+
+def loot_runners_of(ctx):
+    """every pod's loot runners (fleet.loot_runners[*].runner)"""
+    return {lr.get("runner") for s in (ctx.get("states") or {}).values() if s
+            for lr in ((s.get("fleet") or {}).get("loot_runners") or {}).values() if lr.get("runner")}
+
+
 MIN_MOVE = {"bulk": 500, "stretch": 50, "keystone": 1}   # smaller pack holdings are not worth a trade
 # house running stock, by item: never reserved or moved (pantry.rs reserve for swordfish; stock.rs XP_RESERVE-sized
 # floor for the kit bars). A Faction's spec.steward.keep overrides.
@@ -233,12 +250,17 @@ def plan_house(house, ctx, prev, items, lv=None):
     owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
     job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
     members = {b["spec"]["account"] for b in ctx["bots"] if faction_of(b) == house}
+    runners = loot_runners_of(ctx)
+    def held_as_stock(a): return bool(a) and working_stock(a, job.get(a), runners)
     rows = owed_by_house(ctx["works"], house)
     allh = holdings(ctx, items)
     # unattributed aggregates belong to the house whose group the pod's fleet is (the Charter's Smiths)
     mine = [h for h in allh if (h["account"] in members) or (h["account"] is None and house == "falador-charter")]
     hold = {(h["account"], h["item"]): h["n"] for h in mine}
     live, settled, expired = settle(prev.get("issued") or [], ctx["works"], house, hold, now)
+    # a consolidation still in flight from a giver that is working stock now (issued before it was, or before it took the job):
+    # dropped, so the hand-over is cancelled on this run (it would hold the bot up to SETTLE_S otherwise)
+    live = [e for e in live if e.get("to", ARCHITECT) == ARCHITECT or not held_as_stock(e["from"])]
     seq = prev.get("nextSeq", 1)
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "now": now, "house": house, "steward": steward,
            "works": rows, "keep": {}, "stock": {}, "reserve": {}, "reservePods": {}, "consolidate": [], "deliver": [],
@@ -296,7 +318,7 @@ def plan_house(house, ctx, prev, items, lv=None):
         small = 0
         for h in sorted(hs, key=lambda h: -h["n"]):
             if want <= 0 or new >= MAX_NEW: break
-            if h["account"] in (None, steward) or job.get(h["account"]) in PROTECTED_JOBS or (h["account"], item) in cons_live: continue
+            if h["account"] in (None, steward) or held_as_stock(h["account"]) or (h["account"], item) in cons_live: continue
             n = min(h["n"], want, cap_of(item))
             if n < min(least, want): small += 1; continue
             e = entry(house, seq, h["account"], steward, item, n, None, now, h["n"], owner_pod.get(h["account"]) or h["pod"]); seq += 1; new += 1
@@ -308,7 +330,7 @@ def plan_house(house, ctx, prev, items, lv=None):
         if want > 0 and any(h["account"] is None for h in hs):
             rec["notes"].append(f"{item}: {sum(h['n'] for h in hs if h['account'] is None)} held by accounts the pods don't name "
                                 "(needs Bot status.bank): not consolidated")
-        stuck = [h for h in hs if job.get(h["account"]) in PROTECTED_JOBS and h["n"] >= MIN_MOVE[kind]]
+        stuck = [h for h in hs if held_as_stock(h["account"]) and h["n"] >= MIN_MOVE[kind]]
         if want > 0 and stuck:
             rec["notes"].append(f"{item}: " + ", ".join(f"{h['account']} ({job[h['account']]}) holds {h['n']}" for h in stuck)
                                 + " as working stock: not a giver (it reaches a bank through its own job)")

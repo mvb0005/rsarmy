@@ -118,6 +118,24 @@ class Moves(unittest.TestCase):
         self.assertEqual(r["reserve"], {"steel_bar": 8000 + 27 - 4000})
         self.assertTrue(any("Zed Cooper (Smith)" in n for n in r["notes"]))
 
+    def test_a_carriers_ferry_is_working_stock_a_loot_runner_is_not(self):
+        # the bar ferry (2026-11-29): three armour Carriers' steel notes were consolidated to the steward, and the anvils got no bars
+        ws = [work("blast-furnace", [asp(CH, "steel_bar", 9000)])]
+        bots = BOTS + [bot("Tia Turner", CH, "Carrier"), bot("Gwen Miller", CH, "Carrier")]
+        s = state(bots=[("Tia Turner", [(CSTEEL, 2856)]), ("Cy Chandl", [(STEEL, 600)]), ("Zed Cooper", [(CSTEEL, 8000)])])
+        r = st.plan_house(CH, ctx(ws, bots, {"swarm": s}), {}, ITEMS, lv={})
+        self.assertEqual([e["from"] for e in r["consolidate"]], ["Cy Chandl"])   # a Digger's bars still move; the Carrier's don't
+        self.assertTrue(any("Tia Turner (Carrier)" in n for n in r["notes"]))
+        # a Carrier consolidation still in flight from an earlier run is dropped at once (cancelled), not held to SETTLE_S
+        old = {"from": "Tia Turner", "to": "Edda Reeve", "items": [{"item": "steel_bar", "n": 2856}], "tag": "stw-x-1", "at": 9_900, "base": 2856}
+        r = st.plan_house(CH, ctx(ws, bots, {"swarm": s}), {"issued": [old]}, ITEMS, lv={})
+        self.assertNotIn("Tia Turner", [e["from"] for e in r["issued"]])
+        # a loot runner's banked loot is the house's toll: it stays a giver
+        s = state(bots=[("Gwen Miller", [(532, 900)])])
+        s["fleet"]["loot_runners"] = {"giants": {"runner": "Gwen Miller", "banked": {}}}
+        r = st.plan_house(CH, ctx([work("slayer", [asp(CH, "big_bones", 900)])], bots, {"swarm": s}), {}, ITEMS, lv={})
+        self.assertEqual([e["from"] for e in r["consolidate"]], ["Gwen Miller"])
+
     def test_a_move_must_be_worth_a_trip(self):
         ws = [work("farming", [asp(CH, "arrow_shaft", 300_000)])]
         s = state(bots=[("Cy Chandl", [(52, 3000)]), ("Ned Smith", [(52, 2900)])])
