@@ -2028,7 +2028,7 @@ mod tests {
     #[test]
     fn prayer_43_steels_take_the_giants_first_and_lower_holders_do_not_swap() {
         let _t = SERIAL.lock();
-        let ok = |_: &str, _: &Pen| true;
+        let ok = |_: &str, p: &Pen| p.min_prayer == 0; // (the Prayer-gated hunts are hunts.rs' test)
         let holders = |m: &HashMap<String, &'static Pen>| { let mut v: Vec<String> = m.iter().filter(|(_, p)| p.name == GIANTS.name).map(|(n, _)| n.clone()).collect(); v.sort(); v };
         // 16 Steels: the hobgoblins fill first, the rest (the last names) hold the giants
         let names: Vec<String> = (0..24).map(|i| format!("S{i:02}")).collect();

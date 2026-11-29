@@ -94,6 +94,25 @@ mod tests {
         assert!(fits(&farm::GIANTS, 40, 25, 1, 0), "the giants have no Prayer gate");
     }
 
+    /// the deal (farm::assign_ranked with refresh's gate): 43+ Steels fill the fire giants (3) before the giants, 37-42 Steels the
+    /// dragons (3) before the hobgoblins; nobody under 37 hunts; a second deal changes nothing
+    #[test]
+    fn deal_fills_the_hunts_first() {
+        let names: Vec<String> = (0..20).map(|i| format!("H{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let prayer = |n: &str| -> u8 { let i: u8 = n[1..].parse().unwrap(); if i < 6 { 43 } else if i < 12 { 40 } else { 30 } };
+        let ok = |n: &str, p: &Pen| fits(p, 62, 65, prayer(n), 0) && farm::recruit_ok(p, 65);
+        let rank = |n: &str| if prayer(n) >= farm::PROTECT_PRAYER { 0 } else { 2 };
+        let a = farm::assign_ranked(&refs, &PENS, &ok, &rank);
+        let at = |m: &std::collections::HashMap<String, &'static Pen>, pen: &str| { let mut v: Vec<String> = m.iter().filter(|(_, p)| p.name == pen).map(|(n, _)| n.clone()).collect(); v.sort(); v };
+        assert_eq!(at(&a, FIRE_GIANTS.name), ["H00", "H01", "H02"]);
+        assert_eq!(at(&a, farm::GIANTS.name)[..3], ["H03", "H04", "H05"], "the other 43+ Steels flick at the giants");
+        assert_eq!(at(&a, DRAGONS.name), ["H06", "H07", "H08"]);
+        assert!(a.iter().filter(|(n, _)| prayer(n) < 37).all(|(_, p)| p.min_prayer == 0), "under 37: no hunt");
+        let b = farm::assign_ranked(&refs, &PENS, &ok, &rank);
+        assert_eq!((at(&b, FIRE_GIANTS.name), at(&b, DRAGONS.name)), (at(&a, FIRE_GIANTS.name), at(&a, DRAGONS.name)));
+    }
+
     /// the flick controller's view of the two npcs: the dragons protect magic (the breath), the fire giants melee
     #[test]
     fn protect_styles() {
