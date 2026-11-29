@@ -256,6 +256,60 @@ class SetAside(unittest.TestCase):
         self.assertNotIn("Zed Cooper", [e["from"] for e in r3["issued"]])
 
 
+class TollPile(unittest.TestCase):
+    """the Quartermaster's toll pile (swarm tollpile.rs): its bars and ore are house stock it delivers direct"""
+    def bots(self, qm_bank, smiths=None):
+        bots = BOTS + [bot("Ada Smith", CH, "Quartermaster"), bot("Una Wright", CH, "Smith")]
+        for b in bots:
+            a = b["spec"]["account"]
+            if a == "Ada Smith": b["status"]["bank"] = qm_bank
+            elif a in (smiths or {}): b["status"]["bank"] = smiths[a]
+        return bots
+
+    def test_the_pile_goes_direct_to_the_architect(self):
+        ws = [work("blast-furnace", [asp(CH, "steel_bar", 9000)])]
+        bots = self.bots({"steel_bar": 7_500}, {"Una Wright": {"steel_bar": 300}, "Zed Cooper": {"steel_bar": 7_578}})
+        r = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}), {}, ITEMS, lv={})
+        self.assertEqual(r["consolidate"], [])
+        # the larger direct holder goes first, one entry per item in flight; the pile isn't working stock
+        self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Ada Smith", None, 7_500)])
+        bots = self.bots({"steel_bar": 2_000}, {"Una Wright": {"steel_bar": 300}, "Zed Cooper": {"steel_bar": 7_578}})
+        r = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}), {}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["items"][0]["n"], e["work"]) for e in r["deliver"]], [("Zed Cooper", 7_578 - st.SMITH_FLOOR["steel_bar"], "blast-furnace")])
+        self.assertEqual(r["reserve"], {"steel_bar": 5_878}, "the house's 9,878 over the 4,000 kept")
+        # the Quartermaster's smelting ore is never a giver
+        self.assertEqual(st.giveable({"account": "Ada Smith", "item": "coal", "n": 900, "src": "pack"}, {"Ada Smith": "Quartermaster"}, set()), 0)
+
+    def test_a_pile_entry_in_flight_is_not_dropped_as_working_stock(self):
+        ws = [work("blast-furnace", [asp(CH, "steel_bar", 9000)])]
+        bots = self.bots({"steel_bar": 7_500}, {"Zed Cooper": {"steel_bar": 4_000}})
+        r = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}), {}, ITEMS, lv={})
+        self.assertEqual([e["from"] for e in r["deliver"]], ["Ada Smith"])
+        r2 = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}, now=10_300), r, ITEMS, lv={})
+        self.assertEqual(r2["dropped"], []); self.assertEqual([e["tag"] for e in r2["issued"]], [r["deliver"][0]["tag"]])
+
+    def test_the_mithril_ore_reserve_yields_the_ore_the_bar_row_needs(self):
+        ws = [work("blast-furnace", [asp(CH, "mithril_ore", 2500, "stretch")]), work("abyss-essence-pouches", [asp(CH, "mithril_bar", 390)])]
+        bots = self.bots({"mithril_ore": 1_004, "mithril_bar": 100}, {"Una Wright": {"mithril_bar": 635}})
+        r = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}), {}, ITEMS, lv={})
+        # bars: 735 held against 500 kept + 390 owed = 155 to smelt, so 155 ore stay spendable
+        self.assertEqual(r["reserve"]["mithril_ore"], 1_004 - 155)
+        self.assertEqual(r["reserve"]["mithril_bar"], 235)
+        ore = [e for e in r["deliver"] if e["items"][0]["item"] == "mithril_ore"]
+        self.assertEqual([(e["from"], e["items"][0]["n"]) for e in ore], [("Ada Smith", 1_004 - 155)])
+        self.assertFalse([e for e in r["deliver"] if e["items"][0]["item"] == "mithril_bar"], "100 in the pile is under the 390 a trip is worth")
+        # bars made: nothing yields any more
+        bots = self.bots({"mithril_ore": 1_004, "mithril_bar": 390}, {"Una Wright": {"mithril_bar": 500}})
+        r = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}), {}, ITEMS, lv={})
+        self.assertEqual(r["reserve"]["mithril_ore"], 1_004)
+        self.assertIn(("Ada Smith", 390), [(e["from"], e["items"][0]["n"]) for e in r["deliver"] if e["items"][0]["item"] == "mithril_bar"])
+
+    def test_the_first_runite_ore_is_the_keystone(self):
+        ws = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")]), work("blast-furnace", [asp(CH, "runite_bar", 1, "keystone")])]
+        r = st.plan_house(CH, ctx(ws, self.bots({"runite_ore": 1}), {"swarm": state()}), {}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["items"][0]["item"], e["items"][0]["n"], e["work"]) for e in r["deliver"]], [("Ada Smith", "runite_ore", 1, "castle-wars")])
+
+
 class Control(unittest.TestCase):
     def test_merge_keeps_other_entries_and_releases_old_reserves(self):
         rec = {"issued": [{"from": "Edda Reeve", "items": [{"item": "steel_bar", "n": 5}], "tag": "stw-falador-charter-00009", "pod": "swarm", "at": 0, "base": 0}],

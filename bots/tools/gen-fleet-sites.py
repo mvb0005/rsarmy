@@ -240,12 +240,37 @@ DWARF_MINE = (2960, 9780, 3080, 9900)
 def in_wild(x, z): return 2944 <= x < 3392 and 3520 <= z < 6400
 def ok_wild(x, z):
     return in_wild(x, z) and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER)
+# Mithril in the Wilderness (W3 charter smithing, 2026-11-28: the mithril ore toll; user: the Wilderness is first-class, deaths are
+# OK): the pirates' hideout rocks pass the rules above. The 19 rocks of the hobgoblin mine sit inside the Iron Oath's hobgoblin pen
+# (farm.rs HOBGOBLINS zone), where six Steels camp and kill the hobgoblins, so DANGER and the TREE_RISK cap are waived there (webwalk
+# risk 161-291 from the Quartermaster, under the walk's MAX_RISK 330). Capped at PEN_CAP Diggers until a live run shows they mine
+# rather than flee (a Digger leaves any npc that hits it: events.rs flee_attackers).
+PEN_ZONES = [(3064, 3734, 3116, 3782)]
+PEN_CAP = 6
+MAX_RISK = 330
+def in_pen(x, z): return any(x0 <= x <= x1 and z0 <= z <= z1 for x0, z0, x1, z1 in PEN_ZONES)
+def pen_ok(x, z):
+    risk = ww_risk((x, z), 99)
+    return in_pen(x, z) and risk is not None and risk <= MAX_RISK
+# Mining training (W3, 2026-11-28; swarm minetrain.rs): the runite rocks need Mining 85, the Charter's best was 77 at ~3k xp/h on
+# the guild coal (one Digger per rock, banked). Each training site is a 3-4 rock iron spot that one Digger works rock to rock as each
+# respawns (no home rock), the ore dropped (iron: 132k notes in stock): ~25k xp/h with a rune pickaxe. The rocks leave the ore
+# sites. Varrock east's are in a giant rat's reach (level 3), all of them, so task::gather works them anyway. The Fight Arena's two
+# are the hub's (two boat fares away from the east).
+TRAIN = [  # (name, rocks, centre, min): the best Digger takes the 77 site first (fleet.rs best_site band)
+    ('train_iron_varrock_east', [(3285, 3368), (3285, 3369), (3286, 3369)], (3286, 3368), 77),
+    ('train_iron_fight_arena_north', [(2625, 3150), (2625, 3151), (2626, 3149), (2626, 3150)], (2626, 3151), 76),
+    ('train_iron_fight_arena_south', [(2627, 3142), (2628, 3140), (2628, 3141)], (2627, 3141), 76),
+]
+TRAIN_ROCKS = {p for _, rocks, _, _ in TRAIN for p in rocks}
 def ore_sites(ore, partial=False, wild=False):
     t = MINING[ore]
     at = {p: ids['loc'][n] for n in t['rocks'] for p in locs.get(ids['loc'][n], [])}
+    at = {p: i for p, i in at.items() if p not in TRAIN_ROCKS}
+    pen = ore == 'mithril'
     # coal/mithril: a safe rock stays if its neighbour isn't; underground rocks only by the rules above
     near_bank = lambda x, z: any(max(abs(b[1] - x), abs(b[2] - (z - UNDER))) <= 120 for b in IRON_BOOTHS)
-    is_wild = lambda x, z: wild and ok_wild(x, z) and ww_ok((x, z), 99)
+    is_wild = lambda x, z: wild and ((ok_wild(x, z) and ww_ok((x, z), 99)) or (pen and pen_ok(x, z)))
     if partial: at = {p: i for p, i in at.items() if ((ok_under(*p) and near_bank(*p) and ww_ok(p, 99)) if p[1] >= UNDER else (ok_tile(*p) or is_wild(*p)))}
     left = set(at)
     while left:
@@ -265,8 +290,9 @@ def ore_sites(ore, partial=False, wild=False):
         # a bank within 100 tiles of the Quartermaster: notes every 2 loads (5 loads of coal at the guild is ~75 min a Digger)
         near_qm = max(abs(b[1] - QM_SPOT[0]), abs(b[2] - QM_SPOT[1])) <= 100
         # (an underground site is named after its bank above: the guild's centre is nearest Falador's park label)
-        site = {'name': ore + '_' + slug(place(b[1], b[2]) + ' underground' if under else place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
-                'cap': len(grp), 'skill': 'mine', 'min': entry_level(c, t['lvl']) if under else t['lvl'], 'haul_bank': list(b),  # one Digger per rock (fleet.rs home_rank)
+        penned = wild_grp and all(in_pen(x, z) for x, z in grp)
+        site = {'name': ore + '_' + slug(place(b[1], b[2]) + ' underground' if under else ('hobgoblin mine' if penned else place(*c))), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
+                'cap': min(len(grp), PEN_CAP) if penned else len(grp), 'skill': 'mine', 'min': entry_level(c, t['lvl']) if under else t['lvl'], 'haul_bank': list(b),  # one Digger per rock (fleet.rs home_rank)
                 'ore': obj_ids[t['out']], 'cert': obj_ids['cert_' + t['out']],
                 # a Digger sits on its own rock and gets one ore per respawn (mine.dbrow rock_respawnrate ticks, 0.6 s each): bank
                 # at the ore count it has after ~25 min (a full pack at iron's 20 ticks; 15 coal at 100, 5 mithril at 400) and
@@ -278,8 +304,26 @@ def ore_sites(ore, partial=False, wild=False):
         # shopkeeper (khazardshop stock 1 = bronze pickaxe), coins from the hub bank
         if c[0] < 2800 and ore != 'iron': continue  # the hub's couriers and smelters take iron only
         if c[0] < 2800: site.update({'hub': 'ardougne', 'shop': [555, 0, 2641, 3171], 'bank': list(b)})
+        # (the hobgoblin mine's rocks are two groups: a second site of one name gets its side)
+        if any(s['name'] == site['name'] for s in sites):
+            site['name'] += '_east' if c[0] > next(s for s in sites if s['name'] == site['name'])['center'][0] else '_west'
         sites.append(site)
-for ore in ('iron', 'coal', 'mithril', 'adamantite'): ore_sites(ore, partial=ore != 'iron', wild=ore == 'adamantite')
+for ore in ('iron', 'coal', 'mithril', 'adamantite'): ore_sites(ore, partial=ore != 'iron', wild=ore in ('mithril', 'adamantite'))
+iron_at = {p: ids['loc'][n] for n in MINING['iron']['rocks'] for p in locs.get(ids['loc'][n], [])}
+for name, rocks, centre, lvl in TRAIN:
+    assert all(p in iron_at for p in rocks), f'{name}: not all iron rocks: {rocks}'
+    sites.append({'name': name, 'kind': 'mine', 'center': list(centre), 'locs': [[iron_at[p], p[0], p[1]] for p in rocks], 'cap': 1, 'skill': 'mine',
+                  'min': lvl, 'train': True})
+# The runite keystone (W3, 2026-11-28; minetrain.rs): the Wilderness runite rocks (level 46, east of the lava maze). Mining 85; one
+# Digger, dealt by its level band while the house holds fewer than 2 runite ore. Every ore is banked at once (flush 1: a rock respawns
+# in 2400 ticks scaled by the player count) and carried to the Quartermaster (haul 1), like the Wilderness adamantite. One rock is in
+# a deadly red spider's reach; task::gather works the calm one. (mine.dbrow's runite table runs on into the blurite and gem rows, so
+# the rocks are named here.)
+RUNE_ROCKS = sorted(p for n in ('runiterock1', 'runiterock2') for p in locs.get(ids['loc'][n], []) if in_wild(*p))
+assert RUNE_ROCKS, 'no runite rocks in the Wilderness'
+rune_at = {p: ids['loc'][n] for n in ('runiterock1', 'runiterock2') for p in locs.get(ids['loc'][n], [])}
+sites.append({'name': 'runite_wilderness', 'kind': 'mine', 'center': [3061, 3883], 'locs': [[rune_at[p], p[0], p[1]] for p in RUNE_ROCKS], 'cap': 1,
+              'skill': 'mine', 'min': 85, 'haul_bank': list(FAL_W_BOOTH), 'ore': obj_ids['runite_ore'], 'cert': obj_ids['cert_runite_ore'], 'flush': 1, 'haul': 1})
 # furnace recipes (skill_smithing/configs/smelting/smelting.struct): the bars the smelters make from the Quartermaster's
 # stock. `ore` x `n` plus `sec` x `sec_n` (coal) per bar; with 2+ coal in the pack an iron ore smelts to steel (smelting.rs2)
 def smelting_recipes():
@@ -298,7 +342,7 @@ def smelting_recipes():
     return out
 recipes = smelting_recipes()
 # the note stacks the Quartermaster trades (fleet.rs qm_trades): every mined ore's noted obj, in this order
-trades = [{'name': o, 'ore': obj_ids[MINING[o]['out']], 'cert': obj_ids['cert_' + MINING[o]['out']]} for o in ('clay', 'copper', 'iron', 'coal', 'mithril', 'adamantite')]
+trades = [{'name': o, 'ore': obj_ids[MINING[o]['out']], 'cert': obj_ids['cert_' + MINING[o]['out']]} for o in ('clay', 'copper', 'iron', 'coal', 'mithril', 'adamantite', 'runite')]
 # fishing (small net: shrimp 10 xp, anchovies 40 xp at 15). Draynor's 327 spot at 3086,3229 is next to the young dark
 # wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
 # Catherby (320) is off: every walking way in crosses White Wolf Mountain (aggressive wolves). 2026-11-17: ~100 of 81

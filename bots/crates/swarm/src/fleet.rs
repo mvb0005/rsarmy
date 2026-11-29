@@ -234,7 +234,9 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     /// a fishing site that hands its catch to another site's desk (the harpoon spots use the guild's Cooks)
     #[serde(default)] pub desk: Option<String>,
     /// a fixed number of Cooks for this site's desk (0 = the Rimmington desk's own scaling, scale_cooks)
-    #[serde(default)] pub cooks: usize }
+    #[serde(default)] pub cooks: usize,
+    /// a Mining training site (minetrain.rs, gen-fleet-sites.py TRAIN): one Digger works every rock, the ore dropped, under Mining 85
+    #[serde(default)] pub train: bool }
 
 impl Site {
     /// raw fish the desk takes in
@@ -441,7 +443,7 @@ fn holds(s: &Shared, name: &str, obj: u16) -> bool { s.live.get(name).is_some_an
 /// a site this bot may be dealt: level, reachable (and the fares), and the tier's tool in its pack
 fn can_deal(s: &Shared, name: &str, x: &Site, freed: bool) -> bool {
     s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name) && (can_cross_to(s, name, x) || (freed && x.ore.is_some()))
-        && x.tool.is_none_or(|t| holds(s, name, t))
+        && x.tool.is_none_or(|t| holds(s, name, t)) && crate::minetrain::deal_ok(s, name, x)
 }
 fn best_site(s: &Shared, name: &str) -> Option<Site> {
     // Diggers are dealt by ore demand: the ore the stock is shortest of first (ore_deficit)
@@ -454,7 +456,8 @@ fn best_site(s: &Shared, name: &str) -> Option<Site> {
             let l = site_load(s, &x.name, name);
             // (the ore sites share iron's band for a Digger: the stock decides among them, by how short each ore is)
             let ore = x.ore.filter(|_| digger);
-            let band = if ore.is_some() { x.min.min(15) } else { x.min };
+            // (the runite rocks are no mix ore: dealt by their level, minetrain.rs)
+            let band = if ore.is_some() && !crate::minetrain::keystone_site(x) { x.min.min(15) } else { x.min };
             let d = ore.and_then(|o| gap.get(&o)).copied().unwrap_or(0);
             (l >= x.cap, std::cmp::Reverse(band), std::cmp::Reverse(d), l * 1000 / x.cap.max(1), x.name.clone())
         })
@@ -490,7 +493,9 @@ fn ore_shares(need: &HashMap<u16, u32>, stock_of_ore: &dyn Fn(u16) -> u32) -> Ha
 /// per ore obj: Diggers the stock wants there, less the Diggers there now (not counting `except`); positive = short.
 /// Scaled x100 for an integer sort key. Only ores some site mines.
 fn ore_gaps(s: &Shared, except: &str) -> HashMap<u16, i64> {
-    let shares = ore_shares(&ore_need(&sites().recipes), &|o| cert_of(o).map_or(0, |c| s.fleet.stock_of(c)));
+    // (ore the house owes the Architect is no stock to the smelters, and weighs more while owed: minetrain.rs toll_need)
+    let need = crate::minetrain::toll_need(&ore_need(&sites().recipes), &crate::toll::reserve);
+    let shares = ore_shares(&need, &|o| crate::toll::spendable(cert_of(o).map_or(0, |c| s.fleet.stock_of(c)), crate::toll::reserve(o)));
     let mut here: HashMap<u16, i64> = HashMap::new();
     let mut total = 0i64;
     for m in s.roster.iter().filter(|m| m.job == Job::Digger && !m.retired && m.name != except) {
@@ -712,14 +717,16 @@ fn rebalance(s: &mut Shared) {
         if b.name == cur || site_load(s, &b.name, &name) >= b.cap { continue; }
         let over = site_load(s, &cur, "") > c.cap;
         // (woodcutters move up a band by Fletching instead: fletch_swaps)
-        let both_ore = c.ore.is_some() && b.ore.is_some();
+        let both_ore = c.ore.is_some() && b.ore.is_some() && !crate::minetrain::keystone_site(&b);
         let promoted = b.min > c.min && b.skill == c.skill && c.skill != "wc" && !both_ore;
         // a Digger over its ore's share moves to an ore the stock is short of (ore_gaps). Hub Diggers moved too once their ore is in
         // surplus (slice 2, 2026-11-25: the hub's 22 iron Diggers mined iron the Quartermaster held 52 h of while coal gated steel); the
         // trip east takes two boat fares they earn by pickpocketing at Yanille first (Sol Cooper at 8 hp, 2026-11-22)
         let ore_move = if both_ore { ore_move(s, &name, &c, &b) } else { None };
         let shifted = ore_move.is_some();
-        if !(over || promoted || shifted) { continue; }
+        // a site it may no longer be dealt (trained to 85 on a training site; the runite rocks with the keystone ore on hand)
+        let stale = !crate::minetrain::deal_ok(s, &name, &c);
+        if !(over || promoted || shifted || stale) { continue; }
         // the bronze smiths live on this mine's dropped copper/tin: keep 10 Diggers here until every smith has 15
         let smithy_mine = sites().smithy.as_ref().is_some_and(|sm| sm.mine == cur);
         let smiths_learning = s.roster.iter().any(|m| m.job == Job::Smith && !m.retired && s.fleet.stats.get(&m.name).is_none_or(|x| x.0[5] < 15));
@@ -859,6 +866,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "carriers": carriers,
         "armour_flow": armour_flow,
         "stock": crate::stock::status(s),
+        "toll_pile": crate::tollpile::status(s),
         "fletching": fletch_status(s),
         "gather_food": { "fed": fed, "online": gatherers.len(), "trips": food_trips() },
         "carriers_target": f.carriers,
@@ -1318,7 +1326,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 Job::Fisher => Source::Spot { ntype: site.npc.unwrap_or(0), at: site.spots.iter().map(|p| (p[0], p[1])).collect(), op: site.op },
                 _ => {
                     // one Digger per rock (user, 2026-11-17: "one bot per ore, that will save a ton of running around")
-                    let home = if m.job == Job::Digger { home_rank(&sh.lock(), &site.name, &m.name).map(|(rank, count)| Home { rank, count }) } else { None };
+                    // (a training site: every rock as it respawns, minetrain.rs)
+                    let home = if crate::minetrain::home_rock(&site, m.job) { home_rank(&sh.lock(), &site.name, &m.name).map(|(rank, count)| Home { rank, count }) } else { None };
                     Source::Locs { locs: keys(&site.locs), per: site.cap.div_ceil(site.locs.len().max(1)).max(1), home }
                 }
             };
@@ -1543,6 +1552,8 @@ fn wants_desk(m: &Member, w: &World) -> bool {
         Job::Digger => has_notes(w) || in_trade(w),
         // (and the stock notes a courier brings the Quartermaster's bank, stock.rs)
         Job::Carrier => has_notes(w) || crate::stock::has_certs(w) || in_trade(w),
+        // (a furnace Smith's bar notes for the toll pile, tollpile.rs)
+        Job::Smith => crate::tollpile::handing(&m.name, w, in_trade(w)),
         _ => false,
     }
 }
@@ -1627,6 +1638,8 @@ fn smith_plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<
     if w.level(STAT_SMITHING) >= 15 {
         if let Some(v) = carry_plan(m, w, rt, sh) { return Some(v); }
         if let Some(v) = keeper_plan(m, w, rt, sh) { return Some(v); }
+        // the furnace output above the anvils' needs, into the Quartermaster's toll pile (tollpile.rs)
+        if let Some(v) = crate::tollpile::plan(m, w, rt, sh) { return Some(v); }
         return iron_plan(m, w, rt, sh);
     }
     let sm = sites().smithy.as_ref()?;
@@ -2316,6 +2329,8 @@ fn qm_notes_held(w: &World) -> crate::desk::Load {
 }
 /// the notes a Digger or carrier holds (the owner's load at qm_in, from its live inventory)
 fn qm_in_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crate::desk::Load> {
+    // a furnace Smith's toll-pile hand-in (tollpile.rs): the count it agreed
+    if let Some(v) = crate::tollpile::qm_in_load(s, partner) { return Some(v); }
     if !s.roster.iter().any(|m| m.name == partner && matches!(m.job, Job::Digger | Job::Carrier)) { return None; }
     let l = s.live.get(partner)?;
     let v: crate::desk::Load = qm_trades().into_iter().filter(|c| l.inv.iter().any(|(o, n)| *o == *c && *n > 0)).map(|c| (c, 0)).chain(crate::stock::qm_load(s, partner)).collect();
@@ -2388,6 +2403,9 @@ fn bar_counts(s: &Shared) -> HashMap<u16, u32> {
     for m in s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired) {
         for b in BARS { *v.entry(b).or_default() += bars_of(s, &m.name, b) + s.fleet.bar_bank.get(&m.name).and_then(|x| x.get(&b)).copied().unwrap_or(0); }
     }
+    // and the Quartermaster's toll pile (tollpile.rs): bars the fleet holds, out of the anvils' reach. Counted, the xp and book gates
+    // (made over XP_RESERVE + the reserve) see the reserve covered by the pile and never stall the book for bars moved into it
+    for b in BARS { *v.entry(b).or_default() += crate::tollpile::held(s, b); }
     v
 }
 /// bars the furnace Smiths hold and bank (armour_flow `smelted`: bars a Carrier brought an anvil Smith are not smelted again)
@@ -3160,7 +3178,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // a smelter with nothing to smelt, at the Quartermaster while it has notes to give: the iron desk (swarm::desk)
     if m.job == Job::Smith {
         let spec = qm_iron_desk();
-        let wants = smelter_needs_ore(w) && w.dist(spec.at.0, spec.at.1) <= spec.radius && (in_trade(w) || qm_smelt_load(&sh.lock(), w.level(STAT_SMITHING), if w.bank_seen { w.bank.count(IRON_BAR) } else { 0 }).is_some());
+        // (a toll-pile hand-in is due or under way: the plan withdraws the bars first, tollpile.rs)
+        let pile = crate::tollpile::busy(name) || { let s = sh.lock(); crate::tollpile::due(&s, &m, w) };
+        let wants = !pile && smelter_needs_ore(w) && w.dist(spec.at.0, spec.at.1) <= spec.radius && (in_trade(w) || qm_smelt_load(&sh.lock(), w.level(STAT_SMITHING), if w.bank_seen { w.bank.count(IRON_BAR) } else { 0 }).is_some());
         if wants && !exec.busy() { at_desk = true; }
         else if !wants && !in_trade(w) && crate::desk::in_line(sh, &spec, name) { crate::desk::leave(sh, &spec, name); }
     }
@@ -3444,7 +3464,12 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     else if book_give { crate::supply::deliver_serve(name, w, out, exec, sh, &mut ss.give); }
     else if m.job == Job::Smith && at_desk {
         let qm = sh.lock().roster.iter().find(|x| x.job == Job::Quartermaster && !x.retired).map(|x| x.name.clone());
-        if let Some(qm) = qm { crate::desk::partner_tick(name, &qm, &qm_iron_desk(), &vec![], w, out, sh, &mut ss.dctl); }
+        // (a toll-pile hand-in goes in at qm_in, tollpile.rs; else the smelter's ore comes out at qm_iron)
+        let pile = crate::tollpile::load(name);
+        if let Some(qm) = qm {
+            if crate::tollpile::handing(name, w, in_trade(w)) && !pile.is_empty() { crate::desk::partner_tick(name, &qm, &qm_in_desk(), &pile, w, out, sh, &mut ss.dctl); }
+            else { crate::desk::partner_tick(name, &qm, &qm_iron_desk(), &vec![], w, out, sh, &mut ss.dctl); }
+        }
     }
     else if let (Some((d, _, None)), true) = (&pantry_role, at_desk) { crate::pantry::owner_tick(name, d, w, out, exec, sh, &mut ss.dctl); }
     else if let (Some((d, owner, Some(buy))), true) = (&pantry_role, at_desk) { crate::pantry::partner_tick(name, d, owner, *buy, w, out, sh, &mut ss.dctl); }
