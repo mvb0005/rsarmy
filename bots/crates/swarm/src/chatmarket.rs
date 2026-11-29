@@ -281,7 +281,7 @@ pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mu
 
 // ---------------------------------------------------------------- the private-message meet
 /// the banks a meet can be at: fleet::BANKS, named for chat (WordPack-safe: lower case, spaces)
-pub const BANK_NAMES: [&str; 8] = ["falador west", "falador east", "draynor", "edgeville", "varrock west", "varrock east", "ardougne", "yanille"];
+pub const BANK_NAMES: [&str; 9] = ["falador west", "falador east", "draynor", "edgeville", "varrock west", "varrock east", "ardougne", "yanille", "seers"];
 pub fn bank_booth(i: usize) -> (u16, i32, i32) { crate::fleet::BANKS[i] }
 pub fn bank_index(name: &str) -> Option<usize> { BANK_NAMES.iter().position(|b| b.eq_ignore_ascii_case(name.trim())) }
 /// on the surface map: a dungeon tile (z ≥ 6400) sits 6400 north of the ground above it

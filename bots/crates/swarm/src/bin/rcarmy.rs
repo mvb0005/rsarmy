@@ -1119,6 +1119,13 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "cutlers": the knife collector(s) on the Varrock spawn (fletching, user 2026-11-20)
     let fcu = f["cutlers"].as_u64().unwrap_or(1) as usize;
     if fcu != s.fleet.cutlers { s.event(format!("control: fleet cutlers {fcu}")); s.fleet.cutlers = fcu; }
+    // "crews": the toll wood tiers' crews by site ({"trees_maple": 6, ...}; a site's own `crew` when absent: wood.rs), and
+    // "bows": the strung bows the Bowyer keeps banked ({"yew_longbow": 1, "magic_longbow": 1} when absent)
+    let num = |k: &str| -> std::collections::HashMap<String, u64> { f[k].as_object().map(|o| o.iter().filter_map(|(k, v)| v.as_u64().map(|n| (k.clone(), n))).collect()).unwrap_or_default() };
+    let crews: std::collections::HashMap<String, usize> = num("crews").into_iter().map(|(k, n)| (k, n as usize)).collect();
+    if crews != s.fleet.crews { s.event(format!("control: fleet crews {crews:?}")); s.fleet.crews = crews; }
+    let bows: std::collections::HashMap<String, u32> = num("bows").into_iter().map(|(k, n)| (k, n as u32)).collect();
+    if bows != s.fleet.bows { s.event(format!("control: fleet bows {bows:?}")); s.fleet.bows = bows; }
     if (fc, fm) != (s.fleet.cooks, s.fleet.cooks_max) { s.event(format!("control: fleet cooks {fc}..{fm}")); s.fleet.cooks = fc; s.fleet.cooks_max = fm; }
     // "mode": "wood" (woodcutters and the Cutler only) | "nowood" (everything else) | absent (all): fleet.rs FleetMode
     let fmo = swarm::fleet::FleetMode::parse(f["mode"].as_str().unwrap_or("all"));

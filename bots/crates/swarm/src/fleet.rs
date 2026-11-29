@@ -234,7 +234,12 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     /// a fishing site that hands its catch to another site's desk (the harpoon spots use the guild's Cooks)
     #[serde(default)] pub desk: Option<String>,
     /// a fixed number of Cooks for this site's desk (0 = the Rimmington desk's own scaling, scale_cooks)
-    #[serde(default)] pub cooks: usize }
+    #[serde(default)] pub cooks: usize,
+    /// a toll wood tier (gen-fleet-sites.py, wood.rs): the log its trees give, its default crew (crewed, never dealt by
+    /// best_site; control fleet.crews overrides), whether a full load is banked (never dropped), and whether the crew fletches
+    /// the logs first (the yews: unstrung longbows for the Fletching climb, banked)
+    #[serde(default)] pub log: Option<u16>, #[serde(default)] pub crew: Option<usize>,
+    #[serde(default)] pub bank_load: bool, #[serde(default)] pub fletch: bool }
 
 impl Site {
     /// raw fish the desk takes in
@@ -355,6 +360,10 @@ pub struct FleetState {
     pub knife_claims: HashMap<String, Instant>,
     /// which bot works which tree/rock (swarm::claims): task::gather skips a full one
     pub claims: crate::claims::Claims,
+    /// the crewed wood tiers' targets by site name (control "fleet.crews"; a site's own `crew` when absent): wood.rs crews
+    pub crews: HashMap<String, usize>,
+    /// the strung bows the Bowyer keeps banked (control "fleet.bows", by item name; 1 each when absent): wood.rs bow_target
+    pub bows: HashMap<String, u32>,
 }
 /// Names: "<Given> <Trade>" (≤ 12 chars), a separate family from the RC army's mineral founders.
 const TRADES: [&str; 24] = ["Smith", "Cooper", "Miller", "Baker", "Mason", "Carter", "Fisher", "Turner", "Tanner", "Potter", "Weaver",
@@ -374,10 +383,10 @@ pub fn names() -> Vec<String> {
 // (the lobster courier is a Carrier outside the carriers target: courier.rs lobster)
 fn count(s: &Shared, j: Job) -> usize { s.roster.iter().filter(|m| m.job == j && !m.retired && !crate::courier::special(m)).count() }
 fn fleet_size(s: &Shared) -> usize { s.roster.iter().filter(|m| m.job.is_fleet() && !m.retired).count() }
-fn member_mut<'a>(s: &'a mut Shared, name: &str) -> Option<&'a mut Member> { s.roster.iter_mut().find(|m| m.name == name) }
+pub(crate) fn member_mut<'a>(s: &'a mut Shared, name: &str) -> Option<&'a mut Member> { s.roster.iter_mut().find(|m| m.name == name) }
 
 /// Deal a woodcut/mine/fish site: least loaded relative to its cap (over cap when every site is full).
-fn skill_level(s: &Shared, name: &str, skill: &str) -> u8 {
+pub(crate) fn skill_level(s: &Shared, name: &str, skill: &str) -> u8 {
     let l = s.fleet.stats.get(name).map(|x| x.0).unwrap_or([1; 6]);
     match skill { "wc" => l[0], "fish" => l[1], "mine" => l[2], "cook" => l[3], "thieve" => l[4], "smith" => l[5], _ => 1 }
 }
@@ -395,7 +404,7 @@ const WOLF_X: i32 = 2970;
 /// False when `site` is across White Wolf Mountain from the bot and it can't pay the boats (2*BOAT_FARE+10 coins): its walk
 /// crosses the mountain, which a fragile bot has no safe path over (Wyn Carter, 2026-11-22: "exposed 333 > 330", dealt
 /// the hub's sites over and over). The side comes from the site's centre; an offline bot (no position) is unconstrained.
-fn can_cross_to(s: &Shared, name: &str, site: &Site) -> bool {
+pub(crate) fn can_cross_to(s: &Shared, name: &str, site: &Site) -> bool {
     let Some(l) = s.live.get(name) else { return true };
     let Some(p) = l.pos else { return true };
     if p.1 >= 6400 { return true }
@@ -440,7 +449,7 @@ fn gate_mountain(w: &World, rt: &Routes, p: Vec<Action>) -> Vec<Action> {
 fn holds(s: &Shared, name: &str, obj: u16) -> bool { s.live.get(name).is_some_and(|l| l.online && l.inv.iter().any(|(o, n)| *o == obj && *n > 0)) }
 /// a site this bot may be dealt: level, reachable (and the fares), and the tier's tool in its pack
 fn can_deal(s: &Shared, name: &str, x: &Site, freed: bool) -> bool {
-    s.fleet.mode.deals(&x.kind) && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name) && (can_cross_to(s, name, x) || (freed && x.ore.is_some()))
+    s.fleet.mode.deals(&x.kind) && x.crew.is_none() && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name) && (can_cross_to(s, name, x) || (freed && x.ore.is_some()))
         && x.tool.is_none_or(|t| holds(s, name, t))
 }
 fn best_site(s: &Shared, name: &str) -> Option<Site> {
@@ -634,6 +643,8 @@ fn rebalance(s: &mut Shared) {
             s.event(format!("{n}: cutler over target ({}) → site work", s.fleet.cutlers)); assign_job(s, &n); moves += 1;
         }
         fletch_swaps(s, &mut moves);
+        // the toll wood tiers (maples, yews, magic trees): crewed to their targets, never dealt (wood.rs)
+        crate::wood::crews(s, &mut moves);
     }
     assign_smith_roles(s);
     // everything else: carriers, smiths, cooks (never in the wood process: its roster file
@@ -860,6 +871,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "armour_flow": armour_flow,
         "stock": crate::stock::status(s),
         "fletching": fletch_status(s),
+        "wood": crate::wood::status(s),
         "gather_food": { "fed": fed, "online": gatherers.len(), "trips": food_trips() },
         "carriers_target": f.carriers,
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_carry": f.bar_carry.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
@@ -872,7 +884,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
 }
 
 // ---------------------------------------------------------------- planning
-type Routes = HashMap<String, Route>;
+pub(crate) type Routes = HashMap<String, Route>;
 
 /// distance to a route: its waypoints and its start tile (the first waypoint can be a whole 40-tile leg away)
 fn near_route(rt: &Routes, name: &str, w: &World) -> Option<i32> {
@@ -964,8 +976,8 @@ const RISKY_TRIP: i32 = 120;
 /// F2P-side banks the fleet can reach (booths from the maps; Al Kharid is behind the toll gate)
 /// plus the western hub's two (Ardougne south, Yanille): a Thief or Digger stranded west of White Wolf Mountain with
 /// loot to bank held "no route toward a bank" (every east bank is exposed 332 > 330 from there, 2026-11-22: Finn Thatch)
-pub(crate) const BANKS: [(u16, i32, i32); 8] = [(2213, 2947, 3367), (2213, 3011, 3354), (2213, 3091, 3243), (2213, 3095, 3489), (2213, 3186, 3436), (2213, 3252, 3419),
-    (2213, 2656, 3283), (2213, 2614, 3094)];
+pub(crate) const BANKS: [(u16, i32, i32); 9] = [(2213, 2947, 3367), (2213, 3011, 3354), (2213, 3091, 3243), (2213, 3095, 3489), (2213, 3186, 3436), (2213, 3252, 3419),
+    (2213, 2656, 3283), (2213, 2614, 3094), (2213, 2724, 3494)];
 
 thread_local! {
     /// set by `plan` for a member sworn to the Unbanked's oath (oath.rs): no plan of its banks
@@ -1005,7 +1017,7 @@ fn cands(to: &str, from: &[&str]) -> Vec<String> { from.iter().map(|f| format!("
 fn to_qm(rt: &Routes, w: &World) -> Option<Vec<Action>> { go(rt, w, sites().qm(), &cands("qm", &["spawn", "doric", "rim", "tower"]), 3) }
 
 /// deposit everything but the tools/coins, one op per item kind
-fn deposit_junk(w: &World) -> Vec<BankOp> {
+pub(crate) fn deposit_junk(w: &World) -> Vec<BankOp> {
     let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !KEEP.contains(o)).collect();
     v.sort(); v.dedup();
     v.into_iter().map(BankOp::DepositAll).collect()
@@ -1242,6 +1254,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 if w.inv.count(ARROW_SHAFT) >= SHAFT_BANK {
                     match nearest_bank(rt, w) { Some(Ok(b)) => return vec![Action::BankOps { booth: b, ops: vec![BankOp::DepositAll(ARROW_SHAFT)], timeout: 60 }], Some(Err(trip)) => return trip, None => {} }
                 }
+                // a toll tier (maples, yews, magic trees; wood.rs): the Bowyer's work, the load to the bank, the boats west
+                if let Some(v) = crate::wood::toll_step(m, w, rt, rot, &site, sh) { return v; }
             }
             // a better pickaxe (user, 2026-11-17; the book's tool order, 2026-11-22): a Digger whose level allows one buys it from
             // Nurmof (every site: the western hub's Diggers had kept bronze, travel goes by web walking now)
@@ -1313,7 +1327,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // two pieces of food against poison, once (kept, eaten only on a poison)
             if GATHER_FETCH { if let Some(v) = food_trip(&m.name, w, rt, sh) { return v; } }
             // a full pack: a woodcutter fletches the load first (shafts stack; bows are dropped on the next full pack)
-            let process = if m.job == Job::Woodcutter { fletch_action(w) } else { None };
+            let process = if m.job == Job::Woodcutter { fletch_action(w, &site) } else { None };
             let source = match m.job {
                 Job::Fisher => Source::Spot { ntype: site.npc.unwrap_or(0), at: site.spots.iter().map(|p| (p[0], p[1])).collect(), op: site.op },
                 _ => {
@@ -1322,7 +1336,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                     Source::Locs { locs: keys(&site.locs), per: site.cap.div_ceil(site.locs.len().max(1)).max(1), home }
                 }
             };
-            let g = Gather { task: match m.job { Job::Woodcutter => "wc", Job::Fisher => "fish", _ => "mine" }, source, full: Full::Drop { keep: KEEP.to_vec(), process } };
+            // (a toll tier's load is banked by wood::toll_step, never dropped)
+            let full = if site.bank_load { Full::Caller } else { Full::Drop { keep: KEEP.to_vec(), process } };
+            let g = Gather { task: match m.job { Job::Woodcutter => "wc", Job::Fisher => "fish", _ => "mine" }, source, full };
             if w.free_slots() == 0 { return run_gather(&g, &m.name, w, rot, sh); }
             // fishers arrive within 10 (the spots are in the water: "walk near center" timed out a few tiles short)
             let arrive = if m.job == Job::Fisher { 10 } else { 3 };
@@ -1515,10 +1531,10 @@ fn under_level(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> b
     moved
 }
 
-fn keys(locs: &[[i32; 3]]) -> Vec<crate::claims::Key> { locs.iter().map(|l| (l[0] as u16, l[1], l[2])).collect() }
+pub(crate) fn keys(locs: &[[i32; 3]]) -> Vec<crate::claims::Key> { locs.iter().map(|l| (l[0] as u16, l[1], l[2])).collect() }
 
 /// One step of the gather loop (task::gather) for `who`, with the fleet's claims table
-fn run_gather(g: &Gather, who: &str, w: &World, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
+pub(crate) fn run_gather(g: &Gather, who: &str, w: &World, rot: &mut Rot, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
     let mut s = sh.lock();
     gather::step(g, who, w, &mut rot.gather, &mut s.fleet.claims)
 }
@@ -1692,22 +1708,32 @@ fn smith_ui(name: &str, w: &World, out: &mut Out, last: &mut Option<Instant>) {
 // crew: a crew member moves up to the oaks only when an oak cutter with less Fletching takes its place (fletch_swaps), so
 // the crew levels in turn and the normal trees always make shafts. Knives come from the Cutler's desk on the Varrock spawn.
 
-/// a woodcut site's tree tier by its Woodcutting gate: 0 normal trees, 1 oaks, 2 willows
-pub fn wc_tier(site: &Site) -> usize { match site.min { 0..=14 => 0, 15..=29 => 1, _ => 2 } }
-/// Fletching each tier's logs need (shafts from 1; an oak shortbow at 20, a willow shortbow at 35) and the Woodcutting
-/// each tier's trees need
-pub const FLETCH_AT: [u8; 3] = [1, 20, 35];
-pub const WC_AT: [u8; 3] = [1, 15, 30];
+/// The woodcutting tiers, one row a log (trees.dbrow levelrequired; cut_logs.dbrow fletch_bow_table: the shortbow and longbow
+/// levels; normal logs make 15 arrow shafts from Fletching 1). The dealt tiers are the first three (normal, oak, willow: the
+/// fletching cutover, fletch_swaps); maple, yew and magic are the crewed toll tiers (wood.rs).
+pub struct Tier { pub name: &'static str, pub log: u16, pub wc: u8, pub short: u8, pub long: u8 }
+impl Tier {
+    /// the Fletching the tier's logs first make something at
+    pub fn fletch_min(&self) -> u8 { if self.log == LOGS { 1 } else { self.short } }
+}
+pub const TIERS: [Tier; 6] = [
+    Tier { name: "normal", log: LOGS, wc: 1, short: 5, long: 10 },
+    Tier { name: "oak", log: OAK_LOGS, wc: 15, short: 20, long: 25 },
+    Tier { name: "willow", log: WILLOW_LOGS, wc: 30, short: 35, long: 40 },
+    Tier { name: "maple", log: crate::wood::MAPLE_LOGS, wc: 45, short: 50, long: 55 },
+    Tier { name: "yew", log: crate::wood::YEW_LOGS, wc: 60, short: 65, long: 70 },
+    Tier { name: "magic", log: crate::wood::MAGIC_LOGS, wc: 75, short: 80, long: 85 },
+];
+/// the tiers bots are dealt and swap between by Fletching (fletch_swaps)
+pub const DEALT_TIERS: usize = 3;
+/// a woodcut site's tree tier by its Woodcutting gate: the highest tier whose level the site asks (normal 0, oak 1, willow 2,
+/// maple 3, yew 4, magic 5)
+pub fn wc_tier(site: &Site) -> usize { TIERS.iter().rposition(|t| t.wc <= site.min.max(1)).unwrap_or(0) }
 /// what to make of `log` at Fletching `lvl`: (make-menu, its Make X button). None: nothing yet (the logs are dropped)
 pub fn fletch_pick(log: u16, lvl: u8) -> Option<(u16, u16)> {
-    match log {
-        LOGS => Some((IF_MULTI3, MULTI3_MAKEX_SHAFTS)),
-        OAK_LOGS if lvl >= 25 => Some((IF_MULTI2, MULTI2_MAKEX_LONG)),
-        OAK_LOGS if lvl >= 20 => Some((IF_MULTI2, MULTI2_MAKEX_SHORT)),
-        WILLOW_LOGS if lvl >= 40 => Some((IF_MULTI2, MULTI2_MAKEX_LONG)),
-        WILLOW_LOGS if lvl >= 35 => Some((IF_MULTI2, MULTI2_MAKEX_SHORT)),
-        _ => None,
-    }
+    if log == LOGS { return Some((IF_MULTI3, MULTI3_MAKEX_SHAFTS)); }
+    let t = TIERS.iter().find(|t| t.log == log)?;
+    if lvl >= t.long { Some((IF_MULTI2, MULTI2_MAKEX_LONG)) } else if lvl >= t.short { Some((IF_MULTI2, MULTI2_MAKEX_SHORT)) } else { None }
 }
 /// the fletch step for a full load, if we hold a knife and logs our level can use
 /// Headless arrows (BACKLOG 12): a woodcutter holding feathers (a Steel's hand-over, handover.rs) attaches them to its own banked
@@ -1725,10 +1751,13 @@ fn headless_step(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     Some(match nearest_bank(rt, w)? { Ok(b) => vec![Action::BankOps { booth: b, ops, timeout: 60 }], Err(trip) => trip })
 }
 
-fn fletch_action(w: &World) -> Option<Action> {
+/// The logs fletched are the dealt tiers' and, at a crewed tier that fletches (`Site.fletch`: the yews), its own log; never a
+/// toll tier's that banks its logs (maple, magic).
+pub(crate) fn fletch_action(w: &World, site: &Site) -> Option<Action> {
     if !w.has(KNIFE) || !w.stats.contains_key(&STAT_FLETCHING) { return None; }
     let lvl = w.level(STAT_FLETCHING);
-    [LOGS, OAK_LOGS, WILLOW_LOGS].into_iter().filter(|l| w.has(*l))
+    let own = site.log.filter(|_| site.fletch);
+    TIERS[..DEALT_TIERS].iter().map(|t| t.log).chain(own).filter(|l| w.has(*l))
         .find_map(|l| fletch_pick(l, lvl).map(|(menu, button)| Action::Fletch { knife: KNIFE, log: l, menu, button, timeout: 150 }))
 }
 pub fn knife_desk() -> crate::desk::DeskSpec {
@@ -1773,7 +1802,8 @@ fn axe_demand(s: &Shared) -> u32 {
 }
 /// a woodcutter at a site whose logs its Fletching can use, without a knife (a death keeps only 3 items)
 fn wants_knife(m: &Member, w: &World, site: &Site) -> bool {
-    m.job == Job::Woodcutter && !w.has(KNIFE) && w.stats.contains_key(&STAT_FLETCHING) && w.level(STAT_FLETCHING) >= FLETCH_AT[wc_tier(site)]
+    m.job == Job::Woodcutter && !w.has(KNIFE) && w.stats.contains_key(&STAT_FLETCHING) && w.level(STAT_FLETCHING) >= TIERS[wc_tier(site)].fletch_min()
+        && (wc_tier(site) < DEALT_TIERS || site.fletch)
 }
 /// the Woodcutters whose knife-desk claim is for a mithril axe (knife_trip caps them by the Cutler's axes)
 static AXE_SEEK: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
@@ -1803,6 +1833,8 @@ fn knife_trip(m: &Member, w: &World, site: &Site, sh: &Arc<Mutex<Shared>>) -> Op
     // (3 closes in a row, benched 60 s, 2026-11-25): drop all of one non-tool item (a log) first so the knife and axe have room
     let need = (!w.has(KNIFE)) as usize + axe as usize;
     if w.free_slots() < need.max(1) {
+        // (a toll tier's load is the house's: no knife until the load is banked)
+        if site.bank_load { return None; }
         if let Some(junk) = w.inv.slots.iter().flatten().map(|(o, _)| *o).find(|o| !KEEP.contains(o)) {
             let keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != junk).collect();
             return Some(vec![Action::Drop { keep }]);
@@ -1841,15 +1873,15 @@ fn cutler_plan(w: &World, sh: &Arc<Mutex<Shared>>) -> Vec<Action> {
 /// tier boundary per rebalance.
 fn fletch_swaps(s: &mut Shared, moves: &mut usize) {
     let online = |s: &Shared, n: &str| s.live.get(n).is_some_and(|l| l.online);
-    for lo in 0..2usize {
+    for lo in 0..DEALT_TIERS - 1 {
         if *moves + 2 > 4 { return; }
-        let need = FLETCH_AT[lo + 1];
+        let need = TIERS[lo + 1].fletch_min();
         let tier_of = |m: &Member| m.site.as_deref().and_then(|n| sites().site(n)).filter(|x| x.kind == "wc").map(|x| wc_tier(&x));
         let woodcutters: Vec<(String, String, usize, Option<u8>, u8)> = s.roster.iter()
             .filter(|m| m.job == Job::Woodcutter && !m.retired && online(s, &m.name))
             .filter_map(|m| Some((m.name.clone(), m.site.clone()?, tier_of(m)?, s.fleet.fletch.get(&m.name).copied(), skill_level(s, &m.name, "wc"))))
             .collect();
-        let up = woodcutters.iter().filter(|(_, _, t, f, wc)| *t == lo && f.is_some_and(|f| f >= need) && *wc >= WC_AT[lo + 1])
+        let up = woodcutters.iter().filter(|(_, _, t, f, wc)| *t == lo && f.is_some_and(|f| f >= need) && *wc >= TIERS[lo + 1].wc)
             .max_by_key(|(n, _, _, f, _)| (*f, std::cmp::Reverse(n.clone())));
         let down = woodcutters.iter().filter(|(_, _, t, f, _)| *t == lo + 1 && f.unwrap_or(1) < need)
             .min_by_key(|(n, _, _, f, _)| (f.unwrap_or(1), n.clone()));
@@ -1863,19 +1895,19 @@ fn fletch_swaps(s: &mut Shared, moves: &mut usize) {
 
 /// status JSON: woodcutters per tier, how many hold a knife and fletch, Fletching levels, shafts held, the Cutler's stock
 fn fletch_status(s: &Shared) -> serde_json::Value {
-    let mut tiers = [[0u32; 3]; 3]; // per tier: woodcutters, with a knife, able to fletch there
+    let mut tiers = [[0u32; 3]; TIERS.len()]; // per tier: woodcutters, with a knife, able to fletch there
     let mut levels = std::collections::BTreeMap::<u8, u32>::new();
     let mut shafts = 0u32;
     for m in s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired) {
         let Some(t) = m.site.as_deref().and_then(|n| sites().site(n)).filter(|x| x.kind == "wc").map(|x| wc_tier(&x)) else { continue };
         let f = s.fleet.fletch.get(&m.name).copied().unwrap_or(1);
         tiers[t][0] += 1;
-        if knives_of(s, &m.name) > 0 { tiers[t][1] += 1; if f >= FLETCH_AT[t] { tiers[t][2] += 1; } }
+        if knives_of(s, &m.name) > 0 { tiers[t][1] += 1; if f >= TIERS[t].fletch_min() { tiers[t][2] += 1; } }
         *levels.entry(f / 5 * 5).or_default() += 1;
         shafts += s.live.get(&m.name).map(|l| l.inv.iter().filter(|(o, _)| *o == ARROW_SHAFT).map(|(_, n)| *n).sum::<u32>()).unwrap_or(0);
     }
     let c = cutler(s);
-    let tiers: Vec<serde_json::Value> = ["normal", "oak", "willow"].iter().zip(tiers).map(|(n, t)| serde_json::json!({"tier": n, "woodcutters": t[0], "knives": t[1], "fletching": t[2]})).collect();
+    let tiers: Vec<serde_json::Value> = TIERS.iter().zip(tiers).map(|(n, t)| serde_json::json!({"tier": n.name, "woodcutters": t[0], "knives": t[1], "fletching": t[2]})).collect();
     serde_json::json!({
         "tiers": tiers,
         "levels_by_5": levels, "shafts_held": shafts,

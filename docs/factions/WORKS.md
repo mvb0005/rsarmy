@@ -50,7 +50,7 @@ one rune ore."
 | runite bar | Smithing 85 plus 1 runite ore (Mining 85) from the Wilderness rocks (3059,3885, level 46) or the Heroes' Guild | Smithing **85** (Zed Cooper), so the ore is the gate: Mining 77 (Bram Miller) |
 | runite ore | the same rocks | Mining 77 |
 | magic logs | Woodcutting 75 at 13 trees (Seers', the Gnome Stronghold, Tirannwn) | WC 85 (Rhea Hewer); nobody banks logs today |
-| magic longbow | Fletching 85 to string (stringing/bows.dbrow), plus a bowstring | the 80–84 band; nobody spins flax, so this is an ask to the Charter |
+| magic longbow | Fletching 85 to string (stringing/bows.dbrow), plus a bowstring | the 80–84 band (best 80, Kai Tanner, ~1.09M xp short); the Bowyer (wood.rs, W2) spins its own bowstrings |
 | dragon bones | green dragons, combat 79, 5 spawns at Wilderness level 37. No antifire in rev 274; the shield needs Dragon Slayer started. Protect from Magic caps the fire at 10 (dragon.rs2). | Prayer 43 (Pip Steel); best Steel 65/66/55 |
 | rune scimitar | the fire giant drop (3/128): the Waterfall dungeon or the deep-Wilderness dungeon. Smithing it needs 90. | Smithing 85; best Steel 65 attack |
 | yew longbow | Fletching 70 plus a bowstring | the 75–79 band (56 Wardens) |

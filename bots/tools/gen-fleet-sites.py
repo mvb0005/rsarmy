@@ -136,17 +136,19 @@ def ok_tree(x, z):
     return (not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID + WOLF_VALLEY)
             and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER))
 _reach = {}
-def reachable(pts):
-    """{pt: risk} for the trees webwalk can walk next to from the spawn (in parallel; cached across calls)"""
+def reachable(pts, coins=0):
+    """{pt: risk} for the trees webwalk can walk next to from the spawn (in parallel; cached across calls). `coins`: the
+    fares a woodcutter carries (the western tiers: the boats over to Karamja and Ardougne, 2 x 30)"""
     import concurrent.futures as cf
-    todo = [p for p in pts if p not in _reach]
+    todo = [p for p in pts if (p, coins) not in _reach]
     def one(p):
-        r = subprocess.run([WW, 'route', f'0,{SPAWN[0]},{SPAWN[1]}', f'0,{p[0]},{p[1]},1'], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([WW, 'route', f'0,{SPAWN[0]},{SPAWN[1]}', f'0,{p[0]},{p[1]},1'] + (['--coins', str(coins)] if coins else []),
+                           capture_output=True, text=True, timeout=60)
         m = re.search(r'risk (\d+)', r.stdout.splitlines()[-1] if r.stdout.strip() else '')
         return p, (int(m[1]) if m and 'FAIL' not in r.stdout else None)
     with cf.ThreadPoolExecutor(max_workers=12) as ex:
-        for p, risk in ex.map(one, todo): _reach[p] = risk
-    return {p: _reach[p] for p in pts if _reach.get(p) is not None and _reach[p] <= TREE_RISK}
+        for p, risk in ex.map(one, todo): _reach[(p, coins)] = risk
+    return {p: _reach[(p, coins)] for p in pts if _reach.get((p, coins)) is not None and _reach[(p, coins)] <= TREE_RISK}
 # Trees, not sites (user, 2026-11-20: "find some cuttable, safe trees and assign the bot to them. Sites are less
 # important"): one catalog per tier of every tree webwalk can walk next to safely. A woodcutter claims the nearest free one
 # from wherever it stands (swarm::claims, fleet.rs gather_op) and web-walks to it when it's far; the tier "site" only
@@ -157,18 +159,44 @@ NORMAL_TREES = ('tree', 'lighttree', 'tree2', 'tree3', 'lighttree2', 'deadtree1'
 # trees web walking reaches that the engine doesn't: the Draynor market willow at (3062,3251) is approachable only from
 # inside a sealed 4-tile pocket (the old willow_market pin, engine-checked 2026-11-17)
 DROP_TREES = {(3062, 3251)}
-def tree_tier(names, name, per_tree, lvl, center):
+def tree_tier(names, name, per_tree, lvl, center, coins=0, extra=None):
     at = {p: ids['loc'][t] for t in names if t in ids['loc'] for p in locs.get(ids['loc'][t], []) if p[1] < 6400 and ok_tree(*p) and p not in DROP_TREES}
-    reach = reachable(list(at))
+    reach = reachable(list(at), coins)
     trees = sorted(reach)
-    print(f'{name}: {len(at)} safe candidates, {len(trees)} reachable (risk <= {TREE_RISK})')
+    print(f'{name}: {len(at)} safe candidates, {len(trees)} reachable (risk <= {TREE_RISK}{f", {coins} coins" if coins else ""})')
     sites.append({'name': name, 'kind': 'wc', 'spread': True, 'center': list(center), 'locs': [[at[p], p[0], p[1]] for p in trees],
-                  'cap': max(1, round(len(trees) * per_tree)), 'skill': 'wc', 'min': lvl})
+                  'cap': max(1, round(len(trees) * per_tree)), 'skill': 'wc', 'min': lvl, **(extra or {})})
 # normal trees fall on every log and come back in 120-199 ticks: one cutter keeps ~3 busy, so a claim per tree and a cap
 # of a third; oaks and willows fall 1 in 8 logs, back in 30 ticks: 2 per tree
 tree_tier(NORMAL_TREES, 'trees_normal', 1 / 3, 1, SPAWN)
 tree_tier(('oaktree',), 'trees_oak', 2, 15, SPAWN)
 tree_tier(('willowtree',), 'trees_willow', 2, 30, SPAWN)
+# The toll tiers (W2 wood & bows, 2026-11-28: the Greenwardens' maple stretch, magic-log and longbow keystones). Their level
+# and log come from trees.dbrow. Each is **crewed**, not dealt (`crew`: the default number of Woodcutters; control
+# fleet.crews overrides; fleet.rs best_site never deals one, wood.rs crews fills it), and **banks its load** (`bank_load`:
+# the logs, or the yew tier's unstrung bows, go to the nearest bank, never dropped). Maple and magic trees are all west of
+# White Wolf Mountain (Seers', the Gnome Stronghold, Tirannwn), so they are reached by the boats (`coins` 100 covers the two
+# 30-coin fares) and centred on the Seers' bank: fleet.rs can_cross_to deals them only to a bot with the fares. Maples,
+# yews and magic trees fall 1 in 8 logs (woodcut.rs2) and come back in 120 / 200 / 400 ticks: one cutter a tree.
+def tree_row(loc):
+    """(levelrequired, product obj) of the trees.dbrow row whose `tree` is this loc name"""
+    row = None
+    for line in open(os.path.join(C, 'scripts/skill_woodcutting/configs/trees.dbrow')):
+        line = line.strip()
+        if line.startswith('['): row = {}
+        elif row is not None and line.startswith('data='):
+            k, _, v = line[5:].partition(','); row.setdefault(k, v)
+            if k == 'tree' and v != loc: row = None
+        if row and 'levelrequired' in row and 'product' in row and row.get('tree') == loc:
+            objs = {n: int(i) for i, n in (l.strip().split('=', 1) for l in open(os.path.join(C, 'pack/obj.pack')) if '=' in l)}
+            return int(row['levelrequired']), objs[row['product']]
+    raise KeyError(loc)
+SEERS_BANK = (2725, 3491)
+for loc, name, center, coins, crew, fletch in (('mapletree', 'trees_maple', SEERS_BANK, 100, 6, False),
+                                               ('yewtree', 'trees_yew', SPAWN, 100, 2, True),
+                                               ('magictree', 'trees_magic', SEERS_BANK, 100, 2, False)):
+    lvl, log = tree_row(loc)
+    tree_tier((loc,), name, 1, lvl, center, coins, {'log': log, 'crew': crew, 'bank_load': True, 'fletch': fletch})
 # mining (drop). Rimmington is the Quartermaster's ore site, not a drop site.
 def rock_sites(names, prefix, top, lvl):
     rock_at = {p: ids['loc'][n] for n in names for p in locs.get(ids['loc'][n], [])}
