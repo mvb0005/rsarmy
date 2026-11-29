@@ -48,6 +48,7 @@ spec:
                       rate: {type: number, description: "bulk: the house's measured banked output of item per hour; stretch: the expected rate once built"}
                       hours: {type: number, description: "bulk/stretch: hours of rate the toll asks; qty = rate x hours rounded up to 2 significant figures (works.py plan)"}
                       qty: {type: integer, description: "items owed; set by works.py plan for bulk/stretch, by hand (1-5) for a keystone"}
+                      stock: {type: integer, description: "stretch: every house's holding of item when it was sized; qty = stock + rate x hours, so existing stock never covers a stretch (works.py size)"}
                       note: {type: string, description: "the basis: rate, level gate, site, the house's current best level"}
             status:
               type: object

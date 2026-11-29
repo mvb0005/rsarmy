@@ -120,7 +120,38 @@ The verified keystones, the re-sized tolls and the replaced candidates are in do
 - Per account and item, the largest of these views wins.
 
 **Rules the code adds** (small calls inside STEWARDS.md):
-- A Crafter, Smith, Duelist or desk is never a giver, because its pack is working stock.
+- A Crafter, Smith, Duelist or desk is never a giver, because its pack is working stock. Nor is a Carrier, whose pack is
+  in transit (the bar ferry, 2026-11-29), unless it is a loot runner.
+- **A pen's loot is the pen house's** (orchestrator's ruling, 2026-11-28). The loot (bones, runes, talismans, the rune
+  scimitar) in the bank of a loot runner belongs to the house of the pen it serves: giants and hobgoblins are the Steels'
+  kills, so the Iron Oath's. This holds whatever the runner's own label. It covers:
+  - the current runners (`fleet.loot_runners`);
+  - former runners (`FORMER_LOOT_RUNNERS`: Bo Chandl, the giants' runner until 2026-11-28, now a Fisher with 11,856 big bones);
+  - every runner a record has seen (`lootHolders`).
+  The steward consolidates it to that house's steward, because works.py credits a delivery by the giver's label. The
+  runner's own banking (a Fisher's swordfish) stays with its label. This is consistent with the bar-ferry rule: a current
+  runner is a giver; a former one that became a Carrier is working stock, and its old loot waits.
+- **Direct givers** (`DIRECT_JOBS`: the Mule) deliver to the Architect themselves, with no hand-over to the steward. The
+  Mule's bank is the Altar's store, and it already stands at Edgeville. Found 2026-11-29: the planner had planned Talc →
+  Ned Sunstone 296,000 body runes 16 times. Ned is the Altar steward, but he mines essence, so the receiver answered "not
+  now: region Mine", and every hand-over was abandoned after 20 min. His own 62,000 entry (from a 400,000 pack carried
+  in the mine) held the item's one Architect slot. Now a live consolidation of a direct item, and the steward's own
+  Architect entry for it, are cancelled (`dropped`), and only the steward's own entries move its book. Runelord's pack is
+  still working stock.
+- **The steel set-aside:** a Smith's own bars, by Bot status.bank, over stock.rs `XP_RESERVE` plus a pack (`SMITH_FLOOR`:
+  steel 4,028, mithril 1,028) are house stock the steward may collect. Today that is the xp lead, Zed Cooper (8,188 →
+  4,160 collectable). Like the Mule, it delivers **direct to the Architect**. Credit follows the giver's label, and a
+  trade with the desk is one-sided and proven. A hand-over to the steward needs both at the booth, and none had completed
+  by 2026-11-29: Edda Reeve's receiver starts, but no `done` line was logged. Parking the xp lead there would move the
+  bar-ferry harm onto it. xp mode smiths only bars over XP_RESERVE plus the reserve, so with the reserve in force they sat
+  idle. A Smith's pack (the furnace load) and every Carrier stay working stock. The `fleet.qm.bars` aggregate is no
+  longer added once status.bank names the holders: it is the same bars, counted twice (46.8k steel against ~26k real).
+  - **Still short:** about 4,200 of the 13,500 steel owed is collectable this way.
+  - **Proposed (Rust, not built):** the Quartermaster keeps a toll pile. When `reserve.steel_bar` > 0, `qm_smelt_load`
+    sends 1 bar in 4 of the furnace Smiths' output to the bar keeper's booth as a note stack tagged for the toll. It
+    stops when the pile reaches the reserve. The bar keeper (Una Wright) becomes a giver for `steel_bar` above its
+    `ANVIL_BUF`. It touches fleet.rs (`qm_smelt_load`, `bar_keeper_for`) and stock.rs, both under edit by other agents
+    today.
 - A move must be worth a trip: at least 500 for bulk, and a twentieth of what's owed.
 - Deliver entries are capped at 50,000 items, or 400,000 for runes and shafts (one stack each), with 3 new entries per
   house per run.
@@ -195,6 +226,8 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
   - the giants loot runner is drafted from the online `iron-oath` Hide Runners (Coral, Tuff), keeping one at the cows;
   - a Charter runner (Bo Chandl) hands the pen over once its pack is empty and goes back to site work;
   - it needs the kube view's `rsarmy.dev/faction` labels: with no labels, nothing changes;
+  - 2026-11-29: the loot rule above now does this. Bo's big bones are Oath stock, and the planner consolidates them to
+    Tuff, who is online again. The note below is kept for the history.
   - On 2026-11-28 Coral and Tuff were not online: their Bot status was last seen 7–8 days earlier, and they are not in swarm-0's
     live list. So the swap won't fire, and Bo Chandl keeps the pen. Until an Oath Hide Runner is online, the planner must move
     Bo's banked big bones to the Oath steward on every run, as a `deliver` with `"to"` (Bo → steward, big_bones). Bo is

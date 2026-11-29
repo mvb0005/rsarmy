@@ -7,6 +7,7 @@ spec = importlib.util.spec_from_file_location("steward", os.path.join(os.path.di
 st = importlib.util.module_from_spec(spec); spec.loader.exec_module(st)
 ITEMS = st.items_table()
 CH = "falador-charter"
+OATH = "iron-oath"
 
 
 def bot(account, house, job, pod="swarm-0"):
@@ -30,6 +31,12 @@ def state(bots=(), pantry=None, bars=None):
 def ctx(works, bots, states, now=10_000, steward="Edda Reeve"):
     facs = [{"metadata": {"name": CH}, "spec": {"title": "The Falador Charter", "steward": {"account": steward}}}]
     return {"works": works, "factions": facs, "bots": bots, "states": states, "now": now}
+
+
+def oath_ctx(works, bots, states, **kw):
+    c = ctx(works, bots + [bot("Tuff", OATH, "Miner")], states, **kw)
+    c["factions"].append({"metadata": {"name": OATH}, "spec": {"title": "The Iron Oath", "steward": {"account": "Tuff"}}})
+    return c
 
 
 STEEL, CSTEEL, SWORD = 2353, 2354, 373
@@ -130,11 +137,11 @@ class Moves(unittest.TestCase):
         old = {"from": "Tia Turner", "to": "Edda Reeve", "items": [{"item": "steel_bar", "n": 2856}], "tag": "stw-x-1", "at": 9_900, "base": 2856}
         r = st.plan_house(CH, ctx(ws, bots, {"swarm": s}), {"issued": [old]}, ITEMS, lv={})
         self.assertNotIn("Tia Turner", [e["from"] for e in r["issued"]])
-        # a loot runner's banked loot is the house's toll: it stays a giver
+        # a loot runner's banked loot is a toll: it stays a giver, to the pen house's steward (class Loot)
         s = state(bots=[("Gwen Miller", [(532, 900)])])
         s["fleet"]["loot_runners"] = {"giants": {"runner": "Gwen Miller", "banked": {}}}
-        r = st.plan_house(CH, ctx([work("slayer", [asp(CH, "big_bones", 900)])], bots, {"swarm": s}), {}, ITEMS, lv={})
-        self.assertEqual([e["from"] for e in r["consolidate"]], ["Gwen Miller"])
+        r = st.plan_house(OATH, oath_ctx([work("slayer", [asp(OATH, "big_bones", 900)])], bots, {"swarm": s}), {}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["to"]) for e in r["consolidate"]], [("Gwen Miller", "Tuff")])
 
     def test_a_move_must_be_worth_a_trip(self):
         ws = [work("farming", [asp(CH, "arrow_shaft", 300_000)])]
@@ -165,6 +172,88 @@ class Moves(unittest.TestCase):
         r2 = st.plan_house(CH, ctx(ws, BOTS, s, now=1000 + st.SETTLE_S + 1), r1, ITEMS, lv={})
         self.assertEqual(len(r2["expired"]), 1)
         self.assertNotEqual(r2["deliver"][0]["tag"], r1["deliver"][0]["tag"])   # a fresh tag, never a reused one
+
+
+class Loot(unittest.TestCase):
+    """the orchestrator's ruling (2026-11-28): a loot runner's bank is the pen house's, not the runner's label's"""
+    def test_a_former_runners_bank_is_the_oaths_and_goes_to_its_steward(self):
+        bots = BOTS + [bot("Bo Chandl", CH, "Fisher")]
+        bots[-1]["status"]["bank"] = {"big_bones": 11856, "swordfish": 600, "chaos_talisman": 20}
+        ws = [work("slayer", [asp(OATH, "big_bones", 1800), asp(CH, "swordfish", 500)])]
+        c = oath_ctx(ws, bots, {"swarm": state()})
+        r = st.plan_house(OATH, c, {}, ITEMS, lv={})
+        self.assertEqual(r["stock"]["big_bones"]["total"], 11856)
+        self.assertEqual([(e["from"], e["to"], e["items"][0]["n"]) for e in r["consolidate"]], [("Bo Chandl", "Tuff", 1800)])
+        self.assertIn("Bo Chandl", r["lootHolders"])
+        # his own swordfish stay the Charter's; his big bones are not
+        rc = st.plan_house(CH, c, {}, ITEMS, lv={})
+        self.assertEqual(rc["stock"]["swordfish"]["total"], 600)
+        self.assertNotIn("big_bones", rc["stock"])
+
+    def test_a_runner_seen_once_stays_a_loot_holder(self):
+        s = state(); s["fleet"]["loot_runners"] = {"hobgoblins": {"runner": "Gwen Miller"}, "cows": {"runner": "Ada Smith"}}
+        h = st.loot_holders({"states": {"swarm": s}}, [{"Cy Wright": "giants"}])
+        self.assertEqual(h, {"Bo Chandl": "giants", "Cy Wright": "giants", "Gwen Miller": "hobgoblins"})   # a pen with no house is not loot
+
+
+class Direct(unittest.TestCase):
+    """the Mule delivers to the Architect itself: the Altar's steward mines essence and never received a hand-over"""
+    ALT = "ninth-altar"
+
+    def actx(self, talc=14_405_818, now=10_000):
+        bots = [bot("Talc", self.ALT, "Mule", "swarm-rc-0"), bot("Ned Sunstone", self.ALT, "Miner", "swarm-rc-0")]
+        bots[0]["status"]["bank"] = {"bodyrune": talc}
+        ws = [work("blast-furnace", [asp(self.ALT, "bodyrune", 62_000)]), work("abyss-essence-pouches", [asp(self.ALT, "bodyrune", 380_000)])]
+        s = state(bots=[("Ned Sunstone", [(559, 400_000)])])
+        return {"works": ws, "factions": [{"metadata": {"name": self.ALT}, "spec": {"steward": {"account": "Ned Sunstone"}}}],
+                "bots": bots, "states": {"swarm-rc": s}, "now": now}
+
+    def test_the_mule_delivers_direct_and_the_stewards_stuck_entries_step_aside(self):
+        prev = {"issued": [
+            {"from": "Talc", "to": "Ned Sunstone", "items": [{"item": "bodyrune", "n": 296_000}], "tag": "stw-ninth-altar-00016", "at": 9_500, "base": 14_405_818},
+            {"from": "Ned Sunstone", "items": [{"item": "bodyrune", "n": 62_000}], "work": "blast-furnace", "tag": "stw-ninth-altar-00017", "at": 9_500, "base": 0}],
+            "book": {}, "nextSeq": 18}
+        r = st.plan_house(self.ALT, self.actx(), prev, ITEMS, lv={})
+        self.assertEqual(r["consolidate"], [])
+        self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"], e["work"]) for e in r["deliver"]], [("Talc", None, 62_000, "blast-furnace")])
+        self.assertEqual(sorted(e["tag"] for e in r["dropped"]), ["stw-ninth-altar-00016", "stw-ninth-altar-00017"])
+        self.assertEqual([e["tag"] for e in r["issued"]], [r["deliver"][0]["tag"]])
+        self.assertEqual(r["deliver"][0]["pod"], "swarm-rc")
+        # the steward's dropped Architect entry goes back on its book; Talc's never touches it
+        self.assertEqual(r["book"], {"bodyrune": 62_000})
+        # it lands: settled, the next Work's entry goes, still from Talc, and the book is unchanged
+        c = self.actx(talc=14_343_818, now=10_600); c["works"][0]["status"]["delivered"] = {f"{self.ALT}/bodyrune": 62_000}
+        r2 = st.plan_house(self.ALT, c, r, ITEMS, lv={})
+        self.assertEqual(r2["settled"][0]["from"], "Talc")
+        self.assertEqual([(e["from"], e["items"][0]["n"], e["work"]) for e in r2["deliver"]], [("Talc", 380_000, "abyss-essence-pouches")])
+        self.assertEqual(r2["book"], {"bodyrune": 62_000})
+        # never seen: it expires, and the steward's book is still unchanged
+        c3 = self.actx(talc=14_343_818, now=10_600 + st.SETTLE_S + 1); c3["works"][0]["status"]["delivered"] = {f"{self.ALT}/bodyrune": 62_000}
+        r3 = st.plan_house(self.ALT, c3, r2, ITEMS, lv={})
+        self.assertEqual([e["from"] for e in r3["expired"]], ["Talc"])
+        self.assertEqual(r3["book"], {"bodyrune": 62_000})
+
+
+class SetAside(unittest.TestCase):
+    def test_the_smiths_bank_over_the_floor_is_collectable_its_pack_and_a_carrier_are_not(self):
+        bots = BOTS + [bot("Tia Turner", CH, "Carrier"), bot("Una Wright", CH, "Smith")]
+        banks = {"Zed Cooper": 8588, "Una Wright": 2102, "Tia Turner": 2856}
+        for b in bots:
+            if b["spec"]["account"] in banks: b["status"]["bank"] = {"steel_bar": banks[b["spec"]["account"]]}
+        ws = [work("blast-furnace", [asp(CH, "steel_bar", 9000)])]
+        r = st.plan_house(CH, ctx(ws, bots, {"swarm": state(bars={"steel": 10_690})}), {}, ITEMS, lv={})
+        # it goes straight to the Architect (no hand-over to the steward that would park the Smith at the booth)
+        self.assertEqual(r["consolidate"], [])
+        self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Zed Cooper", None, 8588 - st.SMITH_FLOOR["steel_bar"])])
+        # the fleet.qm.bars aggregate is the Smiths' banks summed: not counted again once status.bank names them
+        self.assertEqual(r["stock"]["steel_bar"]["total"], 8588 + 2102 + 2856)
+        # in flight: kept, not re-sent, not cancelled as working stock
+        r2 = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}, now=10_300), r, ITEMS, lv={})
+        self.assertEqual([e["tag"] for e in r2["issued"]], [r["deliver"][0]["tag"]]); self.assertEqual(r2["dropped"], [])
+        # a Smith whose bank is under the floor gives nothing
+        bots[3]["status"]["bank"] = {"steel_bar": 3000}
+        r3 = st.plan_house(CH, ctx(ws, bots, {"swarm": state()}), {}, ITEMS, lv={})
+        self.assertNotIn("Zed Cooper", [e["from"] for e in r3["issued"]])
 
 
 class Control(unittest.TestCase):

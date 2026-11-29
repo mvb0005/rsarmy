@@ -11,9 +11,10 @@ one rune ore."
 - **Each aspect has a `kind`** (the Work CRD enforces it):
   - `bulk`: what the house banks today. The owner gives about 6 h of its banked rate; a fitting house gives 1 h, or
     2 h on Castle Wars. Stock banked before the toll counts.
-  - `stretch`: about 2 h of the expected rate once a new capability is built.
+  - `stretch`: about 2 h of the expected rate once a new capability is built, **on top of every house's current stock of
+    it** (the aspect's `stock`, 2026-11-29), so existing stock never covers a stretch and it needs new production.
   - `keystone`: 1–5 rare drops or high-level items, set by hand.
-- **Sizing:** `qty = rate × hours`, rounded up to 2 significant figures (`works.py plan`). A keystone is never resized.
+- **Sizing:** `qty = rate × hours` (a stretch: `stock + rate × hours`), rounded up to 2 significant figures (`works.py plan`). A keystone is never resized.
   buildHours no longer sizes anything; it only marks a Work Pending until it has an estimate.
 - **paid:** the keystones together weigh 40%, and bulk plus stretch share the other 60%. Each group is the mean of
   min(1, delivered/qty) over its aspects. Paid stays at or under 60% until one keystone is in full, and under 100%
@@ -37,11 +38,11 @@ one rune ore."
 ### The tolls
 | Work (owner) | Charter | Greenwardens | Ninth Altar | Iron Oath |
 |---|---|---|---|---|
-| Blast Furnace (Charter) | **bulk** 9,000 steel bars (6 h); **stretch** 1,000 mithril ore; **keystone** 1 runite bar | bulk 50,000 arrow shafts | bulk 62,000 body runes | bulk 300 big bones |
+| Blast Furnace (Charter) | **bulk** 9,000 steel bars (6 h); **stretch** 2,500 mithril ore; **keystone** 1 runite bar | bulk 50,000 arrow shafts | bulk 62,000 body runes | bulk 300 big bones |
 | Farming (Greenwardens) | bulk 1,900 swordfish (2 h) | **bulk** 300,000 arrow shafts; **stretch** 2,000 maple logs; **keystones** 5 magic logs, 1 magic longbow | bulk 62,000 body runes | bulk 300 big bones |
 | Slayer (Iron Oath) | bulk 1,500 steel bars | bulk 50,000 arrow shafts | bulk 62,000 body runes | **bulk** 1,800 big bones; **keystone** 3 dragon bones |
-| Abyss + pouches (Ninth Altar) | bulk 390 mithril bars | bulk 50,000 arrow shafts | **bulk** 380,000 body runes; **stretch** 2,000 each of fire, earth and water runes; **keystones** 5 law runes, 5 cosmic runes | bulk 300 big bones |
-| Castle Wars (everyone; Unbanked waived) | 3,000 steel bars; keystone 1 runite ore | 100,000 arrow shafts; keystone 1 yew longbow | 130,000 body runes; keystone 1 chaos talisman | 600 big bones; keystone 1 rune scimitar |
+| Abyss + pouches (Ninth Altar) | bulk 390 mithril bars | bulk 50,000 arrow shafts | **bulk** 380,000 body runes; **stretch** 18,000 fire, 5,000 earth and 15,000 water runes; **keystones** 1 law talisman, 1 cosmic talisman | bulk 300 big bones |
+| Castle Wars (everyone; Unbanked waived) | 3,000 steel bars; keystone 1 runite ore | 100,000 arrow shafts; keystone 1 yew longbow | 130,000 body runes; keystone 1 water orb | 600 big bones; keystone 1 rune scimitar |
 
 ### Keystones, verified in content and live levels (2026-11-28)
 | keystone | source | the house's best today |
@@ -53,10 +54,31 @@ one rune ore."
 | dragon bones | green dragons, combat 79, 5 spawns at Wilderness level 37. No antifire in rev 274; the shield needs Dragon Slayer started. Protect from Magic caps the fire at 10 (dragon.rs2). | Prayer 43 (Pip Steel); best Steel 65/66/55 |
 | rune scimitar | the fire giant drop (3/128): the Waterfall dungeon or the deep-Wilderness dungeon. Smithing it needs 90. | Smithing 85; best Steel 65 attack |
 | yew longbow | Fletching 70 plus a bowstring | the 75–79 band (56 Wardens) |
-| law / cosmic runes | the Entrana altar (no armour; Troll Stronghold talisman), and Zanaris (Lost City, not in the quester) | Runecraft 99. The Altar holds none; drops left 15 law and 6 cosmic in other houses' packs. |
-| chaos talisman | the gem table below ground only (shared_droptables.rs2) | nobody holds one |
+| law talisman | Troll Stronghold's reward, or Dunstan after it (quest_troll.rs2, death_smithy.rs2); obj 1458, no note form | open on 2 Steels: an ask to the Oath, handed to an Altar account |
+| cosmic talisman | a casket, 8/128 (memberfish.rs2); caskets come from big-net fishing (Fishing 16) | the Altar's Fishing is 1: an ask to the Charter's fishers; 3 caskets sit unopened |
+| water orb | Charge Water Orb (Magic 56) on the water obelisk (2844,3422, through Taverley Dungeon), an unpowered orb (Crafting 46), 3 cosmic + 30 water runes | Magic: the Altar's best is 1, the world's 51 (Wren Chandl) |
 
-Replaced:
+**Re-checked against `status.bank` and the saves (2026-11-29, branch `requirements`).** The first check read packs only. The
+banks (Bot status.bank, and the login server's saves: bank, pack and worn, 1,588 accounts) showed three keystones and four
+stretches already held, mostly as drops in the loot runners' banks (Bo Chandl, Gwen Miller):
+- **Keystones re-picked** (a keystone must be held by no bot today and be obtainable on our map):
+  - law runes ×5 (2,531 held) → **1 law talisman**;
+  - cosmic runes ×5 (1,538 held) → **1 cosmic talisman**;
+  - chaos talisman (26 held: Bo Chandl 20 from the giants' gem table, 5 Steels) → **1 water orb**.
+  Every other keystone (runite bar and ore, magic logs, magic and yew longbows, dragon bones, rune scimitar) has 0 holders.
+- **Stretches re-sized** to all houses' stock plus 2 h of the expected rate:
+  - mithril ore: 1,440 held → 2,500;
+  - fire: 15,295 held → 18,000;
+  - water: 12,496 held → 15,000;
+  - earth: 2,905 held → 5,000.
+  Maple logs (0 held) stays 2,000.
+- **architect.rs `ITEMS` can't book the three new keystones yet.** Rust needs `("law_talisman", 1458, false)` (it has no
+  note form: obj 1459 is a placeholder), `("cosmic_talisman", 1454, true)` and `("water_orb", 571, true)`. Until then the
+  architect test `every works.yaml item can be booked` fails and a delivery would be tallied as a gift, so those ids ship
+  before works.yaml is applied.
+- The table of every row, with owners and next steps, is docs/factions/REQUIREMENTS.md (`bots/tools/requirements.py`).
+
+Replaced (2026-11-28):
 - **Death runes** (the Castle Wars candidate). Rev 274 has the death altar's inside, but its ruins
   (`deathtemple_ruined`, loc 2462) are placed nowhere, and death runes come only from drops.
 - **5 chaos runes**, the first replacement. 610 chaos runes already sit in packs from drops, so they gate nothing;

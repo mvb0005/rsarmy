@@ -56,7 +56,7 @@ pub fn bank_due(idle: bool, between: bool, used: usize, free: usize) -> bool { u
 /// (obj + 1 in rev 274: cert_steel_bar is 2354); runes stack and have none. Ids from server/content/pack/obj.pack.
 pub const ITEMS: &[(&str, u16, bool)] = &[
     ("steel_bar", 2353, true), ("mithril_ore", 447, true), ("yew_logs", 1515, true), ("maple_logs", 1517, true),
-    ("big_bones", 532, true), ("swordfish", 373, true), ("willow_longbow", 847, true), ("willow_shortbow", 849, true),
+    ("big_bones", 532, true), ("swordfish", 373, true), ("law_talisman", 1458, false), ("cosmic_talisman", 1454, true), ("water_orb", 571, true), ("willow_longbow", 847, true), ("willow_shortbow", 849, true),
     ("airrune", 556, false), ("mindrune", 558, false), ("waterrune", 555, false), ("earthrune", 557, false), ("firerune", 554, false),
     ("bodyrune", 559, false), ("cosmicrune", 564, false), ("chaosrune", 562, false), ("naturerune", 561, false), ("lawrune", 563, false),
     // tolls v2 (docs/factions/STEWARDS.md): the bulk shafts and mithril bars, and the keystones (cert = obj + 1, checked in obj.pack)

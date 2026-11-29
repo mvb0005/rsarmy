@@ -1379,3 +1379,43 @@ The state the host left behind stays in `~/.local/state/rsarmy`; the PVC copy ha
 - **The trade flow sizes ribbons by "share of each toll aspect filled" by default.** Item counts would make 1 runite
   bar invisible next to 50,000 arrow shafts. The items view is one click away.
 - **Search indexes in the browser.** There is no server index: about 600 entries load on first open.
+
+## 2026-11-29: Season 1 requirements tracker; held keystones re-picked, stretches above all stock; loot is the pen house's, the Mule delivers direct (branch `requirements`)
+**Decision:**
+- **One table of every requirement.** `bots/tools/requirements.py` lists a row for every toll aspect: delivered/qty,
+  house stock, status, owner, next step. It also lists a row for every feature build: exit criterion, branches and last
+  commit, test world, merged into `release`, owner. It writes docs/factions/REQUIREMENTS.md (`--md`) and pushes
+  `live/requirements.json` to the site after each works-sync run. Owners and blockers are hand-edited in
+  `infra/k8s/army/requirements.yaml`, which is not a Kubernetes object. A row with neither prints as **UNOWNED**: 21 of
+  40 on the first run.
+- **Keystones re-picked** against status.bank and the saves:
+  - law runes ×5 → 1 law talisman;
+  - cosmic runes ×5 → 1 cosmic talisman;
+  - chaos talisman → 1 water orb.
+- **A stretch is sized on top of all houses' stock** (new aspect field `stock`, `works.py size`):
+  - mithril ore → 2,500;
+  - fire runes → 18,000;
+  - water runes → 15,000;
+  - earth runes → 5,000.
+- **Steward:**
+  - a pen's loot is the pen house's (current, former and remembered loot runners);
+  - the Mule is a direct giver to the Architect;
+  - a Smith's own bars over XP_RESERVE plus a pack are collectable, delivered direct to the Architect like the Mule's;
+  - the `fleet.qm.bars` aggregate is no longer double-counted.
+**Why:** the user asked "can you make sure we are working towards all of the requirements", and the rule for a keystone is
+"one rune bar or one rune ore" (rare, and held by nobody). The tolls agent checked packs only. Banks held 25 chaos
+talismans, 2,538 law and 1,534 cosmic runes, and 15k fire runes, mostly drops banked by the loot runners. The body runes
+never moved because the Altar steward mines essence: 16 Talc → Ned Sunstone hand-overs were abandoned with "not now:
+region Mine".
+**Small calls:**
+- A keystone's credit needs an account of the owning house to hand it in, so a talisman got by the Oath or the Charter is
+  an ask, handed over to an Altar account.
+- The water orb is the Altar's first Magic gate (Magic 1 → 56) and trains on its own runes, towards Tele Other 74.
+- A former loot runner that became a Carrier stays working stock (the bar-ferry rule wins over the loot rule).
+- In the cluster the build rows read a committed git snapshot (`bots/data/requirements-builds.json`). The ops image has no
+  sub-repos, so `--md` on the host refreshes the snapshot.
+**Not done (Rust, other agents' files):**
+- architect.rs `ITEMS` needs `("law_talisman", 1458, false)`, `("cosmic_talisman", 1454, true)` and
+  `("water_orb", 571, true)` before works.yaml is applied. The architect test fails until then.
+- The Quartermaster toll pile for the rest of the steel (STEWARDS.md) is proposed, not built.
+**Reverse:** revert the branch's commits. Live Works still carry the old aspects until works.yaml is applied.

@@ -36,8 +36,9 @@
     "item": "mithril_ore",
     "rate": 500,
     "hours": 2,
-    "qty": 1000,
-    "note": "stretch, 2 h of an expected 500/h once built (my estimate until measured). Mining 55 (the Charter's best is 77); 10 Diggers bank ~160 ore/h today (audit) and the smelter melts it first; 19 Wilderness mithril rocks beside the hobgoblin pen are left out of the sites (gen-fleet-sites.py)"
+    "qty": 2500,
+    "note": "stretch, 2 h of an expected 500/h once built, on top of the 1,440 mithril ore already held (all houses' stock 2026-11-29 (login-server saves, bank+pack+worn, the larger of that and Bot status.bank): 954-1,004 in the Quartermaster's pack, the rest in Diggers' banks), so the toll needs new mining: (1,440 + 1,000) rounded up. The expected rate is my estimate until measured. Mining 55 (the Charter's best is 77); 10 Diggers bank ~160 ore/h today (audit) and the smelter melts it first; 19 Wilderness mithril rocks beside the hobgoblin pen are left out of the sites (gen-fleet-sites.py)",
+    "stock": 1440
    },
    {
     "house": "falador-charter",
@@ -262,8 +263,9 @@
     "item": "firerune",
     "rate": 1000,
     "hours": 2,
-    "qty": 2000,
-    "note": "stretch, 2 h of an expected 1,000/h once built (my estimate until measured). Runecraft 14 at the fire altar (ruins 3312,3254, Al Kharid); a fire talisman; the generic N-altar rune line (audit \u00a72)"
+    "qty": 18000,
+    "note": "stretch, 2 h of an expected 1,000/h once built, on top of the 15,295 already held world-wide (all houses' stock 2026-11-29 (login-server saves, bank+pack+worn, the larger of that and Bot status.bank): Bo Chandl 8,481 and Gwen Miller 3,528 (the loot runners' banks, the Iron Oath's by the loot ruling), the rest in Steels' banks), so the toll needs new crafting: (15,295 + 2,000) rounded up to 18,000. The rate is my estimate until measured. Runecraft 14 at the fire altar (ruins 3312,3254, Al Kharid); a fire talisman (nobody holds one: dark wizards and skeletons drop them); the generic N-altar rune line (audit \u00a72)",
+    "stock": 15295
    },
    {
     "house": "ninth-altar",
@@ -272,8 +274,9 @@
     "item": "earthrune",
     "rate": 1000,
     "hours": 2,
-    "qty": 2000,
-    "note": "stretch, 2 h of an expected 1,000/h once built (my estimate until measured). Runecraft 9 at the earth altar (ruins 3305,3473, east of Varrock); an earth talisman; the generic rune line"
+    "qty": 5000,
+    "note": "stretch, 2 h of an expected 1,000/h once built, on top of the 2,905 already held world-wide (all houses' stock 2026-11-29 (login-server saves, bank+pack+worn, the larger of that and Bot status.bank): mostly Steels' drops (Tam Steel 516, Ula Steel 440)), so the toll needs new crafting: (2,905 + 2,000) rounded up to 5,000. The rate is my estimate until measured. Runecraft 9 at the earth altar (ruins 3305,3473, east of Varrock); an earth talisman (171 sit in Steels' banks); the generic rune line",
+    "stock": 2905
    },
    {
     "house": "ninth-altar",
@@ -282,24 +285,25 @@
     "item": "waterrune",
     "rate": 1000,
     "hours": 2,
-    "qty": 2000,
-    "note": "stretch, 2 h of an expected 1,000/h once built (my estimate until measured). Runecraft 5 at the water altar (ruins 3184,3164, Lumbridge swamp); a water talisman; the generic rune line"
+    "qty": 15000,
+    "note": "stretch, 2 h of an expected 1,000/h once built, on top of the 12,496 already held world-wide (all houses' stock 2026-11-29 (login-server saves, bank+pack+worn, the larger of that and Bot status.bank): Bo Chandl 5,195, Gwen Miller 982 and Steels' drops), so the toll needs new crafting: (12,496 + 2,000) rounded up to 15,000. The rate is my estimate until measured. Runecraft 5 at the water altar (ruins 3184,3164, Lumbridge swamp); a water talisman (nobody holds one: wizards and dark wizards drop them); the generic rune line",
+    "stock": 12496
    },
    {
     "house": "ninth-altar",
     "kind": "keystone",
-    "aspect": "the law rift's seal",
-    "item": "lawrune",
-    "qty": 5,
-    "note": "keystone. Runecraft 54 (Runelord 99) at the law altar on Entrana (2857,3380): the monks bar any weapon or armour (no 'carry no armour' predicate yet, no Entrana boat in webwalk), and the law talisman comes from Dunstan after Troll Stronghold (open on 2 Steels: a trade ask to the Oath). 5, not the candidate 25: keystones are 1-5 items (STEWARDS.md). Drops count too: 15 law runes sit in packs world-wide today, none with the Altar"
+    "aspect": "the law rift's seal: a law talisman to key it",
+    "item": "law_talisman",
+    "qty": 1,
+    "note": "keystone, re-picked 2026-11-29: 5 law runes gated nothing (2,531 sit in banks from drops, 2,316 of them in the loot runners'). The law talisman (obj 1458; it has no note form) comes only from Troll Stronghold's reward, or from Dunstan in Burthorpe after it (quest_troll.rs2, death_smithy.rs2). Nobody holds one (saves and status.bank, 2026-11-29). Troll Stronghold is open on 2 Steels, so it is an ask to the Oath, handed to an Altar account (works sync credits the giver's house). Runecraft 54 at Entrana's law altar (Runelord 99) is the next stretch it opens"
    },
    {
     "house": "ninth-altar",
     "kind": "keystone",
-    "aspect": "the cosmic rift's seal",
-    "item": "cosmicrune",
-    "qty": 5,
-    "note": "keystone. Runecraft 27 at the cosmic altar (ruins placed at 3175,9496) behind Zanaris: Lost City is not in the quester and the Zanaris door has no webwalk transport; cosmic talismans also come from fishing caskets (memberfish.rs2, 8/128). 5, not the candidate 25 (keystones are 1-5). 6 cosmic runes sit in Steels' packs from drops, none with the Altar"
+    "aspect": "the cosmic rift's seal: a cosmic talisman to key it",
+    "item": "cosmic_talisman",
+    "qty": 1,
+    "note": "keystone, re-picked 2026-11-29: 5 cosmic runes gated nothing (1,538 sit in banks from drops, 1,312 in the loot runners'). The cosmic talisman (obj 1454) comes from a casket, 8 in 128 (memberfish.rs2), and caskets come from big-net fishing (Fishing 16; Catherby and the Fishing Guild). Nobody holds one (saves and status.bank, 2026-11-29); 3 caskets sit unopened in packs. The Altar's best Fishing is 1, so it is an ask to the Charter's fishers, or an Altar netter. It keys the cosmic altar behind Zanaris (Runecraft 27) once Lost City is built"
    },
    {
     "house": "falador-charter",
@@ -406,10 +410,10 @@
    {
     "house": "ninth-altar",
     "kind": "keystone",
-    "aspect": "the key to the Wilderness altar, for the portals",
-    "item": "chaos_talisman",
+    "aspect": "the portals' focus: one charged water orb",
+    "item": "water_orb",
     "qty": 1,
-    "note": "keystone. The chaos talisman, the key to the chaos altar in the Wilderness (ruins at 3059,3590, level 9; Runecraft 35, Runelord 99): a gem-table drop only below ground (drop tables/shared_droptables.rs2, 3 in 128 of a gem roll where z > 6400), such as the Edgeville dungeon giants the Oath already farms, so it is an ask to the Oath. Nobody holds one today. Replaces the death-rune candidate: rev 274 has the death altar inside, but its ruins (deathtemple_ruined, loc 2462) are placed nowhere, and death runes come only from drops (336 sit in packs). Chaos runes were the first pick, but 610 sit in packs from drops, so 5 would not gate anything. The Altar crafts body, air and nature today"
+    "note": "keystone, re-picked 2026-11-29: the chaos talisman gated nothing (26 are held: Bo Chandl 20 from the giants' gem table, 5 Steels). The water orb (obj 571): Charge Water Orb, Magic 56, cast on the water obelisk (loc 2151 at 2844,3422, the island north of Catherby, reached through Taverley Dungeon) on an unpowered orb (stafforb: glassblowing, Crafting 46), for 3 cosmic and 30 water runes (magic_spells.dbrow). Nobody holds an orb, charged or not (2026-11-29). The world's best Magic is 51 (Wren Chandl, the Charter); the Altar's is 1, so this is the Altar's first Magic gate, and the runes it crafts are its training. The Abyss's later Magic path (Tele Other 74) starts here"
    },
    {
     "house": "iron-oath",
