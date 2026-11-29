@@ -138,8 +138,16 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
 - **Fixed:** a Farming level-up at an unlock level jumped to a missing label (`levelup_unlocks` had no farming case).
   This raised a script error after the dialogue. Now `[label,levelup_farming]` lists the F1 crops (content 807d36ce4).
   The test harness had races on a loaded host (load average 30 to 40): a view landed a read after its message, a give
-  trailed its cheat, and a Talk-to was sent in the ticks after planting or pruning. The engine drops an NPC op while
-  the player is delayed (`OpNpcHandler`: "cannot interact while delayed"), so `talk()` now re-sends it.
+  trailed its cheat, and a Talk-to went wrong in two ways.
+  - It was sent in the ticks after planting or pruning, and the engine drops an NPC op while the player is delayed
+    (`OpNpcHandler`: "cannot interact while delayed"). Re-sending fixed F2.
+  - Trees also needed a second fix. `World` still held a closing chat line that was never continued, so `talk()`
+    returned on the old dialogue. It now waits for a new `chat_seq` (IF_OPENCHAT).
+- **Webclient:** the client's own display of the Farming cell, icon and Total Lvl is unverified. `statstest` adds
+  up the total itself from UPDATE_STAT.
+- **Shared file:** `levelup_unlocks.rs2` is shared with Slayer, and any stat with `unlocks_levels` but no label hits
+  the same missing-label error.
+- **Tick numbers:** the gap against tw-castle-wars (40 players, 64.5 ms, same host, same moment) is unexplained.
 - **Proof on tw-farming:** `farmingtest`: ALL PASS. `--phase trees`: TREES ALL PASS. `--phase f2`: F2 ALL PASS.
   - **Restart:** the container was restarted in the same pod (`node -e 'process.kill(1,"SIGTERM")'`: `safeExit` saves
     and exits, the emptyDir is kept). `--phase restart-check` then passed: the potato was planted at stage 8559 and
@@ -159,7 +167,7 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
   - The host was contended. On the same host at the same time, idle test worlds ran tw-slayer (1 player) at a
     55.0 ms mean and p99 173, and tw-castle-wars (40 players) at a 64.5 ms mean and p99 189.
   - The second shift's 25-bot numbers on a quieter host were p50 31 ms and p95 58 ms.
-  - **Not a clean measurement.** Repeat it on a quiet host before quoting it as Farming's cost.
+  - Repeat it on a quiet host.
 - **Not provable on a test world:** the hiscores. Test worlds have no DB. In code, `LoginServer.updateHiscores` writes
   every `PlayerStatEnabled` stat, and Farming is enabled on `stats-18-19` (hiscore type 20).
 
