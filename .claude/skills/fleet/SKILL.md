@@ -151,6 +151,22 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
 - **Axes to swarm-wood:** desks don't cross pods, so a courier drops ≤ 10 mithril axes on the Cutler's tile (the knife
   spot). The Cutler takes what its Woodcutters lack (60 s after the drop), and the courier takes the rest back at 150 s.
   The Cutler hands them out at the knife desk. Look for `STOCK axe run` events and `fleet.stock.axes`.
+## Charter tolls: the toll pile, mithril, Mining 85, runite (W3, 2026-11-28; docs/factions/STEWARDS.md "The toll pile", "Charter mining")
+- **The toll pile** (`tollpile.rs`):
+  - While `reserve.steel_bar` or `reserve.mithril_bar` is short, a furnace Smith between loads withdraws its bars over the ferry
+    floor (steel 300, mithril 40) as notes and hands them to the Quartermaster at qm_in.
+  - The QM banks them, and steward.py `PILE_JOBS` has the QM deliver them direct to the Architect.
+  - Watch `TOLLPILE` events and `fleet.toll_pile` ({bars: held/reserve/room, inflight}).
+  - A Smith stuck "gave up a hand-in" every 10 min means the qm_in trade isn't completing (check the desk's `qm_in` status).
+- **Mithril for the ore toll:**
+  - `ore_gaps` reads the stock over the reserve and weighs owed ore 3× (`minetrain::TOLL_ORE_WEIGHT`).
+  - The Wilderness sites are `mithril_pirates_hideout` and `mithril_hobgoblin_mine*`. The hobgoblin ones are inside the Oath's
+    pen, capped at 6 each.
+  - If those Diggers only flee (events `fled`), drop them in gen-fleet-sites.py `PEN_ZONES`.
+- **Mining 85:**
+  - `train_iron_*` sites (min 77/76, cap 1, no home rock, ore dropped). The best Diggers are dealt them by band.
+  - Check a trainee's xp/h with `bots/tools/xph.py`; expected ~25k against ~3k on coal.
+  - At 85 a trainee is re-dealt (`stale` in rebalance) to `runite_wilderness` while the fleet holds fewer than 2 runite ore.
 ## Adamant (slice 4, 2026-11-25; doc 11 (e) 4)
 - **Ore:** `gen-fleet-sites.py` mines adamantite (Mining 70) where no hostile spawn reaches a rock, **the Wilderness included**
   (`ok_wild`), with webwalk risk ≤ 120 from the Quartermaster: `adamantite_lumbridge_swamp` (2 rocks) and
