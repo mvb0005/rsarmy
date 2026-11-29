@@ -80,7 +80,7 @@ The verified keystones, the re-sized tolls and the replaced candidates are in do
 |---|---|---|
 | Falador Charter | Edda Reeve (a Thief) | A reeve kept the lord's accounts, and the Charter loses no producer. |
 | Greenwardens | Lena Reeve (a Woodcutter) | |
-| Iron Oath | Tuff (a HideRunner) | No Steel leaves the fight. |
+| Iron Oath | Tuff (a HideRunner); **proposed 2026-11-28: Ora Steel** (in factions.yaml on branch oath-hunts, not applied) | No Steel leaves the fight. Tuff (HP 10, no coins) can't reach a meeting bank past the boats; see "The giants' big bones". |
 | Ninth Altar | Ned Sunstone (a bank ferry) | Not a Voice of the Altar, and not the Mule. |
 | Unbanked | none | Only Oathbreaker banks, and he leads. A sworn member made a bank desk would be shunned, and the house owes nothing. |
 
