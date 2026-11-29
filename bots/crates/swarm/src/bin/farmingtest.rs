@@ -691,6 +691,18 @@ async fn stale(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str, (ax, az, abase)
     Ok(())
 }
 
+/// Talk-to an NPC until a dialogue opens: the engine drops an NPC op sent while the player is delayed (OpNpcHandler:
+/// "cannot interact while delayed"), e.g. in the ticks after planting or pruning
+async fn talk(a: &mut Bot, nid: u16) -> Result<()> {
+    for _ in 0..6 {
+        a.ss.out.op_npc(1, nid); a.send().await?;
+        let t = Instant::now();
+        while a.w.chat.is_none() && t.elapsed() < Duration::from_secs(4) { a.pump(300).await?; }
+        if a.w.chat.is_some() { return Ok(()); }
+    }
+    bail!("{}: Talk-to npc {nid} opened no dialogue", a.name)
+}
+
 /// A dialogue choice: continue any NPC/player chat until the multi-choice box `multi` is up, then pick `com`.
 async fn choose(a: &mut Bot, ids: &Ids, multi: &str, n: u32) -> Result<()> {
     let want = ids.c(multi);
@@ -768,7 +780,7 @@ async fn trees(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()> {
     // Heskel: protection for a basket of tomatoes
     let heskel = ts.gardener.npc;
     let nid = a.w.npcs.list.iter().find(|n| n.ntype == heskel).map(|n| n.nid).context("Heskel is not in view")?;
-    a.ss.out.op_npc(1, nid); a.send().await?;
+    talk(&mut a, nid).await?;
     choose(&mut a, ids, "multi3", 1).await?;
     choose(&mut a, ids, "multi2", 1).await?;
     a.ss.out.resume(); a.send().await?; a.pump(900).await?;
@@ -810,11 +822,14 @@ async fn trees(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()> {
     a.wait("the cleared patch", 5, |b| is(b, "empty")).await?;
     anyhow::ensure!(a.count(roots) == 1, "FAIL dig: want oak roots");
     pass("stump: dug up (oak roots), patch clear");
-    // Heskel fells a tree for 200 coins
+    // Heskel fells a tree for 200 coins (a give lost on a busy host is re-sent: the felling needs the coins held)
+    let coins0 = a.count(swarm::ids::COINS);
+    if coins0 < 300 { a.cheat(&format!("give coins {}", 300 - coins0)).await?; }
+    a.wait("300 coins", 15, |b| b.count(swarm::ids::COINS) >= 300).await?;
     a.cheat("give obj377_5370 1").await?;
     let seq = a.use_on(tx, tz, tbase, sapling).await?;
     a.wait_msg(seq, "plant the oak sapling", 15).await?;
-    a.ss.out.op_npc(1, nid); a.send().await?;
+    talk(&mut a, nid).await?;
     choose(&mut a, ids, "multi3", 2).await?;
     choose(&mut a, ids, "multi2", 1).await?;
     a.wait("the felled patch", 10, |b| is(b, "empty")).await?;
@@ -911,7 +926,7 @@ async fn f2_phase(ep: &Endpoint, ids: &Ids, mut a: Bot, name: &str) -> Result<()
     // the gardener's protection: Talk-to, the first option, Pay
     async fn pay(a: &mut Bot, ids: &Ids, npc: u16, three: bool) -> Result<()> {
         let nid = a.w.npcs.list.iter().find(|n| n.ntype == npc).map(|n| n.nid).context("the gardener is not in view")?;
-        a.ss.out.op_npc(1, nid); a.send().await?;
+        talk(a, nid).await?;
         choose(a, ids, if three { "multi3" } else { "multi2" }, 1).await?;
         choose(a, ids, "multi2", 1).await?;
         a.ss.out.resume(); a.send().await?; a.pump(900).await

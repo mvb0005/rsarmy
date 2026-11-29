@@ -131,6 +131,27 @@ can be cherry-picked): **one loc on the server, a different loc type drawn for e
 
 ## Build state (2026-11-27, the Farming owner)
 
+### Exit run (2026-11-28)
+- **Branches:** engine `farming` merged engine `rsarmy` (4da6c7ca InternalClient). Content `farming` was not behind.
+  Image `tw-farming` built from `wt/content-farming`, `wt/engine-farming` and the webclient `stats-18-19` bundle
+  (`testworld.sh image farming <content> <engine> <webclient>`; the webclient argument is Slayer's ef18a7bc).
+- **Fixed:** a Farming level-up at an unlock level jumped to a missing label (`levelup_unlocks` had no farming case).
+  This raised a script error after the dialogue. Now `[label,levelup_farming]` lists the F1 crops (content 807d36ce4).
+  The test harness had races on a loaded host (load average 30 to 40): a view landed a read after its message, a give
+  trailed its cheat, and a Talk-to was sent in the ticks after planting or pruning. The engine drops an NPC op while
+  the player is delayed (`OpNpcHandler`: "cannot interact while delayed"), so `talk()` now re-sends it.
+- **Proof on tw-farming:** `farmingtest`: ALL PASS. `statstest` (Slayer's binary, run against port 53634): PASS.
+  Login sends 21 stats, `::advancestat farming 20` opens the level-up dialogue, the total goes from 30 to 78,
+  combat stays at 3, and the stats survive a relog.
+- **Tick at 25 farm-running bots at Falador** (`scripts/ticks.sh 300`, the 25-bot run): mean 175.2 ms, p50 115.6,
+  p95 430.5, p99 681.4, max 1452 ms. Phase means: npc 61.0, client_out 34.8, client_in 34.4.
+  - The host was contended. On the same host at the same time, idle test worlds ran tw-slayer (1 player) at a
+    55.0 ms mean and p99 173, and tw-castle-wars (40 players) at a 64.5 ms mean and p99 189.
+  - The second shift's 25-bot numbers on a quieter host were p50 31 ms and p95 58 ms.
+  - **Not a clean measurement.** Repeat it on a quiet host before quoting it as Farming's cost.
+- **Not provable on a test world:** the hiscores. Test worlds have no DB. In code, `LoginServer.updateHiscores` writes
+  every `PlayerStatEnabled` stat, and Farming is enabled on `stats-18-19` (hiscore type 20).
+
 ### Third shift (2026-11-27)
 - **The stale view, diagnosed:** content, not engine (rule above). Fixed in `farming_patch.rs2`: `farming_update`
   re-sends any change itself; the refresh timer arms in the minute before each 5-minute tick and polls every 2 ticks
