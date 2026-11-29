@@ -2382,6 +2382,12 @@ fn smelter_needs_ore(w: &World) -> bool {
         && loaded_recipe(w).is_none() && !sites().trades.iter().any(|t| w.inv.count(t.cert) > 0)
 }
 
+/// The book's piece an anvil Smith keeps in its pack at the smithing bank step: only while keep_wares keeps it (no more than the open
+/// orders and the claim can use; 0: none kept). Kept unconditionally, the xp lead's "Make 10" steel platebodies (the same obj as its
+/// claim of 6) piled up in the pack: 23 of them, the hammer and 4 bars left no slot for a bar, and Zed Cooper livelocked at the booth
+/// for 10 min, twice, with nothing smithed (armour_flow made 48, idle 73 min, 2026-11-29).
+fn book_piece_kept(book: Option<u16>, wares: &[u16]) -> u16 { book.filter(|o| wares.contains(o)).unwrap_or(0) }
+
 /// Iron (user, 2026-11-17: "iron will be the bulk of our training"). At Falador: un-note the Quartermaster's iron-ore
 /// notes at the west bank, smelt them at the furnace one use per ore (50% become bars: no ring of forging), bank the
 /// bars. With SMITH_AT bars banked (or nothing left to smelt), smith them at the Varrock west anvils: "Make 10" of
@@ -2522,7 +2528,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         // reach ("no path … to 0,3186,3437~3", Una Wright 2026-11-17)
         let v = go(rt, w, (bx - 1, bz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
-        let made = book.as_ref().map(|mk| mk.gear.obj).unwrap_or(0);
+        let made = book_piece_kept(book.as_ref().map(|mk| mk.gear.obj), &wares);
         let mut ops = junk_ops(&[HAMMER, bar, made]);
         ops.push(BankOp::WithdrawOne(HAMMER));
         // min counts the bars already in the pack: a Smith holding 2 with 3 in the bank (5 in all) skipped a min-5 withdraw and looped (livelock, 2026-11-22)
@@ -3907,6 +3913,14 @@ mod ore_tests {
         assert!(ops.iter().any(|o| matches!(o, BankOp::DepositAll(2354))), "{ops:?}");
         assert!(ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: STEEL_BAR, noted: false, .. })), "{ops:?}");
         assert!(!ops.iter().any(|o| matches!(o, BankOp::DepositAll(HAMMER))), "{ops:?}");
+    }
+    /// the smithing bank step keeps the book's piece only while keep_wares does: 23 xp platebodies for a claim of 6 go in the bank
+    #[test]
+    fn book_piece_kept_only_within_the_demand() {
+        let body = 1119;
+        assert_eq!(book_piece_kept(Some(body), &[body]), body, "within the claim: kept for the courier");
+        assert_eq!(book_piece_kept(Some(body), &[]), 0, "over the demand (keep_wares dropped it): banked");
+        assert_eq!(book_piece_kept(None, &[body]), 0);
     }
     fn recipes() -> Vec<Recipe> {
         let r = |name: &str, bar, level, ore, sec: Option<u16>, sec_n| Recipe { name: name.into(), bar, level, ore, n: 1, sec, sec_n };
