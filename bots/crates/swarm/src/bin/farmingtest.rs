@@ -368,7 +368,12 @@ async fn main() -> Result<()> {
             println!("flower: diseased on the way, cured");
         } else if [7879, 7880, 7881, 7882].iter().any(|&c| child(c) == s) {
             bail!("FAIL flower: the marigold died while the test drove it");
-        } else { a.cheat("~farmadvance 5").await?; }
+        } else {
+            // every growth tick changes the view (a stage or a disease): wait for it, or a second advance could kill
+            // a disease the test hasn't seen yet
+            a.cheat("~farmadvance 5").await?;
+            a.wait("the next stage's view", 10, move |b| b.shown(fx, fz) != Some(s)).await?;
+        }
     }
     let m0 = a.count(marigolds);
     let seq = a.op(1, fx, fz, fbase).await?;
@@ -416,7 +421,12 @@ async fn main() -> Result<()> {
             println!("herb: diseased on the way, cured");
         } else if s == child(8147) || s == child(8148) || s == child(8149) {
             bail!("FAIL herb: the guam died while the test drove it");
-        } else { a.cheat("~farmadvance 20").await?; }
+        } else {
+            // every growth tick changes the view (a stage or a disease): wait for it, or a second advance could kill
+            // a disease the test hasn't seen yet
+            a.cheat("~farmadvance 20").await?;
+            a.wait("the next stage's view", 10, move |b| b.shown(hx, hz) != Some(s)).await?;
+        }
     }
     a.drop_all(&[weeds, vial]).await?;
     let g0 = a.count(grimy_guam);
