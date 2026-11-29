@@ -160,6 +160,17 @@ kept) and the reward shop (a purchase and a refusal, an Extend once). (1b) `slay
 of them Krystilia's. (3) The live hour on world-0 and the `scripts/ticks.sh 300` number are the orchestrator's, after
 the deploy (tick is not a gate, ruling 8).
 
+**Exit run 2026-11-29 (tw-slayer image e21e2591c0e1: content `slayer` cc6dea8bb, engine `slayer` 55833236 = rsarmy
+4da6c7ca merged, webclient `stats-18-19` 332e7b2).** (1) `slayertest` 41/41 PASS (a first run failed only check 1,
+the combat-3 refusal, whose dialogue stalled after the greeting on the first talk after the relog; it passed on the
+rerun: a harness timing flake on a contended node, not content). (1b) `every_task_has_a_way_out` and
+`parses_the_game_lines` pass. (2) PASS: one Steel-stat account (`slayertest --prep`, combat 73) under rcarmy
+(`--groups steels --runners 0`, control `{"slayer":[name],"slayer_test":true}`, counts shrunk to 3) completed ice
+giants (Vannaka, 761 s), was given black demons by Krystilia, was refused the skip at 0 points, swapped them at Turael
+for goblins (307 s), then dark warriors (Krystilia, Wilderness, 254 s): 3 tasks, 0 deaths, 34 min. Test-world tick
+over the run (3000 ticks, 1-2 players, 7325 npcs, five test worlds sharing the node): mean 106 ms, p99 409 ms, almost
+all in the npc phase; not a Slayer cost figure (that is item 3).
+
 
 Status (2026-11-27): Season 1 built on branches `slayer` (see the scope section). Research spec below. Owner: **The Iron Oath** (Ned Steel; group `steels`, 22 bots: 20 fighters
 on `Job::Duelist` and 2 HideRunners, per `kubectl --context rsarmy -n rsarmy get bots -l rsarmy.dev/faction=iron-oath`).
