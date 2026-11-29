@@ -89,6 +89,39 @@ def items_table(path=os.path.join(ROOT, "bots/crates/swarm/src/architect.rs")):
     return {n: (int(o), b == "true") for n, o, b in re.findall(r'\("([a-z_]+)",\s*(\d+),\s*(true|false)\)', body)}
 
 
+def banks_table(fleet=os.path.join(ROOT, "bots/crates/swarm/src/fleet.rs"), chat=os.path.join(ROOT, "bots/crates/swarm/src/chatmarket.rs")):
+    """[(meeting bank name, (booth x, z))], in order: chatmarket.rs BANK_NAMES (the names a hand-over takes) with fleet.rs
+    BANKS (their booths, the same order)"""
+    with open(chat) as fh: t = fh.read()
+    t = t[t.index("pub const BANK_NAMES"):]
+    names = re.findall(r'"([a-z ]+)"', t[t.index("="):t.index("];")])
+    with open(fleet) as fh: f = fh.read()
+    f = f[f.index("const BANKS"):]
+    body = f[f.index("="):f.index("];")]
+    booths = [(int(x), int(z)) for _, x, z in re.findall(r"\((\d+),\s*(\d+),\s*(\d+)\)", body)]
+    if len(names) != len(booths): raise ValueError(f"BANK_NAMES has {len(names)} banks, fleet BANKS {len(booths)}")
+    return list(zip(names, booths))
+
+
+def meeting_bank(pos, banks):
+    """A hand-over's meeting bank: the bank nearest the giver (straight line; a dungeon tile maps 6400 south to the ground,
+    chatmarket::nearest_bank_to's rule). "Bank to bank": the goods stay at their origin, the receiver comes to them
+    (Ned Smith at the fishing guild → Ardougne, not Edgeville over White Wolf Mountain, 2026-11-28). None: no position."""
+    if not pos: return None
+    x, z = pos[0], pos[1] - 6400 if pos[1] >= 6400 else pos[1]
+    return min(banks, key=lambda b: max(abs(b[1][0] - x), abs(b[1][1] - z)))[0]
+
+
+def positions(ctx):
+    """account -> [x, z, level] from every pod's state"""
+    out = {}
+    for s in (ctx.get("states") or {}).values():
+        if not s: continue
+        for b in list(s.get("bots") or []) + list((s.get("fleet") or {}).get("bots") or []):
+            if b.get("name") and b.get("pos"): out[b["name"]] = b["pos"]
+    return out
+
+
 def obj_names(items):
     """obj -> item name, for the base obj and its note"""
     m = {}
@@ -239,6 +272,13 @@ def plan_house(house, ctx, prev, items, lv=None):
     mine = [h for h in allh if (h["account"] in members) or (h["account"] is None and house == "falador-charter")]
     hold = {(h["account"], h["item"]): h["n"] for h in mine}
     live, settled, expired = settle(prev.get("issued") or [], ctx["works"], house, hold, now)
+    # every consolidation meets at the giver's nearest bank (an entry issued before the field had none: it read as Edgeville)
+    banks, pos = banks_table(), positions(ctx)
+    def meet(e):
+        b = meeting_bank(pos.get(e["from"]), banks)
+        if b: e["bank"] = b
+    for e in live:
+        if e.get("to", ARCHITECT) != ARCHITECT and not e.get("bank"): meet(e)
     seq = prev.get("nextSeq", 1)
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "now": now, "house": house, "steward": steward,
            "works": rows, "keep": {}, "stock": {}, "reserve": {}, "reservePods": {}, "consolidate": [], "deliver": [],
@@ -302,6 +342,7 @@ def plan_house(house, ctx, prev, items, lv=None):
             e = entry(house, seq, h["account"], steward, item, n, None, now, h["n"], owner_pod.get(h["account"]) or h["pod"]); seq += 1; new += 1
             # a consolidation is a hand-over (deliver.rs to_handovers): the steward's pod runs the receiving side, so it gets the entry too
             if owner_pod.get(steward): e["rpod"] = owner_pod[steward]
+            meet(e)
             rec["consolidate"].append(e); issued.append(e); want -= n
         if want > 0 and small:
             rec["notes"].append(f"{item}: {small} holders each under the {least:,} a move is worth (packs only; needs Bot status.bank)")
@@ -425,7 +466,7 @@ def control_patches(recs, current, stewards, houses):
             if not r: continue
             for e in r["issued"]:
                 if pod in (e.get("pod"), e.get("rpod")):
-                    ours.append({k: e[k] for k in ("from", "to", "items", "work", "tag") if k in e})
+                    ours.append({k: e[k] for k in ("from", "to", "items", "work", "tag", "bank") if k in e})
         # reserves: our houses' items set (0 releases one), the others' left alone
         res = {}
         for h in houses:
@@ -629,7 +670,7 @@ def summary(r):
         if w["owed"]: out.append(f"  owes {w['owed']:>8,} {w['item']:14} {w['kind']:8} {w['work']}")
     for i, s in r["stock"].items():
         out.append(f"  stock {i:14} {s['total']:>9,}  reserve {r['reserve'].get(i, 0):>8,}  keep {r['keep'].get(i, 0):>5,}  surplus {r['surplus'].get(i, 0):>9,}  top {s['holders'][:2]}")
-    for e in r["consolidate"]: out.append(f"  consolidate {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e['to']} [{e['tag']}]")
+    for e in r["consolidate"]: out.append(f"  consolidate {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e['to']} at {e.get('bank', 'edgeville')} [{e['tag']}]")
     for e in r["deliver"]: out.append(f"  deliver     {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> Architect for {e['work']} [{e['tag']}]")
     for q in r["requests"]: out.append(f"  request {json.dumps(q)}")
     for q in r.get("asked") or []: out.append(f"  asked of us {json.dumps(q)}")

@@ -54,6 +54,12 @@ impl Claims {
         v.push((who.to_string(), Instant::now()));
         !was && self.is_unreachable(key)
     }
+    /// `who` skips `key` for REFUSED_FOR (its own reason: the walk there from where it stands is exposed), without counting
+    /// toward the fleet-wide skip: another bot, from elsewhere, may reach it safely
+    pub fn shun(&mut self, who: &str, key: Key) {
+        if self.held(who) == Some(key) { self.release(who); }
+        self.refused.insert((who.to_string(), key), Instant::now());
+    }
     fn is_unreachable(&self, key: Key) -> bool {
         self.unreach.get(&key).is_some_and(|v| v.iter().filter(|(_, t)| t.elapsed() < UNREACH_FOR).count() >= UNREACH_BOTS)
     }

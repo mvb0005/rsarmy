@@ -36,12 +36,18 @@ impl Entry {
     pub fn key(&self) -> String { format!("{}>{}:{}:{}{}{}", self.from, self.to, self.obj, self.n, if self.noted { ":noted" } else { "" }, if self.tag.is_empty() { String::new() } else { format!("#{}", self.tag) }) }
     /// the obj that changes hands: the note (obj + 1, the cert of every food in survive::FOOD) of a noted entry
     pub fn give(&self) -> u16 { if self.noted { self.obj + 1 } else { self.obj } }
+    /// the retry wait's key: the bank too (a planner that moves the meeting elsewhere starts it again at once). Not key(): the
+    /// done set on disk is keyed without the bank.
+    fn wait_key(&self) -> String { format!("{}@{}", self.key(), self.bank) }
 }
 
 /// a hand-over abandoned after this long without its trade
 pub const MAX_TIME: Duration = Duration::from_secs(20 * 60);
 /// an abandoned entry starts again after this
 pub const RETRY: Duration = Duration::from_secs(10 * 60);
+/// a side whose trip to the meeting bank web walking refuses (no safe path) waits this long: the path won't change by itself,
+/// the planner's next bank (or coins for the boats) will. Ned Smith logged the same refusal 23,665 times (2026-11-28).
+pub const REFUSED_RETRY: Duration = Duration::from_secs(60 * 60);
 const DONE_PATH: &str = ".tui/handover.json";
 
 static ENTRIES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
@@ -50,6 +56,7 @@ static DONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| {
 });
 static ACTIVE: LazyLock<Mutex<HashMap<String, Hand>>> = LazyLock::new(Default::default);
 static NOT_SAFE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// wait_key → when the entry may start again
 static ABANDONED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// parse the control key (bad rows are skipped); returns the entries
@@ -142,7 +149,8 @@ fn mark_done(key: &str) {
 /// the next entry this bot has a side in (not done, not inside its retry wait)
 fn next_for(name: &str) -> Option<(Entry, bool)> {
     let ab = ABANDONED.lock();
-    entries().into_iter().filter(|e| !done(&e.key()) && ab.get(&e.key()).is_none_or(|t| t.elapsed() > RETRY))
+    let now = Instant::now();
+    entries().into_iter().filter(|e| !done(&e.key()) && ab.get(&e.wait_key()).is_none_or(|t| now >= *t))
         .find_map(|e| if e.from.eq_ignore_ascii_case(name) { Some((e, true)) } else if e.to.eq_ignore_ascii_case(name) { Some((e, false)) } else { None })
 }
 
@@ -197,6 +205,14 @@ pub enum Do {
     /// the load left us, but not in a trade with the receiver
     Lost(String),
     Abandon(String),
+    /// web walking refuses our trip to the meeting bank: end the errand now, once, for REFUSED_RETRY
+    Refused(String),
+}
+
+/// A Travel whose trip web walking has already refused (`failed`: its Lookup::Failed text) becomes Refused, pure. The first
+/// try of a trip not rendered yet still travels: its one failure is cached, and the next think ends the errand here.
+pub fn refuse(d: Do, failed: Option<String>) -> Do {
+    match (d, failed) { (Do::Travel(..), Some(why)) => Do::Refused(why), (d, _) => d }
 }
 
 fn at_bank(w: &World, b: (u16, i32, i32)) -> bool { w.pos().is_some_and(|p| p.2 == 0) && w.dist(b.1, b.2) <= 4 }
@@ -344,6 +360,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     let reqs: Vec<String> = w.messages.iter().filter_map(|m| m.strip_suffix(":tradereq:").map(|s| s.to_string())).collect();
     let busy_exec = exec.busy() && !exec.traveling() || exec.traveling() && !at_bank(w, crate::chatmarket::bank_booth(h.e.bank));
     let d = step(h, w, Instant::now(), &reqs, busy_exec);
+    // (fleet::ww takes only the webwalk service's own locks, never Shared)
+    let d = match d { Do::Travel(x, z) if !exec.traveling() => refuse(d, crate::fleet::refused(w, &crate::webwalk::render::Goal::near(0, x, z, 3))), d => d };
     let tag = format!("HANDOVER {} → {} {} x{}", h.e.from, h.e.to, h.e.obj, h.e.n);
     let mut waiting: Option<String> = None;
     match d {
@@ -373,18 +391,26 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             return false;
         }
         Do::Lost(why) => {
-            let key = h.e.key();
+            let key = h.e.wait_key();
             active.remove(name); drop(active);
-            ABANDONED.lock().insert(key, Instant::now());
+            ABANDONED.lock().insert(key, Instant::now() + RETRY);
             sh.lock().event(format!("{name}: {tag}: LOST, not given to the receiver ({why}); not marked done"));
             return false;
         }
         Do::Abandon(why) => {
-            let key = h.e.key();
+            let key = h.e.wait_key();
             active.remove(name); drop(active);
-            ABANDONED.lock().insert(key, Instant::now());
+            ABANDONED.lock().insert(key, Instant::now() + RETRY);
             exec.set(vec![]);
             sh.lock().event(format!("{name}: {tag}: abandoned ({why}); again in {} min", RETRY.as_secs() / 60));
+            return false;
+        }
+        Do::Refused(why) => {
+            let (key, bank) = (h.e.wait_key(), crate::chatmarket::BANK_NAMES[h.e.bank]);
+            active.remove(name); drop(active);
+            ABANDONED.lock().insert(key, Instant::now() + REFUSED_RETRY);
+            exec.set(vec![]);
+            sh.lock().event(format!("{name}: {tag}: REFUSED, no way to the {bank} bank ({why}); again in {} min or when the bank changes", REFUSED_RETRY.as_secs() / 60));
             return false;
         }
     }
@@ -403,6 +429,22 @@ mod tests {
         let b = crate::chatmarket::bank_booth(3);
         w.me.pos = Some(if at_bank { (b.1 - 1, b.2, 0) } else { (3090, 3750, 0) });
         w
+    }
+
+    /// a trip web walking refused ends the errand once (Ned Smith's 23,665 "no safe path" retries, 2026-11-28); anything else,
+    /// and a trip not refused (yet), runs as it was
+    #[test]
+    fn a_refused_trip_ends_the_errand() {
+        let mut h = Hand::new(entry(), true, Instant::now());
+        let d = step(&mut h, &world(false), Instant::now(), &[], false);
+        assert_eq!(d, Do::Travel(crate::chatmarket::bank_booth(3).1, crate::chatmarket::bank_booth(3).2));
+        assert_eq!(refuse(d.clone(), Some("no safe path to 0,3095,3489~3".into())), Do::Refused("no safe path to 0,3095,3489~3".into()));
+        assert_eq!(refuse(d.clone(), None), d, "rendering or ready: travel");
+        assert_eq!(refuse(Do::Wait, Some("x".into())), Do::Wait, "only a trip is refused");
+        // the retry wait knows the bank: a new meeting bank from the planner starts at once
+        let mut moved = entry(); moved.bank = 6;
+        assert_eq!(moved.key(), entry().key(), "the done set is keyed without the bank");
+        assert_ne!(moved.wait_key(), entry().wait_key());
     }
 
     #[test]
