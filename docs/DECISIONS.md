@@ -1168,3 +1168,36 @@ bank they will be shunned to join one of the other factions." and "It shouldn't 
 - **A trip needs a Ring of Duelling with 2+ charges** in the inventory or the bank (banks are per account: any booth
   finds it); it rubs twice (to the lobby, and to the Duel Arena on the way home).
 
+
+## 2026-11-28: Castle Wars, the exit run on tw-castle-wars (castle-wars)
+- **Image:** content `castle-wars` 58312be5e (level with content `rsarmy`, nothing to merge) on engine `rsarmy` 4da6c7ca
+  (it has the cache-import floor fix), `scripts/testworld.sh image castle-wars wt/content-castle-wars wt/engine-rsarmy`.
+- **Rule cases: `castlewarstest` ALL PASS**: join balance (Guthix to the short side), a capture and score, a drop and
+  its return, a death and respawn, a barricade set up and burnt, a catapult shot, every door means, the climbing rope,
+  the tunnel rocks, tickets for win/loss (3,3,1,1) and a 0-0 draw (1 each), the scoreboard, a red decorative helm
+  bought for 4 tickets, a god's portal (rabbit).
+- **A full bot game at the cap, 20 v 20, unattended:** the autofill split 40 into 20/20, the controller's own 2-minute
+  countdown started it, and it ran its 20 minutes: **13-13, a scoring draw, 2 tickets to each of the 40** (today's
+  rule), 26 captures, 176 deaths, longest Taken spell 63 s / 65 s (the 240 s stall bound holds).
+- **Density, measured on the test world's pod** (`docs/bench/2026-11-28-castle-wars-20v20.json`, `scripts/ticks.sh`;
+  the pod has no CPU limit and shares the host with world-0 and four test worlds, so the deltas count, not the
+  absolutes). The density phases are world + client_in + player + client_out; npc (~70 ms, 7,323 npcs) is the same in
+  every window:
+
+  | window | players | cycle mean / p99 (ms) | density phases (ms) |
+  |---|---|---|---|
+  | empty (before / after the runs: host drift) | 0 | 85.7 / 290 · 98.7 / 492 | 0.7 · 0.6 |
+  | 40 idle bots, one view (39 others each) | 40 | 130.3 / 685 | 34.1 |
+  | 20 + 20 in the waiting rooms | 40 | 137.3 / 469 | 39.5 |
+  | **20 v 20, game ticks ~830-1130** | 40 | **166.3 / 446, max 486, 0 ticks over 600** | **71.7** (player 18.7, client_out 40.7, client_in 7.8) |
+
+  **A game costs 2.1x an idle crowd of the same size** (+37.6 ms of density phases, +36 ms of cycle here): fighting,
+  chasing and re-clicking (player +16.7), combat masks (client_out +13.7) and the bots' ops (client_in +6.7).
+- **On world-0** the participants' base cost moves with them, so the added cost is that 1.1x activity on top of the
+  crowd. Scaled by world-0's 0.28 ms per player-tick (40 bots ≈ 11 ms), a 20 v 20 game adds **about 12 ms**: inside the
+  15 ms budget but not by much, so **the cap stays 20** and 30 v 30 is not offered. This is a projection: this pod's
+  per-player cost (0.85 ms idle) is about 3x world-0's average, and the test driver (one process, bots pumped in turn)
+  acts each bot about once per 0.8-0.9 s, against every tick for an rcarmy bot, so the activity share is an
+  underestimate. The world-0 ladder (10 → 20 → 30 a side) waits for the orchestrator's deploy.
+- `castlewarstest` gained `CW_IDLE=<n>` (the idle-crowd control). Phase means in `/rsarmy/ticks` can include one
+  tick wrapped by the Uint16 phase ring (65,441 ms seen in an empty window); use `cycle_ms_precise` and the medians.

@@ -1,0 +1,437 @@
+{
+ "what": "Castle Wars 20v20 density on tw-castle-wars (pod tw-castle-wars-74f6878c65-8sfqz, no CPU limit, shared host). scripts/ticks.sh summaries. phases_ms 'cycle'/'npc' means include one Uint16-wrapped tick in some windows; use cycle_ms_precise.",
+ "date": "2026-11-28",
+ "engine": "wt/engine-rsarmy 4da6c7ca",
+ "content": "castle-wars 58312be5e",
+ "windows": {
+  "empty_after": {
+   "ticks": 300,
+   "from_tick": 4862,
+   "to_tick": 5161,
+   "seconds": 179.604,
+   "cycle_ms_precise": {
+    "mean": 98.68,
+    "p50": 76.991,
+    "p95": 214.644,
+    "p99": 492.06,
+    "max": 1056.95
+   },
+   "phases_ms": {
+    "cycle": {
+     "mean": 98.173,
+     "p50": 77,
+     "p95": 214,
+     "p99": 492,
+     "max": 1057
+    },
+    "world": {
+     "mean": 0.553,
+     "p50": 0,
+     "p95": 1,
+     "p99": 7,
+     "max": 45
+    },
+    "client_in": {
+     "mean": 0.01,
+     "p50": 0,
+     "p95": 0,
+     "p99": 0,
+     "max": 1
+    },
+    "npc": {
+     "mean": 307.353,
+     "p50": 69,
+     "p95": 211,
+     "p99": 620,
+     "max": 65532
+    },
+    "player": {
+     "mean": 0.003,
+     "p50": 0,
+     "p95": 0,
+     "p99": 0,
+     "max": 1
+    },
+    "logout": {
+     "mean": 0.043,
+     "p50": 0,
+     "p95": 0,
+     "p99": 1,
+     "max": 6
+    },
+    "login": {
+     "mean": 0.01,
+     "p50": 0,
+     "p95": 0,
+     "p99": 0,
+     "max": 1
+    },
+    "zone": {
+     "mean": 0.4,
+     "p50": 0,
+     "p95": 1,
+     "p99": 11,
+     "max": 39
+    },
+    "client_out": {
+     "mean": 0,
+     "p50": 0,
+     "p95": 0,
+     "p99": 0,
+     "max": 0
+    },
+    "cleanup": {
+     "mean": 8.093,
+     "p50": 4,
+     "p95": 28,
+     "p99": 52,
+     "max": 75
+    }
+   },
+   "players": {
+    "mean": 0,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "max": 0
+   },
+   "npcs": {
+    "mean": 7323.267,
+    "p50": 7323,
+    "p95": 7324,
+    "p99": 7324,
+    "max": 7324
+   },
+   "bytes_out": {
+    "mean": 0,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "max": 0
+   },
+   "over_budget_ticks": 3
+  },
+  "idle40_one_view": {
+   "ticks": 300,
+   "from_tick": 4389,
+   "to_tick": 4688,
+   "seconds": 179.827,
+   "cycle_ms_precise": {
+    "mean": 130.328,
+    "p50": 81.326,
+    "p95": 333.926,
+    "p99": 685.238,
+    "max": 1957.113
+   },
+   "phases_ms": {
+    "cycle": {
+     "mean": 130.287,
+     "p50": 81,
+     "p95": 334,
+     "p99": 685,
+     "max": 1957
+    },
+    "world": {
+     "mean": 4.073,
+     "p50": 2,
+     "p95": 13,
+     "p99": 28,
+     "max": 117
+    },
+    "client_in": {
+     "mean": 1.053,
+     "p50": 0,
+     "p95": 4,
+     "p99": 16,
+     "max": 26
+    },
+    "npc": {
+     "mean": 71.19,
+     "p50": 42,
+     "p95": 173,
+     "p99": 392,
+     "max": 1349
+    },
+    "player": {
+     "mean": 1.987,
+     "p50": 1,
+     "p95": 10,
+     "p99": 29,
+     "max": 42
+    },
+    "logout": {
+     "mean": 0.02,
+     "p50": 0,
+     "p95": 0,
+     "p99": 1,
+     "max": 1
+    },
+    "login": {
+     "mean": 0.013,
+     "p50": 0,
+     "p95": 0,
+     "p99": 0,
+     "max": 2
+    },
+    "zone": {
+     "mean": 0.313,
+     "p50": 0,
+     "p95": 1,
+     "p99": 3,
+     "max": 42
+    },
+    "client_out": {
+     "mean": 27.017,
+     "p50": 14,
+     "p95": 90,
+     "p99": 135,
+     "max": 248
+    },
+    "cleanup": {
+     "mean": 7.673,
+     "p50": 3,
+     "p95": 22,
+     "p99": 54,
+     "max": 63
+    }
+   },
+   "players": {
+    "mean": 40,
+    "p50": 40,
+    "p95": 40,
+    "p99": 40,
+    "max": 40
+   },
+   "npcs": {
+    "mean": 7323,
+    "p50": 7323,
+    "p95": 7323,
+    "p99": 7323,
+    "max": 7323
+   },
+   "bytes_out": {
+    "mean": 560,
+    "p50": 560,
+    "p95": 560,
+    "p99": 560,
+    "max": 560
+   },
+   "over_budget_ticks": 5
+  },
+  "waiting_20_20": {
+   "ticks": 150,
+   "from_tick": 1489,
+   "to_tick": 1638,
+   "seconds": 89.754,
+   "cycle_ms_precise": {
+    "mean": 137.27,
+    "p50": 105.328,
+    "p95": 319.126,
+    "p99": 469.093,
+    "max": 937.023
+   },
+   "phases_ms": {
+    "cycle": {
+     "mean": 137.133,
+     "p50": 105,
+     "p95": 319,
+     "p99": 469,
+     "max": 937
+    },
+    "world": {
+     "mean": 4.447,
+     "p50": 2,
+     "p95": 14,
+     "p99": 30,
+     "max": 53
+    },
+    "client_in": {
+     "mean": 1.28,
+     "p50": 0,
+     "p95": 6,
+     "p99": 13,
+     "max": 16
+    },
+    "npc": {
+     "mean": 69.767,
+     "p50": 58,
+     "p95": 165,
+     "p99": 281,
+     "max": 299
+    },
+    "player": {
+     "mean": 4.68,
+     "p50": 1,
+     "p95": 15,
+     "p99": 33,
+     "max": 250
+    },
+    "logout": {
+     "mean": 0.007,
+     "p50": 0,
+     "p95": 0,
+     "p99": 0,
+     "max": 1
+    },
+    "login": {
+     "mean": 0.02,
+     "p50": 0,
+     "p95": 0,
+     "p99": 0,
+     "max": 3
+    },
+    "zone": {
+     "mean": 0.393,
+     "p50": 0,
+     "p95": 1,
+     "p99": 7,
+     "max": 18
+    },
+    "client_out": {
+     "mean": 29.06,
+     "p50": 16,
+     "p95": 99,
+     "p99": 137,
+     "max": 368
+    },
+    "cleanup": {
+     "mean": 7.08,
+     "p50": 3,
+     "p95": 28,
+     "p99": 32,
+     "max": 41
+    }
+   },
+   "players": {
+    "mean": 40,
+    "p50": 40,
+    "p95": 40,
+    "p99": 40,
+    "max": 40
+   },
+   "npcs": {
+    "mean": 7323,
+    "p50": 7323,
+    "p95": 7323,
+    "p99": 7323,
+    "max": 7323
+   },
+   "bytes_out": {
+    "mean": 917.46,
+    "p50": 440,
+    "p95": 506,
+    "p99": 3920,
+    "max": 55400
+   },
+   "over_budget_ticks": 1
+  },
+  "game_20v20_mid": {
+   "ticks": 300,
+   "from_tick": 2583,
+   "to_tick": 2882,
+   "seconds": 179.666,
+   "cycle_ms_precise": {
+    "mean": 166.291,
+    "p50": 145.913,
+    "p95": 340.285,
+    "p99": 446.04,
+    "max": 486.289
+   },
+   "phases_ms": {
+    "cycle": {
+     "mean": 165.823,
+     "p50": 146,
+     "p95": 339,
+     "p99": 434,
+     "max": 486
+    },
+    "world": {
+     "mean": 4.533,
+     "p50": 2,
+     "p95": 13,
+     "p99": 31,
+     "max": 153
+    },
+    "client_in": {
+     "mean": 7.757,
+     "p50": 2,
+     "p95": 36,
+     "p99": 62,
+     "max": 100
+    },
+    "npc": {
+     "mean": 70.027,
+     "p50": 59,
+     "p95": 147,
+     "p99": 233,
+     "max": 254
+    },
+    "player": {
+     "mean": 18.69,
+     "p50": 14,
+     "p95": 52,
+     "p99": 70,
+     "max": 119
+    },
+    "logout": {
+     "mean": 0.03,
+     "p50": 0,
+     "p95": 0,
+     "p99": 1,
+     "max": 1
+    },
+    "login": {
+     "mean": 0.01,
+     "p50": 0,
+     "p95": 0,
+     "p99": 0,
+     "max": 1
+    },
+    "zone": {
+     "mean": 0.257,
+     "p50": 0,
+     "p95": 1,
+     "p99": 3,
+     "max": 14
+    },
+    "client_out": {
+     "mean": 40.673,
+     "p50": 31,
+     "p95": 107,
+     "p99": 157,
+     "max": 230
+    },
+    "cleanup": {
+     "mean": 7.293,
+     "p50": 4,
+     "p95": 25,
+     "p99": 35,
+     "max": 87
+    }
+   },
+   "players": {
+    "mean": 40,
+    "p50": 40,
+    "p95": 40,
+    "p99": 40,
+    "max": 40
+   },
+   "npcs": {
+    "mean": 7327,
+    "p50": 7327,
+    "p95": 7327,
+    "p99": 7327,
+    "max": 7327
+   },
+   "bytes_out": {
+    "mean": 1657.807,
+    "p50": 1546,
+    "p95": 2683,
+    "p99": 2991,
+    "max": 3623
+   },
+   "over_budget_ticks": 0
+  }
+ },
+ "game": "13-13 scoring draw, 26 captures, 2 tickets each to all 40, longest Taken 63/65 s; game ticks ~830-1130 in the mid window"
+}

@@ -94,6 +94,14 @@ chosen and labelled **ours** in the scripts.
   renders it in **6 ticks from anywhere** (Falador, Varrock, Edgeville alike; no path without a ring), and the way back
   rings to the Duel Arena and walks: lobby → Varrock 142 ticks, → Edgeville 260, → Falador 348 (webwalk ETAs).
 
+### Exit run (2026-11-28, tw-castle-wars)
+**Met on the test world:** `castlewarstest` ALL PASS (every rule case above), then an unattended 20 v 20 bot game:
+autofill 20/20, the controller's own countdown, 20 minutes, **13-13 (a scoring draw), 2 tickets each to all 40**,
+26 captures. Ticks over game ticks ~830-1130 on the pod: cycle 166.3 ms mean, p99 446, no tick over 600; a game
+costs 2.1x an idle 40-bot crowd (+37.6 ms of player/client phases on that pod), projected **about +12 ms on world-0**
+for 20 v 20 (docs/DECISIONS.md 2026-11-28; `docs/bench/2026-11-28-castle-wars-20v20.json`). The cap stays 20.
+The world-0 ladder waits for the orchestrator's deploy.
+
 ### Team cap and performance shape
 **20 per side, 40 in the game** (ours). The real rules give no cap on a regular world. Section 3's arithmetic puts
 20v20 at about 7 ms worst case (every pair in view, 3× masks for combat) against the 15 ms dense-feature budget,
