@@ -258,6 +258,9 @@ def plan_house(house, ctx, prev, items, lv=None):
     mine = [h for h in allh if (h["account"] in members) or (h["account"] is None and house == "falador-charter")]
     hold = {(h["account"], h["item"]): h["n"] for h in mine}
     live, settled, expired = settle(prev.get("issued") or [], ctx["works"], house, hold, now)
+    # a consolidation still in flight from a giver that is working stock now (issued before it was, or before it took the job):
+    # dropped, so the hand-over is cancelled on this run (it would hold the bot up to SETTLE_S otherwise)
+    live = [e for e in live if e.get("to", ARCHITECT) == ARCHITECT or not held_as_stock(e["from"])]
     seq = prev.get("nextSeq", 1)
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "now": now, "house": house, "steward": steward,
            "works": rows, "keep": {}, "stock": {}, "reserve": {}, "reservePods": {}, "consolidate": [], "deliver": [],

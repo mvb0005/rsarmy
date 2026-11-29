@@ -126,6 +126,10 @@ class Moves(unittest.TestCase):
         r = st.plan_house(CH, ctx(ws, bots, {"swarm": s}), {}, ITEMS, lv={})
         self.assertEqual([e["from"] for e in r["consolidate"]], ["Cy Chandl"])   # a Digger's bars still move; the Carrier's don't
         self.assertTrue(any("Tia Turner (Carrier)" in n for n in r["notes"]))
+        # a Carrier consolidation still in flight from an earlier run is dropped at once (cancelled), not held to SETTLE_S
+        old = {"from": "Tia Turner", "to": "Edda Reeve", "items": [{"item": "steel_bar", "n": 2856}], "tag": "stw-x-1", "at": 9_900, "base": 2856}
+        r = st.plan_house(CH, ctx(ws, bots, {"swarm": s}), {"issued": [old]}, ITEMS, lv={})
+        self.assertNotIn("Tia Turner", [e["from"] for e in r["issued"]])
         # a loot runner's banked loot is the house's toll: it stays a giver
         s = state(bots=[("Gwen Miller", [(532, 900)])])
         s["fleet"]["loot_runners"] = {"giants": {"runner": "Gwen Miller", "banked": {}}}
