@@ -118,7 +118,7 @@ context on every turn. 106 branches merged, yet 0/5 builds were released, becaus
   session. Don't run a week-long session.
 - **Cheap, narrow agents.** Use the typed agents (`debug`, `quester`, `watchdog`) or `general-purpose` with
   `model: "sonnet"` and a short brief. Opus only for a design task the user named. No forks. The hook
-  `.claude/hooks/guard-agent.py` enforces this once it's wired into `.claude/settings.json` (a user action; tests:
+  `.claude/hooks/guard-agent.py` enforces this (PreToolUse Agent in `.claude/settings.json`; tests:
   `python3 .claude/hooks/test_guard_agent.py`).
 - **Triage is script-first:** `bots/tools/triage-gate.py`. An agent wakes only for new or growing clusters, and one
   fix covers a root cause, not one incident (skill `triage`).
