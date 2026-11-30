@@ -26,6 +26,12 @@ class Gate(unittest.TestCase):
         out = gate.changes({"swarm-0": [c("reach", "Thief", "lumb", 9)]}, {k: 4}, 3)
         self.assertEqual(out, ["GROWING swarm-0 reach Thief @ lumb: 4 -> 9 bots (d)"])
 
+    def test_quiet_window_does_not_renew(self):
+        # present, absent for a window, present again: the run in between keeps the key (main() keeps 4 h of keys),
+        # so changes() sees it as known and stays quiet
+        k = "swarm-0|reach|Thief|lumb"
+        self.assertEqual(gate.changes({"swarm-0": [c("reach", "Thief", "lumb", 10)]}, {k: 10}, 3), [])
+
     def test_pods_are_separate(self):
         out = gate.changes({"swarm-rc-0": [c("reach", "Thief", "lumb", 5)]}, {"swarm-0|reach|Thief|lumb": 5}, 3)
         self.assertEqual(len(out), 1)

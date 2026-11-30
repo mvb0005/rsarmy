@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """triage-gate: decide, without a model, whether this triage cycle needs an agent at all.
 
-Runs `triage.py --json` in every swarm pod (podrun), compares each incident cluster with the previous run and prints
+Runs `triage.py --json` in every swarm pod (podrun), compares each incident cluster with the last 4 h of runs and prints
 only what changed:
 
   NEW <pod> <class> <job> @ <place>: <bots> bots (<detail>)
@@ -40,8 +40,12 @@ def key(pod, c):
     return "|".join([pod, c["class"], c["job"], str(c.get("place") or "?")])
 
 
+MEMORY_S = 4 * 3600  # a cluster seen in the last 4 h is known: quiet windows don't make it NEW again
+
+
 def changes(pods, prev, min_bots):
-    """NEW: an unseen cluster with at least min_bots bots. GROWING: a seen one up by at least min_bots and by half."""
+    """NEW: a cluster unseen for MEMORY_S with at least min_bots bots. GROWING: a known one up by at least min_bots and
+    by half over its last seen size. prev maps key -> last seen bot count (already filtered to MEMORY_S)."""
     out = []
     for pod, clusters in pods.items():
         for c in clusters:
@@ -62,17 +66,20 @@ def main():
     ap.add_argument("--top", type=int, default=25)
     ap.add_argument("--reset", action="store_true")
     a = ap.parse_args()
-    prev = {}
+    now, seen = int(time.time()), {}
     if STATE.exists() and not a.reset:
-        try: prev = json.loads(STATE.read_text()).get("clusters", {})
-        except ValueError: prev = {}
+        try: seen = json.loads(STATE.read_text()).get("seen", {})  # key -> [last_seen_t, bots then]
+        except ValueError: seen = {}
+    seen = {k: v for k, v in seen.items() if now - v[0] < MEMORY_S}
+    prev = {k: v[1] for k, v in seen.items()}
     pods = run_triage(a.since, a.top)
     if not pods:
         print("GATE: triage returned nothing (pods down?): wake the watchdog"); return
     lines = changes(pods, prev, a.min_bots)
     STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps({"t": int(time.time()),
-                                 "clusters": {key(p, c): len(c["bots"]) for p, cs in pods.items() for c in cs}}))
+    for p, cs in pods.items():
+        for c in cs: seen[key(p, c)] = [now, len(c["bots"])]
+    STATE.write_text(json.dumps({"t": now, "seen": seen}))
     for l in lines: print(l)
     print("GATE: quiet" if not lines else f"GATE: {len(lines)} changed")
 

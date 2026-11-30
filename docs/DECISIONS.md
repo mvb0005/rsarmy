@@ -593,3 +593,15 @@ region Mine".
   `("water_orb", 571, true)` before works.yaml is applied. The architect test fails until then.
 - The Quartermaster toll pile for the rest of the steel (STEWARDS.md) is proposed, not built.
 **Reverse:** revert the branch's commits. Live Works still carry the old aspects until works.yaml is applied.
+
+## 2026-11-30: work efficiently: WIP limit 2, one topic per session, cheap typed agents, script-first triage (supersedes the 2026-11-26 triage-sprint cadence)
+- Why: the 11-14..11-29 transcript review found ~67M output tokens but ~19B cache reads. One session ran 3,784 turns, read
+  2B cache tokens and spawned 549 subagents (238 watchdog, 149 debug). Opus general-purpose owners read ~110M cache tokens
+  each, and forks read 5B in the quest session. 106 branches merged, yet 0/5 builds were released and no keystones
+  landed, because 11 workstreams ran at once. 54 GB of merged worktrees were left behind. The user approved every rule.
+- What: CLAUDE.md "Working efficiently". `bots/tools/triage-gate.py` runs every 30 min without a model, and only
+  NEW/GROWING clusters (4 h memory) wake the watchdog. One debug agent per root cause, at most 2 at once.
+  `.claude/hooks/guard-agent.py` denies forks, Fable and untyped agents with no model, and asks before Opus. The quester
+  moves from opus to sonnet. checkpoint step 6 removes worktrees at merge and ends the session. The fleet and rc-army
+  skills are split into a core plus references, and old ADRs are archived to docs/decisions/.
+- Reverse: revert the commits. The old loop is in git history (triage skill, 2026-11-26).
