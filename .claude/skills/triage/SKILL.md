@@ -70,20 +70,22 @@ triage clusters them; **debug the headline class, not the tail.**
 | any trade, desk or timing class | `tick-perfect` too |
 
 ## The loop (the orchestrating session runs it; subagents can't spawn subagents)
-1. Every 30 min (`/loop 30m`), spawn **`watchdog`** (haiku, read-only). It runs `fixes.py check`,
-   `triage.py --brief 5`, `triage.py --deaths --completes 120` and `rcarmy-health.py`, and returns at most 5 BRIEF lines.
-2. For each BRIEF, spawn **`debug`** (sonnet; at most 3 at once) with the brief verbatim. It proves a cause, then
-   ships a small fix or one diagnostic log line, each with a ledger entry, or writes a handoff.
-3. For each handoff spawn **`quester`** (opus) for quest work, or a general-purpose agent with the handoff for
-   anything else.
-   Start it with one command in the orchestrating session:
-   `/loop 30m Run one triage cycle (triage skill): spawn the watchdog agent; for each BRIEF spawn a debug agent (at most 3 at once, background) with the brief verbatim; give handoffs to a quester (quests) or a general agent; reply with one line per brief.` (Agents deploy their own fixes: deploys log no one out.)
-4. **Each cycle is a sprint** (user, 2026-11-26: keep the 30-min cadence; don't slow down when quiet). After the briefs
-   have their agents, fill any free slot (at most 3 agents running in total) with the **top `ready` item of
-   `docs/BACKLOG.md`**. Brief that agent with the item text plus the usual rules, and have it move the item to Done with
-   its sha and live numbers. Add new follow-ups from agent reports, and parked items that keep recurring, to the backlog
-   as they come up.
-5. Never fork for this: a fork starts with the parent's whole context (50 forks re-read 2.1 G tokens, 2026-11-18/19).
+**Script first, model second** (user, 2026-11-30; replaces the 2026-11-26 "every cycle is a sprint" rule). Measured
+11-21..27: 238 watchdog + 149 debug runs in one session while incidents stayed at ~125k per 37 h. A model only wakes
+for what changed.
+1. Every 30 min (`/loop 30m`), run **`bots/tools/triage-gate.py`** (plain Bash, no agent). It runs `triage.py --json`
+   in every pod, compares each cluster with the last run, and prints `NEW` / `GROWING` lines and then `GATE: quiet` or
+   `GATE: <n> changed`. **Quiet means reply in one line and stop.** Steady known clusters are backlog, not a wake-up.
+2. Only on changed lines, spawn **`watchdog`** (haiku, read-only) with them. It runs `fixes.py check`, `triage.py --brief 5` and
+   `rcarmy-health.py`, and returns at most 5 BRIEF lines, **one per root cause** (merge clusters that share one).
+3. For each BRIEF, spawn **`debug`** (sonnet; at most 2 at once) with the brief verbatim. It proves a cause, then ships
+   a fix for the whole cluster, or one diagnostic log line, each with a ledger entry, or writes a handoff.
+4. For each handoff, spawn **`quester`** (sonnet) for quest work, or `general-purpose` with `model: "sonnet"`.
+   Start the loop with one command:
+   `/loop 30m Run one triage cycle (triage skill): run bots/tools/triage-gate.py; if GATE: quiet, reply in one line and stop; otherwise spawn the watchdog with the NEW/GROWING lines, then one debug agent per BRIEF (at most 2 at once, background); reply with one line per brief.`
+5. Backlog items (`docs/BACKLOG.md`) are picked deliberately inside the WIP limit (CLAUDE.md "Working efficiently"),
+   not to fill free agent slots every cycle.
+6. Never fork. The `.claude/hooks/guard-agent.py` hook denies forks, and any untyped agent that doesn't set a model.
 
 ## Where the army runs
 The army runs in two pods: `swarm-rc` (the RC group) and `swarm` (fleet, steels, supply); `scripts/swarm.sh`,

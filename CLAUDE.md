@@ -109,6 +109,22 @@ The cluster's published ports (8888/43594) clash with a local boot. See the skil
   `main` or making anything public.
 - Conventions (scripts, config, measurement, commits, docs): `docs/DEVELOPMENT.md`.
 
+## Working efficiently (user, 2026-11-30)
+Measured 11-14..11-29: ~67M output tokens but ~19B cache reads. Long sessions and long-lived agents re-read their
+context on every turn. 106 branches merged, yet 0/5 builds were released, because 11 workstreams ran at once.
+- **WIP limit: at most 2 workstreams open.** A workstream is done when it's merged to main, live and verified. Finish
+  one before starting another, and say which two are open when asked to start a third.
+- **One topic per session.** When it lands, `checkpoint`, write a short handoff, and have the user start a fresh
+  session. Don't run a week-long session.
+- **Cheap, narrow agents.** Use the typed agents (`debug`, `quester`, `watchdog`) or `general-purpose` with
+  `model: "sonnet"` and a short brief. Opus only for a design task the user named. No forks. The hook
+  `.claude/hooks/guard-agent.py` enforces this (tests: `python3 .claude/hooks/test_guard_agent.py`).
+- **Triage is script-first:** `bots/tools/triage-gate.py`. An agent wakes only for new or growing clusters, and one
+  fix covers a root cause, not one incident (skill `triage`).
+- **No polling.** Run long things with `run_in_background` and wait for the completion notification. No `until`/`sleep`
+  loops, and no Monitor babysitting.
+- **Remove worktrees at merge** (skill `checkpoint` step 6).
+
 ## Skills and guardrails (`.claude/`)
 **House rule: a process done more than once gets a skill** (`/make-skill`). If a skill is wrong, fix it in the same
 session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first real run.
