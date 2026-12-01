@@ -31,11 +31,13 @@ pub const CLAY: u16 = 434;
 pub const SOFTCLAY: u16 = 1761;
 pub const BUCKET: u16 = 1925;
 pub const BUCKET_WATER: u16 = 1929;
-/// the Edgeville well (loc 884, 2x2, map m48_54) and the Barbarian Village potter's wheels (loc 2642 at 3087,3409 and 3087,3410, forceapproach east)
+/// the Edgeville well (loc 884, 2x2, map m48_54) and the Barbarian Village potter's wheels (loc 2642 at 3087,3409 and 3087,3410, forceapproach east, rotation 2)
 pub const WELL: (u16, i32, i32) = (884, 3084, 3502);
 pub const WHEEL: (u16, i32, i32) = (2642, 3087, 3409);
 const AT_WELL: (i32, i32) = (3086, 3500);
-const AT_WHEEL: (i32, i32) = (3088, 3409);
+/// the wheels' open side is the WEST one (loc rotation 2 turns forceapproach=east round): from 3088,3409 the server said "I can't reach that!"
+/// (live 2026-12-01); webwalk reaches 3086,3409 from the east side by the hut's door, 10 tiles
+const AT_WHEEL: (i32, i32) = (3086, 3409);
 /// bucket_empty spawns (map obj 1925) the web walk reaches, the cheapest from the Edgeville bank first (risk 19, 31, 47). The Lumbridge one at
 /// 3225,3294 is walled in (webwalk: no path; live 2026-12-01 "I can't reach that!")
 pub const BUCKET_SPOTS: [(i32, i32); 3] = [(3026, 3289), (3020, 3291), (3121, 3359)];
