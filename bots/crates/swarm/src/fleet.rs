@@ -3130,7 +3130,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             exec.set(vec![Action::Wait { until: Cond::All(vec![Cond::Lacks(crate::events::OBJ_GENIE_LAMP), Cond::Lacks(crate::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
         }
     }
-    w.messages.clear(); // the plant answers re-queued above were for interrupt alone
+    // (trade requests stay for the errand below: handover's receiver answers only a request it sees in w.messages, and this drain
+    // hid them, so no fleet receiver ever answered its giver: Ned Smith → Bo Chandl 1900 swordfish, 2026-11-30)
+    w.messages.retain(|m| m.ends_with(":tradereq:"));
     for l in ev.log.drain(..) { sh.lock().event(format!("{name}: {l}")); }
     // a delivery to the Architect (deliver.rs) or a hand-over (handover.rs: a steward's consolidation, docs/factions/STEWARDS.md
     // "Control keys"), for every fleet job (audit F1: fleet bots never reached deliver::tick). It starts only at a safe moment and
@@ -3150,9 +3152,11 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                 _ => {}
             }
             publish_live(name, &m, w, exec, sh, Some("delivering"));
+            w.messages.clear();
             return None;
         }
     }
+    w.messages.clear();
     if m.job == Job::Cook { cook_book(name, w, sh); }
     let mut at_desk = wants_desk(&m, w);
     // a combat-shift pilot's kit (farm::kit_tick, supply.rs Orderer::Pilot): its orders on the book, and on its shift in its pen the
