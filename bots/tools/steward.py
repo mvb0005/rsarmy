@@ -783,6 +783,8 @@ MAGE_ITEMS = {  # status key: (obj, item, low (bank under it -> ask), chunk, lea
     "bank_mind": (558, "mindrune", 150, 400, 100),
     "bank_food": (373, "swordfish", 8, 25, 8),
 }
+MAGE_BUSY = {"Crafter2", "Mule", "Feeder", "BankFerry", "Courier", "Runner", "Cook"}   # the RC army's air and the food desk are working stock
+MAGE_BANK = (3011, 3354)   # the trainer's bank (swarm mage.rs BANK)
 MAGE_STRIKE_LEVEL = 17   # wind strike (mind) below it, wind bolt (chaos) from it
 
 
@@ -810,11 +812,14 @@ def mage_moves(ctx, prev, now):
             lvl = v.get("level") or 1
             if have is None or have >= low or any(e["to"] == a and e["obj"] == obj for e in live): continue
             if (item == "mindrune" and lvl >= MAGE_STRIKE_LEVEL) or (item == "chaosrune" and lvl < MAGE_STRIKE_LEVEL): continue
-            held = sorted(((n - used.get((b["spec"]["account"], obj), 0), b["spec"]["account"]) for b in ctx["bots"]
-                           for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a
-                           and (b.get("status") or {}).get("phase") not in TAL_AWAY
-                           and not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners)), reverse=True)
+            held = [(n - used.get((b["spec"]["account"], obj), 0), b["spec"]["account"]) for b in ctx["bots"]
+                    for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a
+                    and (b.get("status") or {}).get("phase") not in TAL_AWAY
+                    and job.get(b["spec"]["account"]) not in MAGE_BUSY
+                    and not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners)]
             held = [h for h in held if h[0] >= least]
+            # the trainer walks to the giver's bank: the nearest big holder first (a holder's n is worth n/10 tiles)
+            held.sort(key=lambda h: (math.dist(MAGE_BANK, (pos.get(h[1]) or (0, 9999))[:2]) - h[0] / 10, h[1]))
             if not held:
                 notes.append(f"{a} wants {item}: no bank that is not working stock shows {least}+"); continue
             n, giver = held[0]

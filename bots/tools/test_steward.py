@@ -384,13 +384,13 @@ class MageSupply(unittest.TestCase):
         def bot(a, job, bank, phase="Busy"):
             return {"spec": {"account": a, "job": job}, "metadata": {"labels": {}}, "status": {"owner": "swarm-0", "phase": phase, "job": job, "bank": bank}}
         bots = [bot("Fish", "Fisher", {"chaosrune": 839, "swordfish": 60}), bot("Gwen", "Carrier", {"chaosrune": 2242}), bot("Steel", "Duelist", {"chaosrune": 900}),
-                bot("Miner", "Miner", {"airrune": 300000}), bot("Quartz", "Crafter2", {"airrune": 5000000})]
+                bot("Miner", "Miner", {"airrune": 300000}), bot("Quartz", "Crafter2", {"airrune": 5000000}), bot("Cook", "Cook", {"swordfish": 37000})]
         view = {"level": 20, "bank_chaos": 0, "bank_air": 0, "bank_mind": 0, "bank_food": 0}
         ctx = {"bots": bots, "states": {"swarm-rc": {"mages": {"Mage": view}}, "swarm": {"fleet": {"bots": [{"name": "Fish", "pos": [2946, 3368, 0]}]}}}}
         moves, notes = st.mage_moves(ctx, [], 10_000)
         got = {e["site"]: (e["from"], e["n"], e["to"], e["pod"], e["rpod"], e["noted"]) for e in moves}
         self.assertEqual(got["mage-chaosrune"], ("Fish", 839, "Mage", "swarm", "swarm-rc", False), "not the Carrier or the Duelist")
-        self.assertEqual(got["mage-airrune"][:3], ("Quartz", 30000, "Mage"), "any holder not protected: Quartz is a Crafter2")
+        self.assertEqual(got["mage-airrune"][:3], ("Miner", 30000, "Mage"), "not the Crafter2 (the army's air)")
         self.assertEqual(got["mage-swordfish"][:2], ("Fish", 25))
         self.assertNotIn("mage-mindrune", got, "past 17 it casts bolts: no mind runes")
         self.assertTrue(all(e["tag"].startswith(st.TAL_TAG) for e in moves))
