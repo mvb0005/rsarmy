@@ -283,12 +283,10 @@ def pen_ok(x, z):
 # Mining training (W3, 2026-11-28; swarm minetrain.rs): the runite rocks need Mining 85, the Charter's best was 77 at ~3k xp/h on
 # the guild coal (one Digger per rock, banked). Each training site is a 3-4 rock iron spot that one Digger works rock to rock as each
 # respawns (no home rock), the ore dropped (iron: 132k notes in stock): ~25k xp/h with a rune pickaxe. The rocks leave the ore
-# sites. Varrock east's are in a giant rat's reach (level 3), all of them, so task::gather works them anyway. The Fight Arena's two
-# are the hub's (two boat fares away from the east).
+# sites. Varrock east's are in a giant rat's reach (level 3), all of them, so task::gather works them anyway. The Fight Arena's rocks stay the hub's ore site (iteration 6:
+# main wins; the 76 sites were dropped).
 TRAIN = [  # (name, rocks, centre, min): the best Digger takes the 77 site first (fleet.rs best_site band)
     ('train_iron_varrock_east', [(3285, 3368), (3285, 3369), (3286, 3369)], (3286, 3368), 77),
-    ('train_iron_fight_arena_north', [(2625, 3150), (2625, 3151), (2626, 3149), (2626, 3150)], (2626, 3151), 76),
-    ('train_iron_fight_arena_south', [(2627, 3142), (2628, 3140), (2628, 3141)], (2627, 3141), 76),
 ]
 TRAIN_ROCKS = {p for _, rocks, _, _ in TRAIN for p in rocks}
 def ore_sites(ore, partial=False, wild=False):
