@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 /// (2 left the crafter waiting for its next partner: xph10 145k → 131k, open 5.3 → 6.5 t; 3 measured next, 2026-11-17)
 pub const N: f32 = 3.0;
 const SEED_C: f32 = 4.8;
+/// the crafter's ideal cycle in seconds (army::IDEAL_CYCLE ticks)
+fn ideal_c() -> f32 { crate::army::IDEAL_CYCLE as f32 * 0.6 }
 /// the loaded walk Edgeville bank → body ruins (113 tiles at 1 a tick) + the ruins: ~75 s (ferries walk while loaded)
 const SEED_T: f32 = 75.0;
 
@@ -34,7 +36,11 @@ fn mean(v: &VecDeque<f32>, seed: f32) -> f32 { if v.is_empty() { seed } else { v
 
 impl D {
     fn t(&self) -> f32 { mean(&self.trips, SEED_T) }
-    fn c(&self) -> f32 { mean(&self.gaps, SEED_C) }
+    /// the crafter's pace: never slower than his ideal cycle. Gaps measure supply as well as the crafter: a starved gap
+    /// (partner 1-3 ticks late) counted as pace lowered the limit, which starved him more. The beat released one ferry
+    /// per measured C and arrivals came one per C, a fixed point at any C (5.44 s held for hours, xph60 ~122k vs ~152k
+    /// fed, 2026-12-01). Over-supply only queues a ferry in the altar, which costs nothing.
+    fn c(&self) -> f32 { mean(&self.gaps, SEED_C).min(ideal_c()) }
     fn limit(&self) -> f32 { self.t() / self.c() + N }
     fn prune(&mut self) {
         let lapse = Duration::from_secs_f32((3.0 * self.t()).max(180.0));
@@ -76,6 +82,8 @@ pub fn may_go(name: &str) -> bool {
 /// A ferry that is loaded away from the bank (after a reload, a re-plan) counts as committed.
 /// (registered mid-trip, so its arrival is no T sample: after a reload those were 30 s instead of ~75 and starved the
 /// crafter, xph10 116k, 2026-11-17)
+/// Only for a ferry within reach of the bank → ruins corridor (the caller checks): five loaded ferries stuck near
+/// Yanille re-registered on every re-plan and held a third of the limit with loads that never came (2026-12-01).
 pub fn on_the_way(name: &str) { with(|d| { if !d.released.contains_key(name) { d.released.insert(name.to_string(), Instant::now()); d.mid_trip.insert(name.to_string()); } }) }
 
 /// The crafter traded with `name`: its load arrived (T sample), and the crafter's pace (C sample).
@@ -118,5 +126,9 @@ mod tests {
         assert_eq!(goes, 1);
         assert!(may_go("f0"), "a released ferry stays released");
         assert!(!may_go("f1"), "spaced by C/2");
+    }
+    #[test]
+    fn pace_never_slower_than_the_ideal_cycle() {
+        with(|d| { d.gaps = (0..30).map(|_| 5.44).collect(); assert!((d.c() - ideal_c()).abs() < 1e-6); d.gaps = (0..30).map(|_| 4.2).collect(); assert!((d.c() - 4.2).abs() < 1e-6); d.gaps.clear(); });
     }
 }
