@@ -1727,6 +1727,12 @@ pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let mark = cand.into_iter().take(6).find(|n| w.dist(n.x, n.z) <= 1 || reachable(w, (n.x, n.z), 1));
     // no mark in sight: wait here for one (the rest of the plan would walk us off to where we can't pay or work)
     let Some(mark) = mark else { return Some(vec![Action::WalkNear(c.0, c.1, 3)]) };
+    // Yanille's west mark stands inside a house (door 1533 at 2563,3082): the engine's op path doesn't open doors, so a
+    // pick from outside the wall answers "I can't reach that!" for ever (Lux Dolomite, Beryl, Juno Peridot, Eli Azurite at
+    // 2565..2569,3086, 115 min, 2026-12-01). Web walk beside the mark first (it opens the door).
+    if west_side(c.0) && !at(w, (mark.x, mark.z), 1) {
+        if let Some(v) = go(rt, w, (mark.x, mark.z), &[], 1) { if !v.is_empty() { return Some(v); } }
+    }
     // a failed pick hits 1 and stuns: not a Thief (whose death is its heal), so rest first (Diggers died here at 10 hp, 2026-11-22)
     if w.stats.get(&3).map_or(false, |s| s.1 < EARN_MIN_HP) { return Some(vec![Action::Wait { until: Cond::HpAtLeast(EARN_RESUME_HP), timeout: 300 }]); }
     Some(vec![Action::OpNpcId { op: 3, nid: mark.nid, timeout: 30, until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }])
