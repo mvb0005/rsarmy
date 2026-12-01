@@ -79,7 +79,7 @@ pub fn order_cap(p: &Pen) -> usize {
     cap_with(p, order, seen.iter().find(|e| e.0 == p.name).map(|e| (e.1, e.2.elapsed())))
 }
 /// a pen's cap in the deal: a hunt follows its order, every other pen its own cap
-pub fn cap(p: &Pen) -> usize { if is_hunt(p) { order_cap(p) } else { p.cap } }
+pub fn cap(p: &Pen) -> usize { if is_hunt(p) { order_cap(p) } else if p.name == crate::farm::DARK_WIZARDS.name { crate::farm::wizard_cap() } else { p.cap } }
 
 /// a pen in the Wilderness (its zone, or the surface it lies under): fed and retreating at the Edgeville bank
 pub fn wild(p: &Pen) -> bool {
