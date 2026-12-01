@@ -129,3 +129,17 @@ training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafte
   line until the wizards pen (2 Steels, 2/128 a kill) drops them. Earth has 172 in the Steels' banks (the views fill as they bank). Ada
   Slate (RC 1) trains air to 9 first, then `talisman_moves` hands her an earth talisman.
 - Left: other-system 1 (Smith), no-capability 2 (magic, craft 46), fire/water talismans.
+
+### Iteration 5 result (2026-12-01, merged ddce6755, swarm pod deployed 04:43Z, measured 04:59Z)
+- Cause: **npc 172 was never invisible.** In every old `FARM no target in wizards (... seen 0 ...)` line `last_op` was true: the fighter had just
+  killed one of the two spawns and the other was dead too (60 s respawn, `seen` counts only type 172, not the nine young wizards 174).
+  The old log (swarm-0, 03:58-04:40Z) already held a water talisman (Vic Steel, 3226,3375). What starved the pen was staffing: `IDLE_REDEAL` is
+  60 s, equal to the respawn, so a holder was re-dealt to goblins for 15 min after every double kill, and the name-order deal (plus the
+  Prayer-43 giants rank) pulled holders off the pen (`trip to the wizards camp dropped: not its pen now`).
+- Fix (farm.rs, hunts.rs): `assign_sticky` (a holder keeps the wizards before any other deal), `WIZARD_IDLE` 240 s for this pen only,
+  `wizard_cap` (2 while a ninth-altar fire/water order is open and not `ready`, +30 min dwell, else 1; hunts::cap), and a
+  `WIZARD kill N (npc 172, at ...; pen kills so far M)` line per kill (talisman drops/pickups already log `TALISMAN ...`).
+- Measured 16 min after deploy: 14 wizard kills (2 Steels, ~0.9/min), 0 idle re-deals and 0 dropped trips, **1 fire and 1 water talisman
+  dropped and picked up**; `orders.py` coverage 10/14 = 71% (job 5/7); the water Crafter order is served, fire reads `no-talisman` until the
+  fire talisman is banked (the views fill at the bank). Server LOGOUTs since the deploy: 0.
+- Left: fire line opens once the banked talisman shows in a Bot status.bank; magic and craft-46 trainers; Smith.
