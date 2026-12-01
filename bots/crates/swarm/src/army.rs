@@ -1844,10 +1844,11 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                 // Only when the giver is read before us: our blind accept from window open survived its offer (else the
                 // offer had reset it and we'd have re-accepted, offer_acc), so its confirm, sent on this same frame, is read
                 // ahead of ours. The click's closeModal would decline a trade not yet complete (trade.rs2 if_close).
-                let n = w.trade_other.count(ESSENCE);
+                // (the giver's offer is not in trade_other here: it lands with the main screen's stop-transmit, unseen; the
+                // giver only comes with a full load, and the landing's xp says how much it was)
                 let mut s = sh.lock();
                 if first && tc.accepted_main && !tc.offer_acc && give.is_empty() && !mule && w.trade_mine.slots.iter().flatten().next().is_none()
-                    && n >= 1 && w.inv.count(ESSENCE) == 0 && w.free_slots() >= n as usize && s.main.blind.is_none() && s.main.blind_off.is_none_or(|t| t.elapsed() > BLIND_OFF) {
+                    && w.inv.count(ESSENCE) == 0 && w.free_slots() >= 26 && s.main.blind.is_none() && s.main.blind_off.is_none_or(|t| t.elapsed() > BLIND_OFF) {
                     let a = site().altar;
                     out.op_loc_here(1, a.0, a.1, a.2);
                     s.main.blind = Some((w.frames, partner.clone(), w.xp(STAT_RUNECRAFT)));
@@ -2556,7 +2557,7 @@ mod trade_tick_tests {
         w.main_if = Some(IF_TRADEMAIN); w.frames = 10;
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
         assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "blind accept at open");
-        w.main_if = Some(IF_TRADECONFIRM); w.trade_other = ess(27); w.frames = 11;
+        w.main_if = Some(IF_TRADECONFIRM); w.frames = 11; // (live: the offer never shows in trade_other on this path)
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
         let a = site().altar;
         let mut want = out(); want.if_button(COM_TRADECONFIRM_ACCEPT); want.op_loc_here(1, a.0, a.1, a.2);
