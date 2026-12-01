@@ -461,15 +461,16 @@ fn best_site_with(s: &Shared, name: &str, orders: &[Order]) -> Option<Site> {
     let freed = digger && hub_surplus(s, name, &gap);
     // the stewards' open orders for this bot's house come first (order_gaps): a site with an open gap beats any band
     let ordered = order_gaps_with(s, name, orders);
+    let pin = pin_site_with(s, name, orders);
     sites().sites.iter().filter(|x| can_deal(s, name, x, freed))
         .min_by_key(|x| {
             let l = site_load(s, &x.name, name);
-            let og = ordered.get(&x.name).is_some_and(|g| *g > 0) && l < x.cap;
+            let og = ordered.get(&x.name).is_some_and(|g| *g > 0) && (l < x.cap || pin.as_deref() == Some(x.name.as_str()));
             // (the ore sites share iron's band for a Digger: the stock decides among them, by how short each ore is)
             let ore = x.ore.filter(|_| digger);
             let band = if ore.is_some() { x.min.min(15) } else { x.min };
             let d = ore.and_then(|o| gap.get(&o)).copied().unwrap_or(0);
-            (std::cmp::Reverse(og), l >= x.cap, std::cmp::Reverse(band), std::cmp::Reverse(d), l * 1000 / x.cap.max(1), x.name.clone())
+            (std::cmp::Reverse(og), l >= x.cap && !og, std::cmp::Reverse(band), std::cmp::Reverse(d), l * 1000 / x.cap.max(1), x.name.clone())
         })
         .cloned()
 }
@@ -570,8 +571,12 @@ pub fn pin_bot_with(s: &Shared, house: &str, o: &Order) -> Option<String> {
 fn pin_site_with(s: &Shared, name: &str, orders: &[Order]) -> Option<String> {
     let house = house_of(s, name)?;
     orders.iter().find(|o| pin_bot_with(s, house, o).as_deref() == Some(name))?;
-    sites().sites.iter().filter(|x| x.kind == "mine" && can_deal(s, name, x, false) && (site_load(s, &x.name, name) < x.cap))
-        .max_by_key(|x| (x.min, std::cmp::Reverse(x.name.clone()))).map(|x| x.name.clone())
+    // the highest band wins even when it is full (live 2026-12-01: adamantite 3/3, mithril 10/10 and coal 35/35 left the pin no free
+    // slot, so nobody moved): the pin takes a place over the cap and rebalance moves another worker off it. Within a band: the site
+    // it holds, then one with room, then by name.
+    let cur = s.roster.iter().find(|m| m.name == name).and_then(|m| m.site.clone());
+    sites().sites.iter().filter(|x| x.kind == "mine" && can_deal(s, name, x, false))
+        .max_by_key(|x| (x.min, cur.as_deref() == Some(x.name.as_str()), site_load(s, &x.name, name) < x.cap, std::cmp::Reverse(x.name.clone()))).map(|x| x.name.clone())
 }
 
 /// a bot moved by an order stays this long before an order moves it again (no flip-flop)
@@ -815,7 +820,7 @@ fn rebalance(s: &mut Shared) {
         if moves >= 4 { break; }
         let Some(c) = sites().site(&cur) else { continue };
         let Some(b) = best_site(s, &name) else { continue };
-        if b.name == cur || site_load(s, &b.name, &name) >= b.cap { continue; }
+        if b.name == cur || (site_load(s, &b.name, &name) >= b.cap && pin_site_with(s, &name, &orders()).as_deref() != Some(b.name.as_str())) { continue; }
         let over = site_load(s, &cur, "") > c.cap;
         // (woodcutters move up a band by Fletching instead: fletch_swaps)
         let both_ore = c.ore.is_some() && b.ore.is_some();
@@ -4928,6 +4933,22 @@ mod order_tests {
         assert_eq!(pin_bot_with(&s, CH, &o[0]).as_deref(), Some("Mid"));
         assert_eq!(pin_bot_with(&s, CH, &train(CH, "fletch", 85)), None);
         assert!(bowyer_trains_with(CH, &[train(CH, "craft", 10)]) && !bowyer_trains_with(CH, &[train(CH, "mine", 85)]) && !bowyer_trains_with("x", &[train(CH, "fletch", 85)]));
+    }
+
+    /// the pin's band is full (live 2026-12-01): the pin still gets the highest band, over its cap
+    #[test]
+    fn the_pin_takes_a_full_top_band() {
+        load();
+        let mut s = Shared::default();
+        dig(&mut s, "Top", CH, 77, "iron_rimmington");
+        let top = sites().sites.iter().filter(|x| x.kind == "mine" && x.min <= 77).map(|x| x.min).max().unwrap();
+        let full: Vec<_> = sites().sites.iter().filter(|x| x.kind == "mine" && x.min == top).cloned().collect();
+        for x in &full { for i in 0..x.cap { dig(&mut s, &format!("F {} {i}", x.name), "iron-oath", 77, &x.name); } }
+        let o = [train(CH, "mine", 85)];
+        let pinned = best_site_with(&s, "Top", &o).unwrap();
+        assert_eq!(pinned.min, top, "full band still pinned");
+        let r = sites().site("iron_rimmington").unwrap();
+        assert_eq!(order_move_with(&s, "Top", &r, &pinned, &o), Some(" (order)"));
     }
 
     /// rebalance spends the 4-move budget on orders (the only test that calls it: it is rate-limited per process)
