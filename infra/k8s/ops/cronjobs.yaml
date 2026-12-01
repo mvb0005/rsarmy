@@ -124,11 +124,11 @@ apiVersion: batch/v1
 kind: CronJob
 metadata: {name: board-poster, labels: {app.kubernetes.io/component: ops}}
 spec:
-  # SUSPENDED until the Secret ops-llm exists: board.haiku runs `claude -p`, and the host's Claude Code login
-  # (~/.claude/.credentials.json, an OAuth token that rotates on refresh) must not be copied into a pod. The user makes a
-  # long-lived token with `claude setup-token`, then: scripts/ops.sh llm-secret (reads it from stdin), scripts/ops.sh
-  # image llm, scripts/ops.sh run board-poster --dry-run, and unsuspend (scripts/ops.sh resume board-poster).
-  suspend: true
+  # LIVE (resumed 2026-11-30): the Secret ops-llm exists. board.haiku runs `claude -p`, and the host's Claude Code login
+  # (~/.claude/.credentials.json, an OAuth token that rotates on refresh) must not be copied into a pod, so the pod uses the
+  # long-lived token from `claude setup-token` (scripts/ops.sh llm-secret, image ops-llm). Pause it with
+  # scripts/ops.sh suspend board-poster.
+  suspend: false
   schedule: "15,45 * * * *"
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 600
@@ -155,6 +155,45 @@ spec:
                 - name: CLAUDE_CODE_OAUTH_TOKEN
                   valueFrom: {secretKeyRef: {name: ops-llm, key: CLAUDE_CODE_OAUTH_TOKEN}}
               resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {cpu: "1", memory: 768Mi}}
+              volumeMounts:
+                - {name: state, mountPath: /home/ops/.local/state/rsarmy}
+                - {name: keys, mountPath: /home/ops/.config/rsarmy, readOnly: true}
+          volumes:
+            - {name: state, persistentVolumeClaim: {claimName: ops-state}}
+            - {name: keys, secret: {secretName: ops-keys, defaultMode: 0440}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: desk-cards, labels: {app.kubernetes.io/component: ops}}
+spec:
+  schedule: "9-59/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata: {labels: {app.kubernetes.io/component: ops, app: desk-cards}}
+        spec:
+          serviceAccountName: ops
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+          containers:
+            - name: job
+              image: rsarmy/ops:dev
+              imagePullPolicy: IfNotPresent
+              # desk-cards.py: desk-stats.py in every swarm pod (podrun, kubectl exec), then one sticky thread per desk on the
+              # Muster Board's "desks" board with its pinned card rewritten, and a post when a desk's operator changes. No LLM.
+              # State: ~/.local/state/rsarmy/desk-cards.json (the ops-state PVC). The board itself is made once, through the
+              # architect-only import route (architect-token in ops-keys). Test: scripts/ops.sh run desk-cards --dry-run
+              command: [python3, bots/tools/desk-cards.py]
+              env:
+                - {name: BOARD_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+              resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
               volumeMounts:
                 - {name: state, mountPath: /home/ops/.local/state/rsarmy}
                 - {name: keys, mountPath: /home/ops/.config/rsarmy, readOnly: true}

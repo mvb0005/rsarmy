@@ -1,0 +1,32 @@
+// node overseer/web/test-board.mjs: POST /board/api/card (board.mjs): poster key allowed, media key not, card replaces, posts untouched
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'board-test-'));
+process.env.BOARD_DB = path.join(dir, 'board.db');
+process.env.POSTER_TOKEN = 'p-key'; process.env.MEDIA_TOKEN = 'm-key'; process.env.ARCHITECT_TOKEN = 'a-key';
+const { boardApi } = await import('./board.mjs');
+const srv = http.createServer((req, res) => boardApi(req, res, new URL(req.url, 'http://x').pathname)).listen(0);
+const base = `http://127.0.0.1:${srv.address().port}/board/api/`;
+const call = async (route, body, key) => {
+    const r = await fetch(base + route, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { code: r.status, json: await r.json() };
+};
+assert.equal((await call('thread', { board: 'desks', title: 'x', author: 'A', body: 'hi' }, 'p-key')).code, 404, 'no board yet');
+assert.equal((await call('import', { docs: [{ col: 'boards', id: 'desks', data: { name: 'Desks', order: 6 } }] }, 'p-key')).code, 403, 'import is architect-only');
+assert.equal((await call('import', { docs: [{ col: 'boards', id: 'desks', data: { name: 'Desks', order: 6 } }] }, 'a-key')).code, 200);
+assert.equal((await call('thread', { id: 'desk-x', board: 'desks', title: 'x', author: 'A', body: 'hello', sticky: true }, 'p-key')).code, 200);
+assert.equal((await call('card', { thread: 'desk-x', body: 'c1' })).code, 401, 'no key');
+assert.equal((await call('card', { thread: 'desk-x', body: 'c1' }, 'm-key')).code, 403, 'media key may not');
+assert.equal((await call('card', { thread: 'nope', body: 'c1' }, 'p-key')).code, 404);
+assert.equal((await call('card', { thread: 'desk-x', body: '' }, 'p-key')).code, 400);
+const r = await call('card', { thread: 'desk-x', body: ' c1 ' }, 'p-key');
+assert.equal(r.code, 200); assert.ok(r.json.card_at);
+await call('card', { thread: 'desk-x', body: 'c2' }, 'p-key');
+const t = (await call('state')).json.threads.find(x => x.id === 'desk-x');
+assert.equal(t.card, 'c2', 'the card is replaced'); assert.ok(t.card_at);
+assert.equal(t.posts.length, 1, 'posts are untouched');
+console.log('ok: board card route');
+srv.close(); fs.rmSync(dir, { recursive: true, force: true }); process.exit(0);

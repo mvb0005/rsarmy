@@ -15,7 +15,7 @@ import io, os, subprocess, sys, tarfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-STREAMED = ["podrun.py", "q.py", "triage.py", "fixes.py", "quest-stuck.py"]
+STREAMED = ["podrun.py", "q.py", "triage.py", "fixes.py", "quest-stuck.py", "desk-stats.py"]
 COMMITS = "commits.txt"
 K = ["kubectl", "--context", "rsarmy", "-n", "rsarmy"]
 # in the pod: unpack, run, clean up; the tool's exit code is the pod's

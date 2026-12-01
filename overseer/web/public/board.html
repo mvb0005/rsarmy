@@ -105,6 +105,9 @@ main { padding: 12px; display: grid; gap: 12px; }
 .q { margin: 6px 0; padding: 6px 10px; background: var(--quote); border: 1px solid var(--rule); border-left: 4px solid var(--lo); font-size: 12px; }
 .q .qh { font-weight: bold; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
 .sig { border-top: 1px dashed var(--rule); padding-top: 4px; font-size: 11px; color: var(--muted); font-style: italic; }
+.card { border-bottom: 2px solid var(--rule); border-left: 4px solid var(--gold); background: var(--quote); padding: 8px 12px 10px; }
+.card .ch { font: 700 11px/1 var(--pixel); letter-spacing: .5px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.card .ch span:last-child { font: 10px var(--body); color: var(--muted); letter-spacing: 0; }
 .guest { color: var(--muted); font-style: italic; }
 .hiddenpost { color: var(--muted); font-style: italic; font-size: 12px; }
 .wasHidden { opacity: .6; }
@@ -298,6 +301,8 @@ function viewThread(id) {
   const b = S.boards.find(x => x.id === t.board);
   const counts = postCounts();
   const box = el("section", { class: "box" }, el("div", { class: "cap" }, el("span", { text: t.title }), el("span", { text: `${t.posts.length} posts` })));
+  if (t.card) box.append(el("div", { class: "card" }, el("div", { class: "ch" }, el("span", { text: "PINNED CARD" }), el("span", { text: t.card_at ? "Updated " + when(t.card_at) : "" })),
+    el("div", { class: "body", html: bb(t.card) })));
   t.posts.forEach((p, i) => {
     const m = member(p.author);
     const pips = el("div", { class: "pips", "aria-label": `Rank ${m.rank || 0} of 5` });
