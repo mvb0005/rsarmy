@@ -368,6 +368,7 @@ class Altar(unittest.TestCase):
         self.assertEqual([(e["from"], e["to"], e["obj"], e["n"], e["noted"], e["pod"], e["rpod"], e["site"]) for e in moves],
                          [("Ada Smith", "Pebble", 434, st.CLAY_CHUNK, True, "swarm", "swarm-rc", "clay")])
         self.assertTrue(moves[0]["tag"].startswith(st.TAL_TAG), "rides the talisman hand-over keys")
+        self.assertEqual(moves[0]["bank"], "falador west", "the trainer comes to the Quartermaster's desk")
         again, _ = st.potter_moves(ctx(v), moves, 10_060)
         self.assertEqual([e["tag"] for e in again], [moves[0]["tag"]], "in flight: not issued twice")
         self.assertEqual(st.potter_moves(ctx({**v, "bank_clay": 1200}), [], 10_000)[0], [], "stocked: nothing moves")

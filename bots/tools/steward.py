@@ -732,6 +732,7 @@ CLAY_OBJ = 434
 CLAY_LOW = 300      # hand more over under this many in the trainer's bank (and pack)
 CLAY_CHUNK = 1500   # notes per hand-over (a bowl is 33 xp with the oven, 18 without: Crafting 46 is ~3,800 clay)
 CLAY_KEEP = 200     # the Quartermaster keeps these
+QM_BANK = "falador west"   # where the Quartermaster stands (fleet qm_spot)
 
 
 def potters(ctx):
@@ -760,8 +761,9 @@ def potter_moves(ctx, prev, now):
         n = min(CLAY_CHUNK, stock - CLAY_KEEP)
         e = {"from": giver, "to": a, "obj": CLAY_OBJ, "n": n, "noted": True, "tag": f"{CLAY_TAG}{now}-{len(out)}", "at": now, "site": "clay",
              "pod": owner_pod.get(giver), "rpod": pod}
-        b = meeting_bank(pos.get(giver), banks_table())
-        if b: e["bank"] = b
+        # the Quartermaster stays at its desk (Falador west bank, single-station roles): the trainer walks there. Its position is not always in the
+        # pod state, and an entry with no bank meets at Edgeville (the first one walked Ada Smith 150 tiles, 2026-12-01)
+        e["bank"] = meeting_bank(pos.get(giver), banks_table()) or QM_BANK
         out.append(e)
     return out, notes
 
