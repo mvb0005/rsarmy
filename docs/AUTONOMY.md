@@ -143,3 +143,22 @@ training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafte
   dropped and picked up**; `orders.py` coverage 10/14 = 71% (job 5/7); the water Crafter order is served, fire reads `no-talisman` until the
   fire talisman is banked (the views fill at the bank). Server LOGOUTs since the deploy: 0.
 - Left: fire line opens once the banked talisman shows in a Bot status.bank; magic and craft-46 trainers; Smith.
+
+### Iteration 6 result (2026-12-01, merged 7e951cc0, swarm pod deployed 05:11Z, ops image 05:11Z, measured 05:25Z on a manual steward run)
+- Landed: `charter-smithing` merged (toll pile `tollpile.rs`, owed ore weighs 3x in the Diggers' ore demand, `minetrain.rs`, runite keystone site
+  `runite_wilderness` min 85, `runite` Quartermaster trade, steward `PILE_JOBS`/`BAR_ORE`). Main won where they overlapped: the iteration 2 pin stays the
+  only training mechanism; the branch's two Fight Arena training sites were dropped (they shrank main's `iron_fight_arena` 9 -> 2 rocks), only
+  `train_iron_varrock_east` (min 77, cap 1) was kept, so `train mine 77 -> 85` is now **served** (Bram Miller on it).
+- Smith order: GAPS `runite_bar` has `site_key ["furnace"]`; `assign_smith_roles` gives an unassigned Smith at the order's level the furnace
+  (`furnace_order_ok`; set roles are never flipped); the pod state exposes each bot's `anvil`; `orders.py` counts a qualified Smith with `anvil == false`.
+  Live it reads `no-bot x1`, no longer `other-system`: the only Smith at 85 is Zed Cooper (88, an anvil Smith), the best furnace Smith is Una Wright (77).
+  The runite bar is also blocked by 0 runite ore (Mining 85 first). STEWARDS.md "Charter mining" options (a) one-off trip for Zed or (b) wait for a furnace Smith
+  to reach 85 stay the user's decision.
+- Coverage 9/14 = 64% before -> **11/14 = 79%** after (job orders 5/7 -> 6/7); the gain is the mining training row and the fire altar line. Left: no-capability 2 (magic, craft 46), no-bot 1 (Smith).
+- Not merged: the Wilderness mithril sites (pirates' hideout, hobgoblin mine). `gen-fleet-sites.py` run here does not reproduce main's `fleet-sites.json`
+  (it drops `coal/mithril_falador_underground` and `adamantite_pirates_hideout`, changes the trees), so the new sites and routes were patched in by hand.
+  Regenerate only after finding what differs. Wilderness routes are never in `fleet-routes.json` (the ditch is boxed): `runite_wilderness` has none, like adamantite.
+- Safety: 0 server LOGOUTs in swarm, swarm-rc, swarm-wood. Deaths in 20 min: 1 (a Duelist on the Troll Stronghold quest, not ours). Smith/Digger incidents since deploy: 4 desk-fail
+  at `qm_iron` at the reload, 7 Digger incidents (target-gone 3, reach 1, flee-short 1), none on the new sites.
+- Cluster note: the steward CronJob stalled after 05:07 (etcd timeouts, `UnexpectedJob`), so the measurement used `kubectl create job --from=cronjob/steward`.
+- RC xph10/xph60 come from `scripts/rcarmy-health.py` (rcarmy.json `xph_10m`/`xph_60m`).
