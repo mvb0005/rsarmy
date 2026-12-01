@@ -68,6 +68,8 @@ static SEEN: Mutex<Option<(u8, Instant)>> = Mutex::new(None);
 
 pub fn is(name: &str) -> bool { TRAINERS.lock().contains(name) }
 pub fn trainers() -> BTreeSet<String> { TRAINERS.lock().clone() }
+/// the trainer has seen its bank (it has worked): the deal keeps it even while a hand-over feeds it
+pub fn started(name: &str) -> bool { VIEWS.lock().get(name).is_some_and(|v| v.bank_air.is_some()) }
 pub fn set_trainers(t: BTreeSet<String>) -> Option<String> {
     let mut cur = TRAINERS.lock();
     if *cur == t { return None; }
