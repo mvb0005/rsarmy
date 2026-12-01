@@ -800,9 +800,10 @@ def mage_moves(ctx, prev, now):
     """-> (live + new raw handover entries of runes and food, giver -> trainer, notes). One live entry per trainer and item."""
     ms = mages(ctx)
     live = [e for e in prev or [] if str(e.get("site", "")).startswith("mage-") and now - e["at"] < TAL_SETTLE_S and e["to"] in ms]
+    job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
+    live = [e for e in live if job.get(e["from"]) not in MAGE_BUSY]   # (an entry from the army's own working stock is dropped)
     out, notes = list(live), []
     owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
-    job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
     runners, pos, banks = loot_runners_of(ctx), positions(ctx), banks_table()
     used = {}
     for e in live: used[(e["from"], e["obj"])] = used.get((e["from"], e["obj"]), 0) + e["n"]
