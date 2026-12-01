@@ -1527,7 +1527,9 @@ pub struct TradeCtl { last: Option<Instant>, accepted_main: bool, accepted_confi
     /// last time a trade window was open: a runner whose essence sits in the offer must not plan an exit
     pub seen: Option<Instant>,
     /// giver at the crafter desk: our frame when we accepted the main screen, and whether the blind confirm went out
-    f_accept: Option<u64>, blind_conf: bool }
+    f_accept: Option<u64>, blind_conf: bool,
+    /// crafter desk: our frame when we sent the blind accept at window open (the blind craft's proof of read order)
+    blind_at: Option<u64> }
 
 impl TradeCtl {
     fn due(&self, ms: u64) -> bool { self.last.map(|t| t.elapsed() >= Duration::from_millis(ms)).unwrap_or(true) }
@@ -1743,6 +1745,8 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
 /// Receiving side of a trade (crafter in the altar, ferry at the ruins): pick the next queued partner who is here,
 /// answer their request once, accept both screens.
 pub fn desk_tick_pub(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) { desk_tick(w, out, sh, tc, desk) }
+/// a trade window was up in the last 1.5 s (the frame between two screens shows none)
+fn window_gap_now(tc: &TradeCtl) -> bool { tc.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) }
 fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
     let mut s = sh.lock();
     let here = |l: &Live| match desk {
@@ -1823,7 +1827,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             // crafter: accept the moment the window opens. The giver's offer + accept arrive in the same tick; if its packets are
             // read before ours (login order) the confirm screen opens a tick sooner. If ours went first, the offer reset it:
             // accept again on the first frame that shows the offer.
-            if desk == Desk::Crafter && !tc.accepted_main && w.trade_other.count(desk_item(desk)) == 0 { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); tt(sh, "c.blind"); }
+            if desk == Desk::Crafter && !tc.accepted_main && w.trade_other.count(desk_item(desk)) == 0 { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.blind_at = Some(w.frames); tc.last = Some(Instant::now()); tt(sh, "c.blind"); }
             // the mule takes several stacks: accept again whenever the partner's offer changes (each change resets both accepts)
             else if desk == Desk::Mule && crate::mule::offered(&w.trade_other) > 0 && crate::mule::offered(&w.trade_other) != tc.other_sig {
                 out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.offer_acc = true; tc.other_sig = crate::mule::offered(&w.trade_other); tc.last = Some(Instant::now()); }
@@ -1849,7 +1853,10 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                 // (the giver's offer is not in trade_other here: it lands with the main screen's stop-transmit, unseen; the
                 // giver only comes with a full load, and the landing's xp says how much it was)
                 let mut s = sh.lock();
-                if first && tc.accepted_main && !tc.offer_acc && give.is_empty() && !mule && w.trade_mine.slots.iter().flatten().next().is_none()
+                // the proof: the confirm screen on the very frame after our blind accept (the offer + accept were read ahead of
+                // it in that tick; a re-accept needs a main-screen frame in between). (accepted_main can't say it: a think
+                // between the main screen's close and the confirm's open resets it, live 2026-12-01)
+                if first && tc.blind_at.is_some_and(|f| w.frames == f + 1) && !tc.offer_acc && give.is_empty() && !mule && w.trade_mine.slots.iter().flatten().next().is_none()
                     && w.inv.count(ESSENCE) == 0 && w.free_slots() >= 26 && s.main.blind.is_none() && s.main.blind_off.is_none_or(|t| t.elapsed() > BLIND_OFF) {
                     let a = site().altar;
                     out.op_loc_here(1, a.0, a.1, a.2);
@@ -1857,7 +1864,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                     drop(s); tt(sh, "c.blindcraft");
                 } else if first && s.main.blind_dbg.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) {
                     s.main.blind_dbg = Some(Instant::now());
-                    let m = format!("BLIND gate closed: accepted_main {} offer_acc {} give {give:?} mule {mule} mine {:?} ess {} free {} pending {} off {:?}", tc.accepted_main, tc.offer_acc,
+                    let m = format!("BLIND gate closed: blind_at {:?} frame {} accepted_main {} offer_acc {} give {give:?} mule {mule} mine {:?} ess {} free {} pending {} off {:?}", tc.blind_at, w.frames, tc.accepted_main, tc.offer_acc,
                         w.trade_mine.slots.iter().flatten().collect::<Vec<_>>(), w.inv.count(ESSENCE), w.free_slots(), s.main.blind.is_some(), s.main.blind_off.map(|t| t.elapsed().as_secs()));
                     s.event(m);
                 }
@@ -1865,6 +1872,7 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         } }
         _ => {
             tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None; tc.offer_acc = false; tc.other_sig = 0;
+            if !window_gap_now(tc) { tc.blind_at = None; }
             // answer the partner's own request exactly once: a second op landing after the window opened would restart
             // the interaction and close the trade ("Other player declined trade")
             // (the crafter's answer is an op too: inside its craft's p_delay(3) the server would drop it)
@@ -2572,6 +2580,16 @@ mod trade_tick_tests {
         assert_eq!(sh.lock().main.blind.as_ref().map(|b| b.0), Some(11));
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
         assert!(o.buf.is_empty(), "once");
+        // a think between the two screens (no window) doesn't lose the proof
+        let mut tc2 = TradeCtl::default();
+        w.main_if = Some(IF_TRADEMAIN); w.trade_other = ess(0); w.frames = 30; sh.lock().main.blind = None;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc2, Desk::Crafter);
+        tc2.seen = Some(Instant::now()); w.main_if = None;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc2, Desk::Crafter);
+        w.main_if = Some(IF_TRADECONFIRM); w.frames = 31;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc2, Desk::Crafter);
+        assert_eq!(o.buf, want.buf, "confirm + altar click after a gap think");
+        w.frames = 11; sh.lock().main.blind = None;
         // order unknown: the offer reset our accept and we accepted again on it
         sh.lock().main.blind = None;
         let mut tc = TradeCtl::default();
@@ -2586,9 +2604,9 @@ mod trade_tick_tests {
         // after a failed blind craft: off for a while
         sh.lock().main.blind_off = Some(Instant::now());
         let mut tc = TradeCtl::default();
-        w.main_if = Some(IF_TRADEMAIN); w.trade_other = ess(0);
+        w.main_if = Some(IF_TRADEMAIN); w.trade_other = ess(0); w.frames = 20;
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
-        w.main_if = Some(IF_TRADECONFIRM); w.trade_other = ess(27);
+        w.main_if = Some(IF_TRADECONFIRM); w.frames = 21;
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
         assert_eq!(o.buf, buttons(&[COM_TRADECONFIRM_ACCEPT]), "blind crafts off after a failure");
     }
