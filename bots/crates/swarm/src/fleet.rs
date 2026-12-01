@@ -1219,7 +1219,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             if under_level(m, w, site, sh) { return vec![]; }
             // the great migration (user, 2026-11-17): a western (hub) site is two boats away; short of the fares on
             // the mainland, earn them first by pickpocketing at Lumbridge (~25 picks)
-            if site.hub.is_some() && w.pos().is_some_and(|p| p.0 >= 2970) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
+            // (the guild has no `hub` key but sits west too: 29 coinless Fishers held at Lumbridge, "no route toward the guild bank", 2026-11-30)
+            if (site.hub.is_some() || west_side(c.0)) && w.pos().is_some_and(|p| p.0 >= 2970 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
                 // (earn_fare None = no mark we can reach: hold, never fall through to the gather trip over the mountain)
                 if crate::pantry::fishing(&m.name) { if let Some(v) = want_coins(m, w, rt, sh, 2 * BOAT_FARE + 10) { return v; } return vec![]; } // a Cook waits for the treasury
                 sh.lock().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
