@@ -288,6 +288,24 @@ class Control(unittest.TestCase):
         r2 = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s}, now=10_060), {"issued": [old], "nextSeq": 2}, ITEMS, lv={})
         self.assertEqual([e.get("bank") for e in r2["issued"] if e.get("to")], ["ardougne"])
 
+    def test_a_station_owner_gives_at_its_own_booth(self):
+        """the pantry owner never travels as a giver (2026-12-01: Ned Smith left the guild for Ardougne): the meeting is the
+        guild booth, an entry in flight at Ardougne is moved there even while the pantry reads ownerless"""
+        ws = [work("blast-furnace", [asp(CH, "swordfish", 5_000)])]
+        s = state(bots=[("Ned Smith", []), ("Edda Reeve", [])])
+        s["fleet"]["pantry"] = {"owner": "Ned Smith", "cooked": {"swordfish": 3_000}}
+        for b in s["fleet"]["bots"]: b["pos"] = {"Ned Smith": [2586, 3418, 0], "Edda Reeve": [3093, 3491, 0]}[b["name"]]
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s}), {}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["bank"], e["items"][0]["n"]) for e in r["consolidate"]], [("Ned Smith", "fishing guild", 2_000)], "stock above KEEP counts")
+        self.assertEqual(r["stationOwners"], ["Ned Smith"])
+        # next run: he is away (pantry.owner null, at Ardougne) with the entry in flight at Ardougne
+        away = {**r["consolidate"][0], "bank": "ardougne"}
+        s2 = state(bots=[("Ned Smith", []), ("Edda Reeve", [])])
+        s2["fleet"]["pantry"] = {"owner": None, "cooked": {}}
+        for b in s2["fleet"]["bots"]: b["pos"] = {"Ned Smith": [2652, 3282, 0], "Edda Reeve": [3093, 3491, 0]}[b["name"]]
+        r2 = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s2}, now=10_060), {"issued": [away], "nextSeq": 2, "stationOwners": ["Ned Smith"]}, ITEMS, lv={})
+        self.assertEqual([e.get("bank") for e in r2["issued"] if e.get("to")], ["fishing guild"])
+
     def test_consolidation_goes_to_both_pods(self):
         rec = {"issued": [{"from": "Bo Chandl", "to": "Tuff", "items": [{"item": "big_bones", "n": 900}], "tag": "stw-iron-oath-00003",
                            "pod": "swarm", "rpod": "swarm-rc", "at": 0, "base": 900}],

@@ -170,12 +170,29 @@ def banks_table(fleet=os.path.join(ROOT, "bots/crates/swarm/src/fleet.rs"), chat
     with open(chat) as fh: t = fh.read()
     t = t[t.index("pub const BANK_NAMES"):]
     names = re.findall(r'"([a-z ]+)"', t[t.index("="):t.index("];")])
+    names = [n for n in names if n != STATION_BANK]   # the last name is the guild booth, no fleet BANKS entry
     with open(fleet) as fh: f = fh.read()
     f = f[f.index("const BANKS"):]
     body = f[f.index("="):f.index("];")]
     booths = [(int(x), int(z)) for _, x, z in re.findall(r"\((\d+),\s*(\d+),\s*(\d+)\)", body)]
     if len(names) != len(booths): raise ValueError(f"BANK_NAMES has {len(names)} banks, fleet BANKS {len(booths)}")
     return list(zip(names, booths))
+
+
+STATION_BANK = "fishing guild"   # chatmarket.rs BANK_NAMES' last name: the pantry owner's booth (GUILD_BOOTH)
+
+
+def station_owners(ctx, prev=()):
+    """accounts that run a station and never travel as a giver: the pantry owner (status fleet.pantry.owner; null while he is
+    away, so every earlier record's `stationOwners` counts too). 2026-12-01: Ned Smith walked to Ardougne as the giver of a
+    1,900 swordfish hand-over and the guild desk went silent. Their stock still counts; only the meeting moves."""
+    out = set()
+    for s in (ctx.get("states") or {}).values():
+        o = ((s or {}).get("fleet") or {}).get("pantry", {}) or {}
+        if o.get("owner"): out.add(o["owner"])
+    for p in prev:
+        out |= set(p or [])
+    return out
 
 
 def meeting_bank(pos, banks):
@@ -379,16 +396,18 @@ def plan_house(house, ctx, prev, items, lv=None):
     live = [e for e in live if keep_live(e)]
     # every consolidation meets at the giver's nearest bank (an entry issued before the field had none: it read as Edgeville)
     banks, pos = banks_table(), positions(ctx)
+    owners = station_owners(ctx, [prev.get("stationOwners")])
     def meet(e):
-        b = meeting_bank(pos.get(e["from"]), banks)
+        # a station owner stays at its booth and the receiver walks there
+        b = STATION_BANK if e["from"] in owners else meeting_bank(pos.get(e["from"]), banks)
         if b: e["bank"] = b
     for e in live:
-        if e.get("to", ARCHITECT) != ARCHITECT and not e.get("bank"): meet(e)
+        if e.get("to", ARCHITECT) != ARCHITECT and (not e.get("bank") or (e["from"] in owners and e["bank"] != STATION_BANK)): meet(e)
     seq = prev.get("nextSeq", 1)
     rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "now": now, "house": house, "steward": steward,
            "works": rows, "keep": {}, "stock": {}, "reserve": {}, "reservePods": {}, "consolidate": [], "deliver": [],
            "surplus": {}, "requests": [], "notes": [], "settled": settled, "expired": expired, "dropped": dropped,
-           "lootHolders": lh}
+           "lootHolders": lh, "stationOwners": sorted(owners)}
     if not steward:
         rec["notes"].append("no steward (spec.steward.account unset): nothing reserved or moved")
     flight_arch, flight_cons = {}, {}   # item -> n still in flight, to the Architect / to the steward

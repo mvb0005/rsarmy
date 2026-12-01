@@ -281,15 +281,20 @@ pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mu
 
 // ---------------------------------------------------------------- the private-message meet
 /// the banks a meet can be at: fleet::BANKS, named for chat (WordPack-safe: lower case, spaces)
-pub const BANK_NAMES: [&str; 8] = ["falador west", "falador east", "draynor", "edgeville", "varrock west", "varrock east", "ardougne", "yanille"];
-pub fn bank_booth(i: usize) -> (u16, i32, i32) { crate::fleet::BANKS[i] }
+/// The last name is no bank of fleet::BANKS but the Fishing Guild's booth (GUILD_BOOTH): the pantry owner's station. A
+/// hand-over from the owner meets there and the receiver walks (the owner never travels as a giver, 2026-12-01: Ned Smith
+/// left the pantry for Ardougne and the guild desk went silent). `nearest_bank_to` never picks it.
+pub const BANK_NAMES: [&str; 9] = ["falador west", "falador east", "draynor", "edgeville", "varrock west", "varrock east", "ardougne", "yanille", "fishing guild"];
+/// fleet-sites.json fish_guild `bank`
+pub const GUILD_BOOTH: (u16, i32, i32) = (2213, 2585, 3419);
+pub fn bank_booth(i: usize) -> (u16, i32, i32) { crate::fleet::BANKS.get(i).copied().unwrap_or(GUILD_BOOTH) }
 pub fn bank_index(name: &str) -> Option<usize> { BANK_NAMES.iter().position(|b| b.eq_ignore_ascii_case(name.trim())) }
 /// on the surface map: a dungeon tile (z ≥ 6400) sits 6400 north of the ground above it
 fn surface(x: i32, z: i32) -> (i32, i32) { (x, if z >= 6400 { z - 6400 } else { z }) }
 /// the bank nearest to (x, z) in a straight line (Chebyshev, dungeons mapped up to the surface)
 pub fn nearest_bank_to(x: i32, z: i32) -> usize {
     let (x, z) = surface(x, z);
-    (0..BANK_NAMES.len()).min_by_key(|&i| { let b = bank_booth(i); (b.1 - x).abs().max((b.2 - z).abs()) }).unwrap_or(0)
+    (0..crate::fleet::BANKS.len()).min_by_key(|&i| { let b = bank_booth(i); (b.1 - x).abs().max((b.2 - z).abs()) }).unwrap_or(0)
 }
 /// The holder's meeting bank: the nearest by path when web walking already has the trip to any bank rendered (its end
 /// tile is the bank it picked), else the straight-line nearest. No waiting on a render: the reply goes out now.
