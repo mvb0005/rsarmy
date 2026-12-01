@@ -231,6 +231,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                 }
                 let ess = w.inv.count(ESSENCE);
+                // a blind craft (land + craft in one tick): settled on the frame after it went out
+                if job == Job::Crafter { army::blind_craft_frame(&w, ess, ess_prev, sh); }
                 let trading = sh.lock().trade.current.is_some();
                 if job == Job::Crafter && ess > ess_prev && trading {
                     army::tt_land(sh, name);
@@ -572,6 +574,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     ev.flee_attackers = member.job.flees_attackers() && (!questing || swarm::quest::role::survival(name).is_none());
                     ev.poison_care = ev.flee_attackers && member.job != army::Job::Thief;
                     ev.mugger_teleport = member.job == army::Job::Miner;
+                    ev.defer_plants = member.job == army::Job::Crafter;
                     ev.note_target(exec.npc_target());
                     ev.fled_from = None; // no claimed work locs on this path (fleet.rs marks its own)
                     if let Some(p) = ev.interrupt(name, &mut w, trading, exec.busy(), &owners, &plant_turn) {
@@ -579,7 +582,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         // "we closed it" every ~4 s with exec idle; this is the one unlogged close of an open trade
                         if trading { sh.lock().event(format!("{name}: event plan closes the trade: {:?}", p.first().map(|a| a.label()))); ss.out.close_modal(); w.main_if = None; }
                         exec.set(p); }
-                    else if !exec.in_dialog() && ev.housekeeping(&w, &mut ss.out, job == Job::Crafter, trading, if questing { swarm::quest::role::keeps(name) } else { &[] }) == 2 && !exec.label().starts_with("wait") {
+                    else if !exec.in_dialog() && ev.housekeeping(&w, &mut ss.out, job == Job::Crafter, trading, if questing { swarm::quest::role::keeps(name) } else if job == Job::Crafter { &[swarm::events::OBJ_TRIFFID_FRUIT] /* dropped in his request's batch (desk_tick) */ } else { &[] }) == 2 && !exec.label().starts_with("wait") {
                         exec.set(vec![swarm::exec::Action::Wait { until: swarm::exec::Cond::All(vec![swarm::exec::Cond::Lacks(swarm::events::OBJ_GENIE_LAMP), swarm::exec::Cond::Lacks(swarm::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);
                     }
                 }
