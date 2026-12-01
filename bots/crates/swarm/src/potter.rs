@@ -36,8 +36,9 @@ pub const WELL: (u16, i32, i32) = (884, 3084, 3502);
 pub const WHEEL: (u16, i32, i32) = (2642, 3087, 3409);
 const AT_WELL: (i32, i32) = (3086, 3500);
 const AT_WHEEL: (i32, i32) = (3088, 3409);
-/// bucket_empty spawns (map obj 1925), the cheapest walks from the Edgeville bank first (webwalk risk 1, 13, 28, 47)
-pub const BUCKET_SPOTS: [(i32, i32); 4] = [(3225, 3294), (3026, 3289), (3020, 3291), (3121, 3359)];
+/// bucket_empty spawns (map obj 1925) the web walk reaches, the cheapest from the Edgeville bank first (risk 19, 31, 47). The Lumbridge one at
+/// 3225,3294 is walled in (webwalk: no path; live 2026-12-01 "I can't reach that!")
+pub const BUCKET_SPOTS: [(i32, i32); 3] = [(3026, 3289), (3020, 3291), (3121, 3359)];
 /// skill_multi3 (interface 8880): the first / second / third option's Make X (pot, pie dish, bowl)
 const IF_MULTI3: u16 = 8880;
 const MAKEX_A: u16 = 8886;
