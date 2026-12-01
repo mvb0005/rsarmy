@@ -57,7 +57,15 @@ pub struct Pen {
     pub food: u32,
     /// route names into the pen from: Lumbridge spawn, the tower ladder, the Falador west bank (the guard camp's bank)
     pub from_spawn: &'static str, pub from_tower: &'static str, pub from_fal: &'static str,
+    /// base Prayer a fighter needs here (0 = none): the protect prayer that makes the pen's npcs survivable (hunts.rs)
+    pub min_prayer: u8,
+    /// the pen whose loot runner (courier.rs loot) takes this pen's loads ("" = none: the Steels bank it themselves)
+    pub runner: &'static str,
+    /// the underground area around the pen and the way in (x0, z0, x1, z1, level 0; z >= 6400 reads as Region::Elsewhere):
+    /// a fighter there is not "lost" (in_dungeon). NO_UNDER: a surface pen
+    pub under: (i32, i32, i32, i32),
 }
+pub const NO_UNDER: (i32, i32, i32, i32) = (0, 0, -1, -1);
 impl Pen {
     pub fn contains(&self, x: i32, z: i32) -> bool { (self.zone.0..=self.zone.2).contains(&x) && (self.zone.1..=self.zone.3).contains(&z) }
     /// within `m` tiles of the zone (a fighter at the fence edge, e.g. goblins at x 3242, still works the pen)
@@ -69,26 +77,26 @@ impl Pen {
 
 /// Lumbridge east cow field: cow (81) / cow2 (397) spawns x 3243-3261, z 3258-3295 (content maps, 10 cows)
 pub const COWS: Pen = Pen { name: "cows", npcs: &[81, 397], zone: (3240, 3254, 3266, 3300), camp: (3253, 3280), loot: COW_HIDE, cap: 5, bones: BONES, min_hp: 0, min_att: 0, max_att: RECRUIT_MAX, food: 0,
-    from_spawn: "spawn_to_cows", from_tower: "tower_to_cows", from_fal: "fal_west_bank_to_cows" };
+    from_spawn: "spawn_to_cows", from_tower: "tower_to_cows", from_fal: "fal_west_bank_to_cows", min_prayer: 0, runner: "", under: NO_UNDER };
 /// Lumbridge farm chickens (41): spawns x 3225-3235, z 3297-3300 (9 chickens)
 pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293, 3238, 3303), camp: (3230, 3298), loot: FEATHER, cap: 4, bones: BONES, min_hp: 0, min_att: 0, max_att: RECRUIT_MAX, food: 0,
-    from_spawn: "spawn_to_chickens", from_tower: "tower_to_chickens", from_fal: "fal_west_bank_to_chickens" };
+    from_spawn: "spawn_to_chickens", from_tower: "tower_to_chickens", from_fal: "fal_west_bank_to_chickens", min_prayer: 0, runner: "", under: NO_UNDER };
 /// Overflow sites (no named routes: `from_spawn` empty = `Action::Travel` there; loot 0 = no loot, bones only via bone_step).
 /// Spawns from content/maps NPC sections: goblin (100/101/102) x 3244-3260, z 3233-3252 (16); al_kharid_warrior (18)
 /// x 3282-3301, z 3168-3177 (9). Both are reachable from the pens (webwalk, risk 0), low-level npcs a Steel (hp 40+) outclasses.
 /// The zone starts at x 3247: the spawns at x 3244-3246 stand inside the fenced hut at the pen's west edge ("I can't reach that!",
 /// Ora/Fen Steel stood at 3244,3242 for 10 min, 2026-11-23); webwalk finds no route to the old camp 3252,3243 or to 3246,3245.
 pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3247, 3232, 3262, 3253), camp: (3249, 3243), loot: 0, cap: 8, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
-    from_spawn: "", from_tower: "", from_fal: "" };
+    from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
 pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 4, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
-    from_spawn: "", from_tower: "", from_fal: "" };
+    from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
 /// Edgeville dungeon hill giants (npc 117 `giant`, level 28, max hit 4, drops big bones): content/maps m48_153 spawns
 /// x 3099-3122, z 9827-9850 (12). Reached through the Edgeville trapdoor (webwalk `pre` transport) and back by the ladder at
 /// 3096,9867. Below 50 base hp the danger layer counts every corridor spawn (exposed ~500 vs the 330 cap, measured
 /// 2026-11-23); the risk budget grows with the food carried (330 x (hp + heal) / hp), so a 40+ hp fighter goes in with 6
 /// lobsters and turns back at 2 (the way out then still fits the budget).
 pub const GIANTS: Pen = Pen { name: "giants", npcs: &[117], zone: (3098, 9826, 3123, 9851), camp: (3112, 9836), loot: 0, cap: 8, bones: BIG_BONES,
-    min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+    min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "giants", under: (3085, 9820, 3160, 9925) };
 pub const BIG_BONES: u16 = 532;
 /// Talismans (content obj.pack): every kind a fighter sees on its own kill tiles is picked up (any pen) and banked. Law and
 /// nature are the rare ones (user 2026-11-25: "put some of our combat bots focused on getting law and nature talismans"):
@@ -106,11 +114,11 @@ pub fn talisman(o: u16) -> Option<&'static str> { TALISMANS.iter().find(|(t, _)|
 /// (combat-model), ~115 kills/h, so a cap of 6 leaves room (the spawns absorb ~9) for ~0.34 talismans/h. They hunt
 /// every player in the Wilderness and hit ~3 hp a kill, hence food like the giants; route from Edgeville bank 79 s, risk 187.
 pub const HOBGOBLINS: Pen = Pen { name: "hobgoblins", npcs: &[122], zone: (3064, 3734, 3116, 3782), camp: (3088, 3758), loot: NATURE_TALISMAN, cap: 6,
-    bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+    bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "hobgoblins", under: NO_UNDER };
 /// the bank a food pen's fighter retreats to and fetches its food at: Edgeville (the RC group's site bank) for the
-/// Wilderness pen, Draynor for the giants (unchanged)
+/// Wilderness pens (the hobgoblins, and the Oath hunts: hunts.rs), Draynor for the giants (unchanged)
 pub fn food_bank(pen: &Pen) -> ((i32, i32), (u16, i32, i32)) {
-    if pen.name == HOBGOBLINS.name { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
+    if crate::hunts::wild(pen) { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
 }
 /// The giants' food is the fleet's own cooked shrimps from the Rimmington cooks' food desk (no bank holds lobsters; user
 /// 2026-11-25: cheap fleet fish for training). Shrimps heal 3 (content consume_normal.dbrow heal_3); a hill giant (strength 22,
@@ -123,9 +131,11 @@ pub const RECRUIT_MAX: u8 = 20;
 /// every site, in fill order: the giants first (only for fighters who can take them), then the pens with a hide desk and
 /// chickens (they keep their half of the old split)
 /// (the talisman pen first: its cap is the user's ask; the giants take the next strong fighters)
-pub const PENS: [&Pen; 6] = [&HOBGOBLINS, &GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
-/// the Edgeville dungeon around the giants and the way in (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
-pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3085..=3160).contains(&x) && (9820..=9925).contains(&z)) }
+/// (the Oath hunts before both, 2026-11-28: hunts.rs; their Prayer gates keep everyone else out, and their caps are 3)
+pub const PENS: [&Pen; 8] = [&crate::hunts::FIRE_GIANTS, &crate::hunts::DRAGONS, &HOBGOBLINS, &GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
+/// a pen's dungeon (the Edgeville dungeon around the giants, the deep Wilderness dungeon around the fire giants) and the way in
+/// (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
+pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && PENS.iter().any(|p| crate::hunts::under(p, x, z))) }
 
 /// Draynor bank: stand tile and a booth (pack/loc.pack 2213 at 3091,3242-3245)
 pub const DRAYNOR_BANK: (i32, i32) = (3093, 3243);
@@ -165,14 +175,16 @@ pub fn refresh(s: &Shared) {
     let stats = |n: &str| s.duel.stats.get(n).map(|v| (v.0, v.1, v.2, v.3));
     let prayer = |n: &str| s.duel.prayer.get(n).map(|e| crate::duel::base_level(e.0 as u32)).unwrap_or(1);
     let rank = |n: &str| if prayer(n) >= PROTECT_PRAYER { 0 } else if old.get(n).is_some_and(|o| o.name == GIANTS.name) { 1 } else { 2 };
-    *a = assign_ranked(&names, &PENS, &|n, p| {
+    // (a Steel on a quest holds no hunt slot: the hunt's order wants it hunting, and the quest in progress is not cut short)
+    *a = assign_capped(&names, &PENS, &|n, p| {
+        if crate::hunts::is_hunt(p) && crate::quest::role::active(n) { return false; }
         // no levels published yet (duel::tick is skipped while a trip runs, so a reload leaves every Steel stat-less): never a recruit
         // pen, which sent Steels of attack 47-63 on the long walk to the cows after each deploy (2026-11-25)
         // (one that lost its levels mid-run keeps its pen: dropping it from a gated pen shifts every later name)
         let Some((att, str_, _, hp)) = stats(n) else { return old.get(n).map_or(p.min_hp == 0 && p.max_att == 0, |o| o.name == p.name) };
         let slack = if old.get(n).is_some_and(|o| o.name == p.name) { 5 } else { 0 };
-        hp.saturating_add(slack) >= p.min_hp && att.max(str_).saturating_add(slack) >= p.min_att && recruit_ok(p, att.max(str_).saturating_sub(slack))
-    }, &rank);
+        crate::hunts::fits(p, hp, att.max(str_), prayer(n), slack) && recruit_ok(p, att.max(str_).saturating_sub(slack))
+    }, &rank, &crate::hunts::cap);
     // combat-shift fighters (Fishers on shift) share the pens' caps and claims, dealt after the Steels so the Steels never move
     let mut shift: Vec<String> = ON.lock().keys().cloned().collect();
     shift.sort();
@@ -220,17 +232,23 @@ pub fn assign_by(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) 
 /// refresh ranks Prayer 43+ Steels 0 (they take no melee damage at the giants), current holders of the pen 1 (hysteresis: only a
 /// 43+ Steel displaces one, a lower Steel never swaps with another), the rest 2. The round-robin over the open pens keeps name order.
 pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8) -> HashMap<String, &'static Pen> {
+    assign_capped(names, pens, ok, rank, &|p| p.cap)
+}
+/// `assign_ranked` with the pens' caps given (the Oath hunts' follow their orders, hunts::cap)
+pub fn assign_capped(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8, cap: &dyn Fn(&Pen) -> usize) -> HashMap<String, &'static Pen> {
     let mut n = vec![0usize; pens.len()];
     let mut out: HashMap<String, &'static Pen> = HashMap::new();
     let mut first: Vec<&&str> = names.iter().filter(|nm| rank(nm) < 2).collect();
     first.sort_by_key(|nm| rank(nm));
-    // ranks 0 and 1 try the giants before any other gated pen (PENS lists the hobgoblins first, which filled with the 43+ Steels)
-    if let Some(g) = pens.iter().position(|p| p.name == GIANTS.name) {
-        for name in first { if n[g] < pens[g].cap && ok(name, pens[g]) { n[g] += 1; out.insert(name.to_string(), pens[g]); } }
+    // ranks 0 and 1 try the giants before any other gated pen (PENS lists the hobgoblins first, which filled with the 43+ Steels);
+    // a Protect from Melee pen (the fire giants, hunts.rs) before the giants, so the giants' 8 don't take every 43+ Steel
+    let flick: Vec<usize> = (0..pens.len()).filter(|&i| pens[i].min_prayer >= PROTECT_PRAYER).chain(pens.iter().position(|p| p.name == GIANTS.name)).collect();
+    for name in first {
+        if let Some(g) = flick.iter().copied().find(|&g| n[g] < cap(pens[g]) && ok(name, pens[g])) { n[g] += 1; out.insert(name.to_string(), pens[g]); }
     }
     for name in names {
         if out.contains_key(*name) { continue; }
-        if let Some(i) = (0..pens.len()).find(|&i| pens[i].min_hp > 0 && n[i] < pens[i].cap && ok(name, pens[i])) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
+        if let Some(i) = (0..pens.len()).find(|&i| pens[i].min_hp > 0 && n[i] < cap(pens[i]) && ok(name, pens[i])) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
     }
     let open: Vec<usize> = (0..pens.len()).filter(|&i| pens[i].min_hp == 0).collect();
     let mut at = 0;
@@ -240,7 +258,7 @@ pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &P
         let fits: Vec<usize> = open.iter().copied().filter(|&i| ok(name, pens[i])).collect();
         let fits = if fits.is_empty() { open.clone() } else { fits };
         let rot = |k: usize| open[(at + k) % open.len()];
-        let pick = (0..open.len()).map(rot).filter(|i| fits.contains(i)).find(|&i| n[i] < pens[i].cap)
+        let pick = (0..open.len()).map(rot).filter(|i| fits.contains(i)).find(|&i| n[i] < cap(pens[i]))
             .unwrap_or_else(|| (0..open.len()).map(rot).find(|i| fits.contains(i)).unwrap());
         n[pick] += 1; at = open.iter().position(|&i| i == pick).unwrap() + 1;
         out.insert(name.to_string(), pens[pick]);
@@ -728,7 +746,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     // a courier waiting at the meet with our ware: walk there (supply::courier_waiting)
     if let Some(spot) = crate::supply::courier_waiting(name, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, spot.0, spot.1, 2))]; }
     // a load for the pen's loot runner: to its meet spot (loot_giver_tick asks and trades there), then back to the camp
-    if let Some(spot) = loot_due(name, w).and(crate::courier::loot::spot_of(pen.name)) {
+    if let Some(spot) = loot_due(name, w).and(crate::courier::loot::spot_of(pen.runner)) {
         if w.dist(spot.0, spot.1) > 3 || w.pos().is_some_and(|p| p.2 != 0) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, spot.0, spot.1, 2))]; }
         return vec![];
     }
@@ -824,7 +842,7 @@ pub fn buries(w: &World) -> bool { w.base_level(crate::duel::PRAYER) < PROTECT_P
 /// This bone is buried (`buries`), unless it is big bones while the house reserves them for the Architect (the Iron Oath's toll,
 /// toll.rs `reserve`, audit F4): then every Steel banks them through its pen's loot runner, whatever its Prayer.
 pub fn buries_obj(w: &World, o: u16) -> bool { buries_with(buries(w), o, crate::toll::reserve(BIG_BONES)) }
-pub fn buries_with(prayer_buries: bool, o: u16, big_bones_reserved: u32) -> bool { prayer_buries && !(o == BIG_BONES && big_bones_reserved > 0) }
+pub fn buries_with(prayer_buries: bool, o: u16, big_bones_reserved: u32) -> bool { prayer_buries && !crate::hunts::keystone_drop(o) && !(o == BIG_BONES && big_bones_reserved > 0) }
 pub fn is_bones(o: u16) -> bool { o == BONES || o == BIG_BONES }
 /// unidentified herbs (content obj.pack: randomherb's table and the rest)
 const HERBS: [u16; 14] = [199, 201, 203, 205, 207, 209, 211, 213, 215, 217, 219, 2485, 3049, 3051];
@@ -845,7 +863,7 @@ fn high_gear(o: u16) -> bool { crate::gear::get(o).is_some_and(|g| g.key.starts_
 /// (iron and steel weapons and armour, beer, goblin mail) stays there. Bones: always (buried, or loot at PROTECT_PRAYER).
 pub fn is_loot(o: u16, pen: &Pen) -> bool {
     (pen.loot != 0 && o == pen.loot) || talisman(o).is_some() || is_bones(o) || o == crate::ids::COINS || rune(o) || arrow(o) || o == RUNE_JAVELIN
-        || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o)
+        || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o) || crate::hunts::hunt_loot(o) || crate::hunts::keystone_drop(o)
 }
 /// What a Steel hands its pen's loot runner (courier.rs loot): every kind in the pack it doesn't keep (keeps_loot; a quest's
 /// own items stay). Coins stay with the Steel: one slot, and they fund its own rune gear (supply.rs guild_plan: Ada Steel
@@ -871,7 +889,7 @@ pub fn load_slots(w: &World, load: &[(u16, u32)]) -> u32 {
 pub const WTS_AT: usize = 6;
 pub const LOAD_MIN: u32 = 4;
 /// the pens with a loot runner, and where it meets their Steels (courier.rs loot): both near Edgeville, the nearest bank
-pub fn has_runner(pen: &Pen) -> bool { pen.name == GIANTS.name || pen.name == HOBGOBLINS.name }
+pub fn has_runner(pen: &Pen) -> bool { !pen.runner.is_empty() }
 /// a Steel's give: since, its load and slots at the ask, the last think a trade window was up
 struct Giving { since: Instant, load: Vec<(u16, u32)>, slots: u32, window: Option<Instant>, runner: String }
 static GIVING: LazyLock<Mutex<HashMap<String, Giving>>> = LazyLock::new(Default::default);
@@ -915,9 +933,11 @@ pub fn loot_due(name: &str, w: &World) -> Option<Vec<(u16, u32)>> {
     drop(g);
     if GIVE_OFF.lock().get(name).is_some_and(|t| Instant::now() < *t) || load.is_empty() { return None; }
     let slots = load_slots(w, &load);
-    if !wants_runner(crate::courier::loot::open_to(name, pen.name), pen.here(w), w.free_slots(), slots) { return None; }
-    let runner = crate::courier::loot::runner_of(pen.name).unwrap_or_default();
-    eprintln!("[rcarmy] {name}: LOOT due: {slots} slots of loot ({} free) for {runner} at {:?}: {:?}", w.free_slots(), crate::courier::loot::spot_of(pen.name), load);
+    let open = crate::courier::loot::open_to(name, pen.runner);
+    // (a full keystone in the pack goes at once: a Wilderness death would drop it, hunts.rs)
+    if !wants_runner(open, pen.here(w), w.free_slots(), slots) && !(open && pen.here(w) && crate::hunts::keystone_due(&load, &|o| w.inv.count(o))) { return None; }
+    let runner = crate::courier::loot::runner_of(pen.runner).unwrap_or_default();
+    eprintln!("[rcarmy] {name}: LOOT due: {slots} slots of loot ({} free) for {runner} at {:?}: {:?}", w.free_slots(), crate::courier::loot::spot_of(pen.runner), load);
     GIVING.lock().insert(name.to_string(), Giving { since: Instant::now(), load: load.clone(), slots, window: None, runner });
     Some(load)
 }
@@ -926,7 +946,7 @@ pub fn loot_due(name: &str, w: &World) -> Option<Vec<(u16, u32)>> {
 pub fn loot_giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) -> bool {
     let Some(load) = loot_due(name, w) else { return false };
     let Some(pen) = pen_for(name, w) else { return true };
-    let (Some(runner), Some(spec)) = (crate::courier::loot::runner_of(pen.name), crate::courier::loot::desk(pen.name)) else { return true };
+    let (Some(runner), Some(spec)) = (crate::courier::loot::runner_of(pen.runner), crate::courier::loot::desk(pen.runner)) else { return true };
     let trading = in_trade(w);
     if !trading && (w.pos().is_some_and(|p| p.2 != 0) || w.dist(spec.at.0, spec.at.1) > crate::chatmarket::EARSHOT) { return true; }
     crate::courier::loot::offer(name, &load);
@@ -942,6 +962,7 @@ pub fn loot_giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shar
 /// Steels carried 1-7 unworn iron/steel/mithril pieces and priest gowns while wearing mithril (2026-11-25). The rest is banked.
 fn keeps_gear(o: u16, w: &World) -> bool {
     let Some(g) = crate::gear::get(o) else { return false };
+    if crate::hunts::keystone_drop(o) { return false; } // a keystone (the rune scimitar) goes to the runner, never on the Steel
     if crate::quest::train::PRODUCTS.contains(&o) { return false; }
     if g.tool.is_some() || !crate::gear::COMBAT_SLOTS.contains(&g.slot.as_str()) { return true; }
     let worn = crate::gear::worn_index(&g.slot).and_then(|i| w.worn.slots.get(i).copied().flatten()).and_then(|(x, _)| crate::gear::get(x))
@@ -955,7 +976,7 @@ const FEATHER_BANK_AT: u32 = 500;
 /// A law or nature talisman is banked at once (rare: ~1 per 3 bot-hours, and lost on a Wilderness death).
 /// A pen whose loot runner is open to this Steel hands it the load instead (loot_due): only the law and nature talismans.
 fn bankable_loot(name: &str, w: &World, pen: &Pen) -> Vec<u16> {
-    let runner = has_runner(pen) && crate::courier::loot::open_to(name, pen.name);
+    let runner = has_runner(pen) && crate::courier::loot::open_to(name, pen.runner);
     let mut junk: Vec<u16> = if w.free_slots() > 2 || runner { if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] } }
         else { w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen, w)).collect() };
     junk.extend([LAW_TALISMAN, NATURE_TALISMAN].into_iter().filter(|t| w.has(*t)));
@@ -2013,7 +2034,7 @@ mod tests {
     #[test]
     fn prayer_43_steels_take_the_giants_first_and_lower_holders_do_not_swap() {
         let _t = SERIAL.lock();
-        let ok = |_: &str, _: &Pen| true;
+        let ok = |_: &str, p: &Pen| p.min_prayer == 0; // (the Prayer-gated hunts are hunts.rs' test)
         let holders = |m: &HashMap<String, &'static Pen>| { let mut v: Vec<String> = m.iter().filter(|(_, p)| p.name == GIANTS.name).map(|(n, _)| n.clone()).collect(); v.sort(); v };
         // 16 Steels: the hobgoblins fill first, the rest (the last names) hold the giants
         let names: Vec<String> = (0..24).map(|i| format!("S{i:02}")).collect();

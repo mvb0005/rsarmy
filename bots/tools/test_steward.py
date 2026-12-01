@@ -463,8 +463,9 @@ class Requests(unittest.TestCase):
     def test_every_site_key_is_a_fleet_site(self):
         import json
         names = {x["name"] for x in json.load(open(os.path.join(st.ROOT, "bots/data/fleet-sites.json")))["sites"]}
+        pens = names | {"dragons", "firegiants"}   # the Duelists' hunts are farm pens (hunts.rs), not fleet sites
         for item, g in st.GAPS.items():
-            for k in g.get("site_key") or []: self.assertIn(k, names, item)
+            for k in g.get("site_key") or []: self.assertIn(k, pens if g["job"] == "Duelist" else names, item)
 
     def test_plan_all_takes_the_records_it_is_given(self):
         ws = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")])]

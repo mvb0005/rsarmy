@@ -17,7 +17,7 @@ For every open job and training order of every house (asks are not orders for bo
                no-bot             nobody (else) qualified: a job order's pool is short
                no-capability <x>  a training order no behaviour on main trains (x names the missing one)
                trainable          a training order the dealer can pin (not pinned yet)
-               other-system <x>   a job the fleet's dealer does not deal (Duelists, RC Crafters, Smith roles)
+               other-system <x>   a job the fleet's dealer does not deal (RC Crafters, Smith roles)
                actionable         could be served now: a qualified bot, a site on main, a job the dealer deals
   coverage = serving / requested over all orders (and over job orders alone). An order that CLOSED because it was served
   (the steward's record keeps `closedOrders`, 3 days) counts as requested and served while the live bots still hold it
@@ -38,8 +38,8 @@ import steward as stw   # noqa: E402
 import liverec          # noqa: E402
 
 # the jobs fleet::best_site / assign_job deal by site (fleet.rs assign_job: wc -> Woodcutter, mine -> Digger, thieve, else Fisher)
-DEALT = {"Woodcutter", "Digger", "Fisher", "Thief"}
-OTHER = {"Duelist": "Duelists (the Steels, hunts.rs / quester)", "Crafter": "RC Crafters (the army, altar.rs)",
+DEALT = {"Woodcutter", "Digger", "Fisher", "Thief", "Duelist"}   # (Duelists: farm.rs deals the hunts by the same orders, hunts.rs cap)
+OTHER = {"Crafter": "RC Crafters (the army, altar.rs)",
          "Smith": "Smith roles (assign_smith_roles, set once)"}
 # the unmerged branch that holds the missing site or behaviour, by item (checked 2026-12-01 against `git diff main...<branch>`)
 BRANCH = {"maple_logs": "wood-bows", "magic_logs": "wood-bows", "yew_longbow": "wood-bows", "magic_longbow": "wood-bows",
@@ -104,6 +104,7 @@ def bot_table(bots, states):
         for e in (s.get("duel") or {}).get("bots") or []:
             t = out.get(e["name"])
             if t is not None:
+                t["pen"] = None if e.get("quest") else e.get("pen") or t.get("pen")   # the hunt it is dealt (a Steel on a quest holds none)
                 t["lv"]["attack"] = max(t["lv"].get("attack", 0), e.get("att") or 0)
                 t["lv"]["prayer"] = max(t["lv"].get("prayer", 0), stw.level_of(e.get("pray", 0)) or 0)
         m = s.get("main") or {}
@@ -133,7 +134,7 @@ def coverage(records, bots, states):
             requested = int(r.get("bots") or 1)
             if r["type"] == "job" and site_key:
                 # crew membership counts, qualified or not (wood.rs: the yew crew is the best fletchers it has, not "Fletching 70")
-                serving = [a for a, b in mine.items() if b["job"] == job and b["site"] in site_key]
+                serving = [a for a, b in mine.items() if b["job"] == job and (b["site"] in site_key or (job == "Duelist" and b.get("pen") in site_key))]
             elif r["type"] == "training" and stw.trainable(r["skill"], r["level"]):
                 serving = pinned(r, mine, mine_sites())
                 requested = 1

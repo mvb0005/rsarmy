@@ -145,8 +145,8 @@ GAPS = {
     "yew_longbow": {"skill": "fletch", "level": 70, "job": "Woodcutter", "bots": 1, "site": "the yews (the Bowyer)", "site_key": ["trees_yew"],
                     "needs": [("bow_string", 1, None)]},
     "bow_string": {"skill": "craft", "level": 10, "job": "Woodcutter", "bots": 1, "site": "the Taverley flax (the Bowyer)"},
-    "dragon_bones": {"skill": "prayer", "level": 37, "job": "Duelist", "bots": 3, "site": "the green dragons in the north"},
-    "rune_scimitar": {"skill": "attack", "level": 60, "job": "Duelist", "bots": 3, "site": "the fire giants"},
+    "dragon_bones": {"skill": "prayer", "level": 37, "job": "Duelist", "bots": 3, "site": "the green dragons in the north", "site_key": ["dragons"]},   # swarm hunts.rs DRAGONS (farm pen)
+    "rune_scimitar": {"skill": "attack", "level": 60, "job": "Duelist", "bots": 3, "site": "the fire giants in the deep dungeon", "site_key": ["firegiants"]},   # swarm hunts.rs FIRE_GIANTS (farm pen)
     "firerune": {"skill": "rc", "level": 14, "job": "Crafter", "bots": 1, "site": "the fire altar", "needs": [("fire_talisman", 1, "iron-oath")]},
     "earthrune": {"skill": "rc", "level": 9, "job": "Crafter", "bots": 1, "site": "the earth altar", "needs": [("earth_talisman", 1, "iron-oath")]},
     "waterrune": {"skill": "rc", "level": 5, "job": "Crafter", "bots": 1, "site": "the water altar", "needs": [("water_talisman", 1, "iron-oath")]},
