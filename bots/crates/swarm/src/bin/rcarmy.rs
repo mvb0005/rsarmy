@@ -1098,7 +1098,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // the Crafting trainer the ninth altar's `train craft` order opens (potter.rs): one online Miner of this pod (never Runelord, a house
     // steward, or one on an altar line), kept while the order stands and for the dwell after; it rides Job::Altar while it trains
     if s.roster.iter().any(|m| m.name == "Runelord" && m.job == Job::Crafter) {
-        let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired && m.name != "Runelord" && !swarm::toll::is_steward(&m.name) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect(); c.sort(); c };
+        let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired && m.name != "Runelord" && !swarm::toll::is_steward(&m.name) && s.live.get(&m.name).is_some_and(|l| l.online) && swarm::altar::site_of(&m.name).is_none()).map(|m| m.name.clone()).collect(); c.sort(); c };
         let valid = |a: &str| s.roster.iter().any(|m| m.name == a && !m.retired && matches!(m.job, Job::Miner | Job::Altar)) && swarm::altar::site_of(a).is_none();
         let dealt = swarm::potter::deal(swarm::potter::wanted().is_some(), &swarm::potter::trainers(), &cands, &valid);
         if let Some(l) = swarm::potter::set_trainers(dealt) { s.event(l); }

@@ -49,7 +49,10 @@ const BATCH: u32 = 12;
 /// the dealt trainer is kept this long after the order closes (the same dwell as the altar lines)
 pub const DWELL: Duration = crate::altar::DWELL;
 
-static TRAINERS: LazyLock<Mutex<BTreeSet<String>>> = LazyLock::new(Default::default);
+/// the dealt trainer survives a restart (a deploy re-reads the control file, and a fresh deal would take another Miner while this one holds
+/// a pack of clay: Bloodstn, 2026-12-01); the volume keeps `.tui`
+const SAVE_PATH: &str = ".tui/potter.json";
+static TRAINERS: LazyLock<Mutex<BTreeSet<String>>> = LazyLock::new(|| Mutex::new(std::fs::read_to_string(SAVE_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()));
 static SEEN: Mutex<Option<(u8, Instant)>> = Mutex::new(None);
 
 /// Whether the account is dealt as the Crafting trainer
@@ -60,6 +63,7 @@ pub fn set_trainers(t: BTreeSet<String>) -> Option<String> {
     let mut cur = TRAINERS.lock();
     if *cur == t { return None; }
     let line = format!("orders: crafting trainer → {:?}", t);
+    let _ = std::fs::write(SAVE_PATH, serde_json::to_string(&t).unwrap_or_default());
     *cur = t;
     Some(line)
 }
