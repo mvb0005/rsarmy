@@ -244,6 +244,10 @@ pub struct MainStats {
     pub blind_off: Option<Instant>,
     #[serde(skip)]
     pub blind_dbg: Option<Instant>,
+    /// frame of the crafter's last strange-plant pick (his op closes an open trade window), and blind crafts it killed
+    #[serde(skip)]
+    pub plant_pick_f: Option<u64>,
+    pub blind_plant: u64,
     /// per-trade ratings, newest last: (partner, essence, craft ticks, ticks to open, ticks to close, cycle ticks)
     #[serde(skip)]
     pub rates: VecDeque<(String, u32, u32, u32, u32, u32)>,
@@ -1740,7 +1744,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let delay_over = sh.lock().main.f_xp.is_none_or(|f| w.frames < f || w.frames >= f + 4);
     let free = delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && tc.seen.is_none_or(|t| t.elapsed() > Duration::from_millis(1500));
     {
-        if let Some(nid) = crafter_plant_due(w, sh, name, free) { out.op_npc(1, nid); sh.lock().event(format!("{name}: triffid event: picking strange plant #{nid} in a request tick")); return; }
+        if let Some(nid) = crafter_plant_due(w, sh, name, free) { out.op_npc(1, nid); { let mut s = sh.lock(); s.main.plant_pick_f = Some(w.frames); s.event(format!("{name}: triffid event: picking strange plant #{nid} in a request tick")); } return; }
     }
     desk_tick(w, out, sh, tc, Desk::Crafter);
 }
@@ -1867,7 +1871,8 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                     drop(s); tt(sh, "c.blindcraft");
                 } else if first && s.main.blind_dbg.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) {
                     s.main.blind_dbg = Some(Instant::now());
-                    let m = format!("BLIND gate closed: blind_at {:?} frame {} accepted_main {} offer_acc {} give {give:?} mule {mule} mine {:?} ess {} free {} pending {} off {:?}", tc.blind_at, w.frames, tc.accepted_main, tc.offer_acc,
+                    let why = if s.main.blind_off.is_some_and(|t| t.elapsed() <= BLIND_OFF) { "off after a failed blind craft" } else if tc.blind_at.is_none_or(|f| w.frames != f + 1) { "ORDER: giver read after the crafter (no confirm on the frame after our accept)" } else { "gate" };
+                    let m = format!("BLIND off ({why}): blind_at {:?} frame {} accepted_main {} offer_acc {} give {give:?} mule {mule} mine {:?} ess {} free {} pending {} off {:?}", tc.blind_at, w.frames, tc.accepted_main, tc.offer_acc,
                         w.trade_mine.slots.iter().flatten().collect::<Vec<_>>(), w.inv.count(ESSENCE), w.free_slots(), s.main.blind.is_some(), s.main.blind_off.map(|t| t.elapsed().as_secs()));
                     s.event(m);
                 }
@@ -1972,13 +1977,23 @@ pub fn blind_craft_frame(w: &World, ess: u32, ess_prev: u32, sh: &Arc<Mutex<Shar
     if w.frames <= f0 + 1 && ess <= ess_prev { return None; }
     let mut s = sh.lock();
     s.main.blind = None;
-    if ess <= ess_prev {
+    if ess <= ess_prev && plant_killed(s.main.plant_pick_f, f0) {
+        // our own strange-plant pick (an op closes the open window) killed this trade: not the blind craft's fault, keep it armed
+        // (live 2026-12-01: two such picks in an hour left the army on 8 ticks for 10 min each, xph10 173k -> 162k)
+        s.main.blind_plant += 1;
+        let (n, pf) = (s.main.blind_plant, s.main.plant_pick_f);
+        s.event(format!("BLIND craft with {partner} lost to a strange-plant pick (pick frame {pf:?}, blind frame {f0}); blind stays on (plant losses {n})"));
+    } else if ess <= ess_prev {
         s.main.blind_fail += 1; s.main.blind_off = Some(Instant::now());
         let (ok, fail) = (s.main.blind_ok, s.main.blind_fail);
         s.event(format!("BLIND craft with {partner} did not land (main_if {:?}, xp {xp0} → {xp}); the 8-tick path for {} min (ok {ok}, failed {fail})", w.main_if, BLIND_OFF.as_secs() / 60));
     }
     None
 }
+
+/// A blind craft that died within PLANT_BLIND_GAP frames after our own plant pick was killed by the pick, not by the click.
+const PLANT_BLIND_GAP: u64 = 12;
+pub fn plant_killed(pick: Option<u64>, blind_frame: u64) -> bool { pick.is_some_and(|p| p <= blind_frame && blind_frame - p <= PLANT_BLIND_GAP) }
 
 /// Called by a desk owner's session when its essence count rises (trade completed): closes the trade slot.
 pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
@@ -2561,6 +2576,21 @@ mod trade_tick_tests {
         w.trade_other = rs_proto::inv::Inv { slots: vec![Some((BODY_RUNE, 100_000))] };
         let mut o = out(); runner_trade("Gia", &w, &mut o, &sh, &mut tc, Desk::Crafter);
         assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "the crafter's runes reset our accept: accept again now");
+    }
+
+    #[test]
+    fn plant_pick_kills_are_not_blind_failures() {
+        assert!(plant_killed(Some(100), 105));
+        assert!(plant_killed(Some(105), 105));
+        assert!(!plant_killed(Some(100), 113));
+        assert!(!plant_killed(Some(106), 105));
+        assert!(!plant_killed(None, 105));
+        let sh = shared();
+        let mut w = World::default();
+        w.frames = 14;
+        { let mut s = sh.lock(); s.main.blind = Some((11, "Gia".into(), 1000)); s.main.plant_pick_f = Some(5); }
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
+        let s = sh.lock(); assert_eq!(s.main.blind_plant, 1); assert_eq!(s.main.blind_fail, 0); assert!(s.main.blind_off.is_none());
     }
 
     /// the crafter seeing the offer after its blind accept (it was read first) accepts and confirms in one batch
