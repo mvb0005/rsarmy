@@ -3042,7 +3042,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         } else if msg.contains("You need") { sh.lock().event(format!("{name}: \"{msg}\"")); }
         // a retool buy at a sold-out shop (shop.rs2): stop asking now, not at the 60 s timeout; retool pickpockets
         // meanwhile (TOOL_OUT).
-        if msg.contains("run out of stock") && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) {
+        if msg.contains("run out of stock") && (matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) || (m.job == Job::Cook && crate::pantry::fishing(name))) { // (a pantry Cook buying the guild pot: 10 Cooks relogged on Gerrant out of stock, 2026-11-30)
             if let Some(Action::Shop { npc, buy: Some((tool, _)), .. }) = exec.current.clone() {
                 if mark_tool_out(npc, tool) { sh.lock().event(format!("{name}: shop npc {npc} is out of {tool}; the gatherer works on for {} min, then tries again", TOOL_OUT_FOR.as_secs() / 60)); }
                 out.close_modal(); w.main_if = None; exec.set(vec![]);
