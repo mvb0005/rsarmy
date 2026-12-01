@@ -110,7 +110,8 @@ pub fn plan(_name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let (clay, soft) = (w.inv.count(CLAY), w.inv.count(SOFTCLAY));
     // soft clay and no clay left to soften: the wheel
     if soft > 0 && clay == 0 {
-        if w.dist(AT_WHEEL.0, AT_WHEEL.1) > 2 { return go(w, rt, AT_WHEEL, 1, "the potter's wheel"); }
+        // (the exact tile: from 3088,3409, two tiles off, the server cannot reach the wheel)
+        if w.pos().is_none_or(|p| (p.0, p.1) != AT_WHEEL) { return go(w, rt, AT_WHEEL, 0, "the potter's wheel"); }
         let (button, _) = pick(w.level(STAT_CRAFTING));
         return vec![Action::MakeAtLoc { id: WHEEL.0, x: WHEEL.1, z: WHEEL.2, item: SOFTCLAY, menu: IF_MULTI3, button, timeout: 40 + 6 * soft as u64 }];
     }
