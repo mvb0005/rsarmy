@@ -269,6 +269,11 @@ pub fn status_line(owner: &str, stock: &[(&str, u32)], prev: Option<u32>, givers
 fn waiting(s: &Shared, spec: &DeskSpec, near: (i32, i32)) -> Vec<String> {
     s.desks.get(spec.name).map(|d| d.queue.iter().filter(|n| s.live.get(*n).and_then(|l| l.pos).is_some_and(|(x, z, lv)| lv == 0 && (x - near.0).abs().max((z - near.1).abs()) <= spec.radius)).cloned().collect()).unwrap_or_default()
 }
+/// the note stacks the IN desk asks a giver for: what that giver offers (`sell_notes`)
+fn in_ids(site: &Site, fisher: bool, all: &[u16]) -> Vec<u16> {
+    let sells = sell_notes(site, fisher);
+    all.iter().copied().filter(|o| sells.contains(o)).collect()
+}
 fn live_held(s: &Shared, name: &str, ids: &[u16]) -> Vec<(u16, u32)> {
     let mut v: Vec<(u16, u32)> = vec![];
     for (o, c) in s.live.get(name).map(|l| l.inv.clone()).unwrap_or_default() { if ids.contains(&o) { match v.iter_mut().find(|(x, _)| *x == o) { Some(e) => e.1 += c, None => v.push((o, c)) } } }
@@ -321,7 +326,10 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
     let load_for = |s: &Shared, sp: &DeskSpec, p: &str| -> Option<Load> {
         if sp.name == IN {
             // the giver's note stacks (a Fisher's raw, a Cook's cooked), all of each: a stack takes at most one slot each
-            let v = live_held(s, p, &notes_in);
+            // (a Fisher offers raw notes only, partner_tick's sell_notes: asking for the cooked stack it also holds (3800 swordfish notes,
+            // Ivo Potter) left the owner waiting for it, and the window sat 20 s to the watchdog, 3 in a row, 2026-12-01)
+            let fisher = s.roster.iter().any(|m| m.name == p && m.job == Job::Fisher);
+            let v = live_held(s, p, &in_ids(site, fisher, &notes_in));
             let slots = v.iter().filter(|(o, _)| w.inv.count(*o) == 0).count() as usize;
             if v.is_empty() || w.free_slots() < slots { return None; }
             Some(v.into_iter().map(|(o, _)| (o, 0)).collect())
@@ -466,6 +474,17 @@ mod tests {
     use rs_proto::chat::{pack, unpack};
     const RAW: [u16; 3] = [377, 359, 371];
     const COOKED: [u16; 3] = [379, 361, 373];
+
+    /// the IN desk asks a Fisher for raw notes only (it offers raw only: Ivo Potter's 3800 cooked swordfish notes held the window open
+    /// to the watchdog), a Cook for raw and cooked
+    #[test]
+    fn in_desk_asks_a_fisher_only_for_raw_notes() {
+        let g = crate::fleet::sites().site("fish_guild").unwrap();
+        let all: Vec<u16> = raw_notes(g).into_iter().chain(cooked_notes(g)).collect();
+        assert_eq!(in_ids(g, true, &all), raw_notes(g));
+        assert_eq!(in_ids(g, true, &all), sell_notes(g, true));
+        assert_eq!(in_ids(g, false, &all).len(), all.len());
+    }
 
     /// the raw fish speak the market's grammar, through WordPack and the engine's sentence case
     #[test]
