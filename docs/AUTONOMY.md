@@ -162,3 +162,33 @@ training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafte
   at `qm_iron` at the reload, 7 Digger incidents (target-gone 3, reach 1, flee-short 1), none on the new sites.
 - Cluster note: the steward CronJob stalled after 05:07 (etcd timeouts, `UnexpectedJob`), so the measurement used `kubectl create job --from=cronjob/steward`.
 - RC xph10/xph60 come from `scripts/rcarmy-health.py` (rcarmy.json `xph_10m`/`xph_60m`).
+
+### Iteration 7 result (2026-12-01, merged 29d33042, swarm-rc deployed 5 times 05:51-06:41Z, ops image 05:51Z and 06:00Z, measured on the 05:57Z, 06:27Z and 06:47Z steward runs)
+- **Order**: ninth-altar `train craft 0 -> 46 (stafforb)`, was `no-capability`. Now served by `potter.rs`, a Crafting trainer in the RC pod, dealt like the iteration 4 altar lines
+  (`rcarmy.rs`: one online Miner, never Runelord / a steward / an altar-line crafter; kept while the order stands + the 30 min dwell; the name is saved in `.tui/potter.json`
+  because a deploy otherwise deals another Miner while the first holds a pack of clay). It rides `Job::Altar` (a Miner on disk) and reports pod status `potters`.
+- **Route, from the content** (not memory): Crafting 46 is 67,983 xp. `skill_crafting/scripts/spinning`: flax spins at Crafting 10 for 15 xp, but the only flax the
+  east side can reach (risk 0) is Taverley's 3 plants (25-tick regrowth, ~6k xp/h, and the Bowyer's); Seers' 51 plants are over White Wolf Mountain (risk 1615 for a hp 10 bot,
+  60 coins of boat fare). `glass/glass.rs2`: molten glass 20 xp, orb 52.5 xp at 46, but sand and soda ash (cooked seaweed, `cooking_generic.dbrow`) have **no producer and no
+  stock** anywhere. Gold jewellery: no gold stock, ring at 5. Leather: no hides. **Pottery** (`pottery/pottery.rs2`, `pottery.struct`): pot (1) 6.3 xp, pie dish (7) 15 xp,
+  bowl (8) 18 xp at the wheel, +15 xp fired (oven, 5 ticks a piece and a failure roll, left out). Clay is in stock: **the Quartermaster holds 4,021 clay notes** (the Diggers' clay,
+  no consumer). Soft clay is clay on a bucket of water (`make_softclay`, the bucket comes back empty: one bucket does all of it), water from the Edgeville well (`well`,
+  `water_sources.rs2`). Crafting 46 is ~3,800 clay; the QM stock covers it.
+- **Station**: Edgeville bank + well, Barbarian Village wheel (webwalk risk 0 for hp 10, 28 s and 27 s). The wheel is approached from the WEST (loc rotation 2 turns
+  `forceapproach=east` round; from the east tile the server said "I can't reach that!").
+- **Supply by hand-over, not self-gathering**: steward `potter_moves` hands the trainer 1,500 clay notes when its bank holds under 300 (raw `handover`, giver = the QM at its desk,
+  bank `falador west`; the first entry was issued with the Edgeville default and walked Ada Smith 150 tiles, fixed). Done at 05:59Z (QM pack 4021 -> 2521).
+- **Code**: `exec.rs Action::MakeAtLoc` (the skill_multi3 Make X batch started by an item on a loc, as `Fletch` does with a knife), `potter.rs` (pure plan, 5 tests), `fleet::train_target`,
+  `steward.py` (`TRAINABLE craft` to 99, `potter_moves`, `levels()` reads `potters`), `orders.py` (the trainer serves a craft order of its house), 3 new python tests.
+  `cargo test -p swarm` (692+5), `test_orders`, `test_steward` pass.
+- **Coverage** (orders.py): 11/14 = 79% before -> **12/14 = 86%** on the 05:57Z run (the craft row `served`; job orders 6/7). By 06:47Z it reads 10/12 = 83% on a smaller set:
+  the fire/earth/water altar orders closed (vanished) by themselves. Left: magic 56 (`no-capability`), the furnace Smith (`no-bot`).
+- **Live**: Bloodstn did a full cycle at 06:41Z: well (27 soft clay in ~3 min), wheel, level 2 (170 xp). 1,446 clay in its bank. At pots the rate is ~2k xp/h; at bowls (Crafting 8) it is
+  ~5k xp/h, so ~12 h to 46. Expect it to be slow: softening is the cost (one `UseOnLoc` and one `UseOnHeld` a clay, ~6.7 s each).
+- **Missing producer / limits**: a bucket (one, reusable) has no producer: the trainer takes a ground spawn (`BUCKET_SPOTS`; the Lumbridge one at 3225,3294 is walled in, dropped). The take
+  timed out 14 times (`TakeObj` at 3026,3289) before it landed, and ended one session ("too many failures"); a Buyer supply of one bucket to the trainer's bank would replace it.
+  No oven (15 xp a bowl more), so 2 buckets alternating and a 1.2 s resend would roughly double the xp/h (tick-perfect follow-up). Water orb itself (molten glass, Magic 56) is not this order.
+- **Incidents** (`triage.py --job Altar --since 60`): 1 bot (Bloodstn): `reach` 14 (the bucket take), `fail-other` 2 (`make from` at the wheel before the west-side fix), `login` 3 (already logged in
+  after the relog). Nothing else in swarm-rc. Bugs found live and fixed in the same session: wheel side, trainer identity lost on a restart (it was re-dealt to Ada Slate, an altar crafter),
+  handover bank default.
+- **LOGOUTs** (`kubectl --context rsarmy -n rsarmy logs <pod> -c rcarmy | grep -ac "server sent LOGOUT"`): swarm-0 0, swarm-rc-0 0, swarm-wood-0 0; every `swarm.sh deploy` printed 0 since the resume.
