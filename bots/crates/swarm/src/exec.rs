@@ -528,6 +528,16 @@ impl Exec {
         let since_send = self.st.last_send.map(|t| now.duration_since(t)).unwrap_or(Duration::MAX);
         let run = self.run(w);
         let r = match &a {
+            // inside Aubury's essence mine web walking has no way out (the portal lands where the wizard stands: no fixed transport), so
+            // any trip to the outside would fail "no path ... 825 tiles". A bot teleported in mid-flee (mugger, Hal Gabbro / Juno Basalt /
+            // Una Feldspar 2026-12-01) or mid-hand-over (Barite, Ned Sunstone) takes the portal first, then the trip runs from the surface.
+            Action::Travel(crate::webwalk::render::Goal::Near { x, z, .. }) if w.region() == Region::Mine && !((2870..2960).contains(x) && (4790..4880).contains(z)) => {
+                self.queue.push_front(a.clone());
+                let p = crate::army::nearest_portal(w);
+                self.current = Some(Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 4 });
+                self.st = St { started: Some(now), msg0: w.msg_seq, ..St::default() };
+                return Status::Running;
+            }
             Action::Travel(goal) => match crate::travel::tick(&mut self.st.travel, &self.name, goal, w, out, run && !(self.walk && w.inv.count(crate::ids::ESSENCE) > 0), self.fast) {
                 // a failed trip ends like any failed action: it stayed current and re-failed "no path" every frame (4/s),
                 // so the planner (the quest role's fare check: coins, then the trip again) never ran until the 210 s
