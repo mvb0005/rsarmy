@@ -1738,8 +1738,9 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // our strange plant, ripe: picked in the tick the next trade request would go out (delay over, no window, not in the
     // window gap); the request follows on the next frame
     let delay_over = sh.lock().main.f_xp.is_none_or(|f| w.frames < f || w.frames >= f + 4);
-    if delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && tc.seen.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
-        if let Some(nid) = crafter_plant_due(w, sh, name) { out.op_npc(1, nid); sh.lock().event(format!("{name}: triffid event: picking strange plant #{nid} in a request tick")); return; }
+    let free = delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && tc.seen.is_none_or(|t| t.elapsed() > Duration::from_millis(1500));
+    {
+        if let Some(nid) = crafter_plant_due(w, sh, name, free) { out.op_npc(1, nid); sh.lock().event(format!("{name}: triffid event: picking strange plant #{nid} in a request tick")); return; }
     }
     desk_tick(w, out, sh, tc, Desk::Crafter);
 }
@@ -1918,16 +1919,25 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
 
 
 /// a strange plant on a tile next to ours (not diagonal): an op on it runs without a step, so the crafter keeps his tile
-pub fn plant_beside(w: &World, x: i32, z: i32) -> bool { w.pos().is_some_and(|(px, pz, _)| (px - x).abs() + (pz - z).abs() == 1) }
+/// Diagonal counts: Runelord's plant #9743 stood at (-1,-1), was left to the generic event plan (an early pick, "isn't ready", and no
+/// retry while he trades) and turned hostile; he died of its poison, 2026-12-01.
+pub fn plant_beside(w: &World, x: i32, z: i32) -> bool { w.pos().is_some_and(|(px, pz, _)| { let d = (px - x).abs().max((pz - z).abs()); d == 1 }) }
 /// the crafter's strange plant (macro_event_triffid.rs2, npc timer=45): (nid, frame first seen, frame of our last pick, msg_seq then)
 static CRAFTER_PLANT: Mutex<Option<(u16, u64, Option<u64>, u64)>> = Mutex::new(None);
 /// ticks from the plant's spawn to ripe fruit (its ai_timer, 45; +1 margin). It turns hostile at 90, so there are 6 cycles to slot it.
 const PLANT_RIPE: u64 = 46;
+/// From this age on the pick goes out whatever the trade cycle is doing (a free tick is worth less than a death): 24 ticks
+/// before it turns hostile, still 3+ retries.
+const PLANT_URGENT: u64 = 66;
+/// Whether to pick now: ripe, and either a free request tick or urgent; nothing while a pick is in flight (3 frames).
+pub fn plant_pick_now(age: u64, tried_ago: Option<u64>, free: bool) -> bool {
+    age >= PLANT_RIPE && (free || age >= PLANT_URGENT) && tried_ago.is_none_or(|t| t >= 3)
+}
 /// The crafter's free tick for his strange plant. Its op would cost a trade a tick at most: sent on the frame his trade request
 /// would go out (the delay is over, no window), the pick runs that tick and the request goes out on the next frame (the giver's
 /// own request, read the same tick, still lands). Picked once ripe (a pick before ripening only says "isn't ready"); "not here
 /// for you" (someone else's plant) ends it. Returns the plant to pick on this frame.
-pub fn crafter_plant_due(w: &World, sh: &Arc<Mutex<Shared>>, name: &str) -> Option<u16> {
+pub fn crafter_plant_due(w: &World, sh: &Arc<Mutex<Shared>>, name: &str, free: bool) -> Option<u16> {
     let plant = w.npcs.list.iter().find(|n| n.ntype == crate::events::NPC_PLANT && plant_beside(w, n.x, n.z)).map(|n| n.nid);
     let Some(nid) = plant else { *CRAFTER_PLANT.lock() = None; return None };
     // (Shared before the static: never one under the other)
@@ -1936,7 +1946,7 @@ pub fn crafter_plant_due(w: &World, sh: &Arc<Mutex<Shared>>, name: &str) -> Opti
     if g.as_ref().is_none_or(|p| p.0 != nid) { *g = Some((nid, w.frames, None, w.msg_seq)); }
     let (_, seen, tried, seq) = g.unwrap();
     if tried.is_some() && (w.msg_since(seq, "not here for you") || w.msg_since(seq, "You pick the fruit")) { return None; }
-    if others || w.frames < seen + PLANT_RIPE || tried.is_some_and(|f| w.frames < f + 3) { return None; }
+    if others || !plant_pick_now(w.frames.saturating_sub(seen), tried.map(|f| w.frames.saturating_sub(f)), free) { return None; }
     *g = Some((nid, seen, Some(w.frames), w.msg_seq));
     Some(nid)
 }
@@ -2645,15 +2655,32 @@ mod trade_tick_tests {
         let mut w = World::default();
         w.me.pos = Some((2523, 4833, 0));
         w.npcs.list.push(rs_proto::npc::Npc { nid: 77, ntype: crate::events::NPC_PLANT, x: 2523, z: 4834, anim: 0, anim_n: 0, face: 0xffff });
-        w.frames = 100; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None, "just sprung");
-        w.frames = 145; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None);
-        w.frames = 146; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), Some(77), "ripe");
-        w.frames = 147; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None, "one pick in flight");
-        w.frames = 149; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), Some(77), "not ready after all: again");
+        w.frames = 100; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None, "just sprung");
+        w.frames = 145; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None);
+        w.frames = 146; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), Some(77), "ripe");
+        w.frames = 147; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None, "one pick in flight");
+        w.frames = 149; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), Some(77), "not ready after all: again");
         w.msg_seq += 1; w.recent.push_back((w.msg_seq, "You pick the fruit from the plant.".into()));
-        w.frames = 160; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None, "picked");
+        w.frames = 160; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None, "picked");
+        // a diagonal plant is ours to slot too (#9743 killed Runelord from there)
         w.npcs.list[0].x = 2524; w.npcs.list[0].nid = 78;
-        w.frames = 300; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None, "diagonal: not ours to slot");
+        w.frames = 300; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None, "just sprung");
+        w.frames = 346; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), Some(78), "diagonal, ripe");
+        // not a free tick (trading all the time): held until urgent, then picked whatever he is doing
+        w.npcs.list[0].x = 2522; w.npcs.list[0].nid = 79;
+        w.frames = 400; let _ = crafter_plant_due(&w, &sh, "Lord", false);
+        w.frames = 460; assert_eq!(crafter_plant_due(&w, &sh, "Lord", false), None, "ripe but no free tick yet");
+        w.frames = 466; assert_eq!(crafter_plant_due(&w, &sh, "Lord", false), Some(79), "urgent: 24 ticks before it turns hostile");
+    }
+
+    #[test]
+    fn plant_pick_decision() {
+        assert!(!plant_pick_now(45, None, true), "not ripe");
+        assert!(plant_pick_now(46, None, true));
+        assert!(!plant_pick_now(50, None, false), "ripe, busy cycle: wait for a free tick");
+        assert!(plant_pick_now(66, None, false), "urgent");
+        assert!(!plant_pick_now(70, Some(2), false), "pick in flight");
+        assert!(plant_pick_now(70, Some(3), false), "retry");
     }
 
     /// in the frame between the two trade screens the crafter never answers a request (it closed every mule hand-over)
