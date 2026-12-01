@@ -186,6 +186,8 @@ FLEET_SKILLS = ["wc", "fish", "mine", "cook", "thieve", "smith"]
 # what trains it. Anything else is a `no-capability` order (bots/tools/orders.py names the missing behaviour).
 TRAINABLE = {"mine": (99, "Diggers: the highest ore band the level allows (fleet.rs pin_site_with)"),
              "fletch": (99, "the yew crew's best fletcher (wood.rs; fletches yews, strings the keystone bows)"),
+             "magic": (99, "a ninth-altar RC Miner at the Falador farm's chickens (swarm mage.rs): wind strike to 17, wind bolt past it; "
+                           "runes and food by hand-over from the army's stock (mage_moves)"),
              "craft": (99, "Crafting to 10: the Bowyer's bowstrings (wood.rs string_step); past it a ninth-altar RC Miner at the potter's wheel "
                            "(swarm potter.rs: clay from the Quartermaster by hand-over, bucket of water from the Edgeville well, bowls)")}
 FLETCH_CREW = ["trees_yew"]   # the crew a fletch/craft training order keeps a bot on
@@ -392,6 +394,7 @@ def levels(ctx):
         m = s.get("main") or {}
         if m.get("name"): up(fac.get(m["name"]), "rc", m.get("level"), m["name"])
         for a, v in (s.get("potters") or {}).items(): up(fac.get(a), "craft", v.get("level"), a)   # the Crafting trainer (swarm potter.rs)
+        for a, v in (s.get("mages") or {}).items(): up(fac.get(a), "magic", v.get("level"), a)   # the Magic trainer (swarm mage.rs)
         fl = (s.get("fleet") or {}).get("fletching") or {}
         bands = [int(k) for k, v in (fl.get("levels_by_5") or {}).items() if v]
         if bands and fl.get("cutler"): up(fac.get(fl["cutler"]), "fletch", max(bands), "the Cutler's crew (5-level band)")
@@ -768,6 +771,63 @@ def potter_moves(ctx, prev, now):
     return out, notes
 
 
+# ---------------------------------------------------------------- the Magic trainer's runes and food (swarm mage.rs)
+# The ninth altar's `train magic` order is served by one RC Miner casting wind strike (to 17) and wind bolt at the Falador farm's chickens.
+# Magic 56 is ~13,500 bolts: chaos 1 and air 2 each. Air is the army's (millions banked); chaos is scattered over the Steels' and the
+# fishers' banks (no producer: the chaos altar). Each run tops the trainer's bank up from the biggest bank that is not working stock, by a
+# raw hand-over (bank to bank, noted: false). The trainer reports its bank in its pod's status `mages`.
+MAGE_TAG = f"{TAL_TAG}mage-"
+MAGE_ITEMS = {  # status key: (obj, item, low (bank under it -> ask), chunk, least worth a hand-over)
+    "bank_chaos": (562, "chaosrune", 600, 1500, 100),
+    "bank_air": (556, "airrune", 4000, 30000, 2000),
+    "bank_mind": (558, "mindrune", 150, 400, 100),
+    "bank_food": (373, "swordfish", 8, 25, 8),
+}
+MAGE_STRIKE_LEVEL = 17   # wind strike (mind) below it, wind bolt (chaos) from it
+
+
+def mages(ctx):
+    """account -> (pod, view) for every Magic trainer a pod reports"""
+    out = {}
+    for pod, s in (ctx.get("states") or {}).items():
+        for a, v in ((s or {}).get("mages") or {}).items(): out[a] = (pod, v)
+    return out
+
+
+def mage_moves(ctx, prev, now):
+    """-> (live + new raw handover entries of runes and food, giver -> trainer, notes). One live entry per trainer and item."""
+    ms = mages(ctx)
+    live = [e for e in prev or [] if str(e.get("site", "")).startswith("mage-") and now - e["at"] < TAL_SETTLE_S and e["to"] in ms]
+    out, notes = list(live), []
+    owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
+    job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
+    runners, pos, banks = loot_runners_of(ctx), positions(ctx), banks_table()
+    used = {}
+    for e in live: used[(e["from"], e["obj"])] = used.get((e["from"], e["obj"]), 0) + e["n"]
+    for a, (pod, v) in sorted(ms.items()):
+        for key, (obj, item, low, chunk, least) in MAGE_ITEMS.items():
+            have = v.get(key)
+            lvl = v.get("level") or 1
+            if have is None or have >= low or any(e["to"] == a and e["obj"] == obj for e in live): continue
+            if (item == "mindrune" and lvl >= MAGE_STRIKE_LEVEL) or (item == "chaosrune" and lvl < MAGE_STRIKE_LEVEL): continue
+            held = sorted(((n - used.get((b["spec"]["account"], obj), 0), b["spec"]["account"]) for b in ctx["bots"]
+                           for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a
+                           and (b.get("status") or {}).get("phase") not in TAL_AWAY
+                           and not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners)), reverse=True)
+            held = [h for h in held if h[0] >= least]
+            if not held:
+                notes.append(f"{a} wants {item}: no bank that is not working stock shows {least}+"); continue
+            n, giver = held[0]
+            n = min(chunk, n)
+            e = {"from": giver, "to": a, "obj": obj, "n": n, "noted": False, "tag": f"{MAGE_TAG}{now}-{len(out)}", "at": now, "site": f"mage-{item}",
+                 "pod": owner_pod.get(giver), "rpod": pod}
+            b = meeting_bank(pos.get(giver), banks)
+            if b: e["bank"] = b
+            used[(giver, obj)] = used.get((giver, obj), 0) + n
+            out.append(e)
+    return out, notes
+
+
 def entry(house, seq, frm, to, item, n, work, now, base, pod):
     """one deliver entry. `base`: the house's delivered total (to the Architect) or the giver's holding (to the steward)
     when issued, to see it land; `pod`: the giver's pod (its control file runs it)"""
@@ -1100,6 +1160,9 @@ def plan_all(ctx, prevs=None):
         clay, cn = potter_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
         r["talismans"] += clay
         r["notes"] += cn
+        mm, mn = mage_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
+        r["talismans"] += mm
+        r["notes"] += mn
     # an ask is a demand row on the house asked (STEWARDS.md "Inter-house asks"): it sees it in its own record
     for h, r in recs.items():
         r["asked"] = [{"by": o, **{k: q[k] for k in ("item", "n", "for")}} for o, ro in recs.items() if o != h

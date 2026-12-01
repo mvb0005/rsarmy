@@ -51,7 +51,7 @@ BRANCH = {"maple_logs": "wood-bows", "magic_logs": "wood-bows", "yew_longbow": "
           "runite_ore": "charter-smithing", "runite_bar": "charter-smithing"}
 # training orders: where the skill would be trained, by skill (a hint for the reader, not a reason)
 TRAIN_HINT = {"mine": "charter-smithing has the Mining 85 training sites", "fletch": "wood-bows has the Bowyer",
-              "magic": "no branch trains Magic (altar-keystones records the water-orb blockers)", "craft": "the Bowyer to 10; potter.rs (ninth-altar RC Miner at the wheel) past it"}
+              "magic": "mage.rs (ninth-altar RC Miner at the Falador farm's chickens: wind strike, wind bolt)", "craft": "the Bowyer to 10; potter.rs (ninth-altar RC Miner at the wheel) past it"}
 # a training order no behaviour on main trains (steward.TRAINABLE says which do): the missing capability, by skill
 MISSING = {"magic": "a Magic trainer: no bot casts for xp (a spell-casting role that gets the house's best bot to Magic 56 for the water orb)",
            "craft": "a Crafting trainer past 10: the Bowyer's spinning stops at 10 (wood.rs SPIN_FLAX_AT); glassblowing at the Falador furnace "
@@ -68,6 +68,8 @@ def mine_sites():
 def pinned(r, mine, table_site_mins):
     """the house bots a trainable order's pin holds now. `mine`: account -> bot_table entry (the house's bots). Mining: Digger on the
     highest ore band its level allows (the best bot below the target is the pin); Fletching/Crafting: on the yew crew."""
+    if r["skill"] == "magic":   # the house's Magic trainer (swarm mage.rs): an RC Miner at the Falador farm's chickens
+        return [a for a, b in mine.items() if b.get("mage")]
     if r["skill"] in ("fletch", "craft"):
         crew = [a for a, b in mine.items() if b["site"] in stw.FLETCH_CREW and b["job"] == "Woodcutter"]
         return crew + [a for a, b in mine.items() if r["skill"] == "craft" and b.get("potter") and a not in crew]   # (+ the house's Crafting trainer)
@@ -115,6 +117,8 @@ def bot_table(bots, states):
             if a in out: out[a]["altar"] = v.get("site"); out[a]["altar_talisman"] = bool(v.get("talisman"))
         for a, v in (s.get("potters") or {}).items():   # the Crafting trainer (swarm potter.rs): the potter's wheel
             if a in out: out[a]["potter"] = v; out[a]["lv"]["craft"] = max(out[a]["lv"].get("craft", 0), v.get("level") or 0)
+        for a, v in (s.get("mages") or {}).items():   # the Magic trainer (swarm mage.rs)
+            if a in out: out[a]["mage"] = v; out[a]["lv"]["magic"] = max(out[a]["lv"].get("magic", 0), v.get("level") or 0)
         m = s.get("main") or {}
         if m.get("name") in out: out[m["name"]]["lv"]["rc"] = max(out[m["name"]]["lv"].get("rc", 0), m.get("level") or 0)
         fl = (s.get("fleet") or {}).get("fletching") or {}
