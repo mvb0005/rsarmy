@@ -784,6 +784,8 @@ MAGE_ITEMS = {  # status key: (obj, item, low (bank under it -> ask), chunk, lea
     "bank_food": (373, "swordfish", 8, 25, 8),
 }
 MAGE_BUSY = {"Crafter2", "Mule", "Feeder", "BankFerry", "Courier", "Runner", "Cook"}   # the RC army's air and the food desk are working stock
+# the Steels bank thousands of chaos and mind runes (drops) they never cast; a Steel gives between fights (see the talismans)
+MAGE_STEEL_RUNES = {"chaosrune", "mindrune"}
 MAGE_REACH = 250   # tiles from the trainer's bank to a giver's meeting bank (Ardougne and Yanille are exposed walks: webwalk risk 1619)
 MAGE_BANK = (3011, 3354)   # the trainer's bank (swarm mage.rs BANK)
 MAGE_STRIKE_LEVEL = 17   # wind strike (mind) below it, wind bolt (chaos) from it
@@ -820,7 +822,8 @@ def mage_moves(ctx, prev, now):
                     for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a
                     and (b.get("status") or {}).get("phase") not in TAL_AWAY
                     and job.get(b["spec"]["account"]) not in MAGE_BUSY
-                    and not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners)]
+                    and (not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners)
+                         or (job.get(b["spec"]["account"]) == "Duelist" and item in MAGE_STEEL_RUNES))]
             held = [h for h in held if h[0] >= least and reach(meeting_bank(pos.get(h[1]), banks))]
             # the trainer walks to the giver's bank: the nearest big holder first (a holder's n is worth n/10 tiles)
             held.sort(key=lambda h: (math.dist(MAGE_BANK, (pos.get(h[1]) or (0, 9999))[:2]) - h[0] / 10, h[1]))

@@ -389,9 +389,10 @@ class MageSupply(unittest.TestCase):
         ctx = {"bots": bots, "states": {"swarm-rc": {"mages": {"Mage": view}}, "swarm": {"fleet": {"bots": [{"name": "Fish", "pos": [2946, 3368, 0]}, {"name": "Far", "pos": [2655, 3283, 0]}]}}}}
         moves, notes = st.mage_moves(ctx, [], 10_000)
         got = {e["site"]: (e["from"], e["n"], e["to"], e["pod"], e["rpod"], e["noted"]) for e in moves}
-        self.assertEqual(got["mage-chaosrune"], ("Fish", 839, "Mage", "swarm", "swarm-rc", False), "not the Carrier or the Duelist, nor Far (Ardougne: too far to walk)")
+        self.assertEqual(got["mage-chaosrune"], ("Fish", 839, "Mage", "swarm", "swarm-rc", False), "the nearest big holder: not the Carrier, not Far (Ardougne: too far to walk)")
         self.assertEqual(got["mage-airrune"][:3], ("Miner", 30000, "Mage"), "not the Crafter2 (the army's air)")
         self.assertEqual(got["mage-swordfish"][:2], ("Fish", 25))
+        self.assertEqual(got["mage-chaosrune"][0], "Fish")
         self.assertNotIn("mage-mindrune", got, "past 17 it casts bolts: no mind runes")
         self.assertTrue(all(e["tag"].startswith(st.TAL_TAG) for e in moves))
         again, _ = st.mage_moves(ctx, moves, 10_060)
