@@ -2989,7 +2989,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // events::interrupt reads the strange plant's answers from w.messages: draining them here hid every "not here for you" and
     // "You pick the fruit" from it, so no try was ever answered, the first trier kept the rotation's turn, and the owner died
     // beside an unpicked plant (Wyn Weaver, 2026-11-22: 109 tries, 0 answers)
-    w.messages.extend(msgs.iter().filter(|m| m.contains("not here for you") || m.contains("You pick the fruit")).cloned());
+    // (and the trade requests: the hand-over receiver below answers only one it sees in w.messages; b2533151 retained them after this drain had already dropped them, so Gus Fisher still never answered Ned Smith, 2026-11-30)
+    w.messages.extend(msgs.iter().filter(|m| m.contains("not here for you") || m.contains("You pick the fruit") || m.ends_with(":tradereq:")).cloned());
     for msg in &msgs {
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Treasurer { crate::desk::heard_request(sh, &[&coin_in_desk(), &coin_out_desk()], who, w.frames); } }
         if let Some(who) = msg.strip_suffix(":tradereq:") { if m.job == Job::Smith { crate::desk::heard_request(sh, &[&bar_out_desk(), &bar_note_desk()], who, w.frames); } }
