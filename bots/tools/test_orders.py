@@ -45,10 +45,10 @@ class Coverage(unittest.TestCase):
     def test_serving_needs_job_site_and_level(self):
         x, t = self.one(CH, {"type": "job", "item": "mithril_ore", "job": "Digger", "bots": 4, "site": "the mithril rocks", "skill": "mine",
                              "level": 55, "best": 70, "site_key": MITH})
-        self.assertEqual((x["requested"], x["qualified"], x["serving"]), (4, 3, 2))       # D1, D2 serve; D3 qualified but at iron; D4 under 55
-        self.assertEqual(x["serving_bots"], ["D1", "D2"])
-        self.assertEqual(x["reasons"], {"actionable": 1, "no-bot": 1})                     # D3 could be dealt; nobody else qualifies
-        self.assertEqual(t["coverage"], 0.5)
+        self.assertEqual((x["requested"], x["qualified"], x["serving"]), (4, 3, 3))       # D1, D2, D4 are on the sites (membership, as wood.rs counts a crew); D3 at iron
+        self.assertEqual(x["serving_bots"], ["D1", "D2", "D4"])
+        self.assertEqual(x["reasons"], {"actionable": 1})                                  # D3 could be dealt
+        self.assertEqual(t["coverage"], 0.75)
 
     def test_no_site_names_the_branch(self):
         x, t = self.one(GREEN, {"type": "job", "item": "maple_logs", "job": "Woodcutter", "bots": 6, "site": "the maples", "skill": "wc", "level": 45, "site_key": None})
@@ -62,7 +62,31 @@ class Coverage(unittest.TestCase):
 
     def test_training_is_a_gap(self):
         x, _ = self.one(CH, {"type": "training", "item": "runite_ore", "skill": "mine", "level": 85, "best": 77, "bots": 1, "job": "Digger", "site_key": None})
-        self.assertEqual((x["qualified"], x["serving"], x["reasons"]), (0, 0, {"no-bot": 1}))
+        self.assertEqual((x["qualified"], x["serving"], x["reasons"]), (0, 0, {"trainable": 1}))   # D3 (mine 70) is not on the top ore band (iron_zoo)
+        self.assertIn("highest ore band", " ".join(x["detail"]))
+
+    def test_training_pin_serves_and_no_capability_is_named(self):
+        req = {"type": "training", "item": "runite_ore", "skill": "mine", "level": 85, "best": 77, "bots": 1, "job": "Digger", "site_key": None}
+        bots = BOTS + [bot("D5", CH, "Digger", "adamantite_lumbridge_swamp")]
+        states = {"swarm": state(entry("D5", "Digger", "adamantite_lumbridge_swamp", [1, 1, 77, 1, 1, 1]), entry("D3", "Digger", "iron_zoo", [1, 1, 70, 1, 1, 1]))}
+        x, t = self.one(CH, req, bots, states)
+        self.assertEqual((x["serving"], x["serving_bots"], x["reasons"], t["coverage"]), (1, ["D5"], {}, 1.0))   # the best bot below 85 holds the top band
+        for sk, lv, item, cap in (("magic", 56, "water_orb", True), ("craft", 46, "stafforb", True), ("craft", 10, "bow_string", False)):
+            x, _ = self.one(GREEN, {"type": "training", "item": item, "skill": sk, "level": lv, "best": 0, "bots": 1, "job": "Woodcutter", "site_key": None})
+            self.assertEqual(x["reasons"], {"no-capability": 1} if cap else {"trainable": 1}, item)
+            if cap: self.assertTrue(any(d.startswith("missing:") for d in x["detail"]), x["detail"])
+        # fletch: a house bot on the yew crew is the pin, qualified or not
+        b2 = BOTS + [bot("W2", GREEN, "Woodcutter", "trees_yew")]
+        x, _ = self.one(GREEN, {"type": "training", "item": "magic_longbow", "skill": "fletch", "level": 85, "best": 80, "bots": 1, "job": "Woodcutter", "site_key": ["trees_yew"]}, b2, STATES)
+        self.assertEqual((x["serving"], x["reasons"]), (1, {}))
+
+    def test_a_closed_order_the_bots_still_hold_counts_as_served(self):
+        closed = {"type": "job", "item": "mithril_ore", "job": "Digger", "bots": 2, "skill": "mine", "level": 55, "site_key": MITH, "at": 900}
+        gone = {"type": "job", "item": "maple_logs", "job": "Woodcutter", "bots": 6, "skill": "wc", "level": 45, "site_key": ["trees_maple"], "at": 900}
+        d = orders.coverage({CH: {"requests": [], "closedOrders": [closed]}, GREEN: {"requests": [], "closedOrders": [gone]}}, BOTS, STATES)
+        self.assertEqual([(x["item"], x["requested"], x["serving"]) for x in d["orders"]], [("mithril_ore", 2, 2)])   # D1, D2 hold it
+        self.assertEqual(d["totals"]["coverage"], 1.0); self.assertEqual(d["totals"]["closed_served"], 2)
+        self.assertEqual([v["order"][:12] for v in d["vanished"]], ["Woodcutter t"])   # nobody on the maples: it vanished, not counted
 
     def test_asks_and_other_houses_bots_are_ignored(self):
         d = orders.coverage({CH: rec({"type": "ask", "item": "bow_string", "n": 2, "to": CH, "for": []})}, BOTS, STATES)

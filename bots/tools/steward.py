@@ -164,6 +164,18 @@ GAPS = {
     "stafforb": {"skill": "craft", "level": 46, "job": "Crafter", "bots": 1, "site": "the furnace"},
 }
 FLEET_SKILLS = ["wc", "fish", "mine", "cook", "thieve", "smith"]
+# training orders a fleet job on main can serve (fleet.rs pin_bot_with / wood::want), by skill: the highest target level it trains to, and
+# what trains it. Anything else is a `no-capability` order (bots/tools/orders.py names the missing behaviour).
+TRAINABLE = {"mine": (99, "Diggers: the highest ore band the level allows (fleet.rs pin_site_with)"),
+             "fletch": (99, "the yew crew's best fletcher (wood.rs; fletches yews, strings the keystone bows)"),
+             "craft": (10, "the Bowyer's bowstrings (wood.rs string_step: spinning, Crafting 1 -> 10)")}
+FLETCH_CREW = ["trees_yew"]   # the crew a fletch/craft training order keeps a bot on
+
+
+def trainable(skill, level):
+    """whether a fleet job on main trains `skill` up to `level` (TRAINABLE)"""
+    t = TRAINABLE.get(skill)
+    return bool(t and level <= t[0])
 
 
 # ---------------------------------------------------------------- inputs
@@ -517,7 +529,26 @@ def plan_house(house, ctx, prev, items, lv=None):
     rec["nextSeq"] = seq
     rec["landed"] = sorted({k for w in ctx["works"] for k in ((w.get("status") or {}).get("keystonesLanded") or []) if k.startswith(house + "/")})
     rec["events"] = events(prev, rec)
+    rec["closedOrders"] = closed_orders(prev, rec)
     return rec
+
+
+CLOSED_KEEP = 3 * 86400   # a closed order is remembered this long (orders.py tells served from vanished)
+
+
+def closed_orders(prev, rec):
+    """the job/training orders that were open in the last record and are gone from this one, plus the older ones still within
+    CLOSED_KEEP (and not open again). A closed order is either served (its gap reached 0) or vanished (a stock gap closed by delivery,
+    a keystone landed); only the live bots can tell (bots/tools/orders.py does: the bots still hold the site/level)."""
+    mine = lambda r: r.get("type") in ("job", "training")
+    open_now = {(r["type"], r["item"]) for r in rec["requests"] if mine(r)}
+    keys = ("type", "item", "skill", "level", "bots", "job", "site_key")
+    out = [c for c in prev.get("closedOrders") or [] if rec["now"] - c.get("at", 0) < CLOSED_KEEP and (c["type"], c["item"]) not in open_now]
+    seen = {(c["type"], c["item"]) for c in out}
+    for r in prev.get("requests") or []:
+        if mine(r) and (r["type"], r["item"]) not in open_now and (r["type"], r["item"]) not in seen:
+            out.append({**{k: r.get(k) for k in keys}, "at": rec["now"]})
+    return out
 
 
 def entry(house, seq, frm, to, item, n, work, now, base, pod):
@@ -603,11 +634,18 @@ def events(prev, rec):
 
 # ---------------------------------------------------------------- control keys (per pod, all houses merged)
 def open_orders(rec):
-    """the house's open JOB orders that name a fleet site (the dealer's input, fleet.rs `set_orders`): house, job, site_key,
-    bots, level. A training order is a gap in what the house can do, so it is not dealt; one without a site_key has no site on main."""
-    return [{"house": rec["house"], "job": r["job"], "site_key": list(r["site_key"]), "bots": r["bots"], "level": r["level"], "item": r["item"]}
-            for r in rec.get("requests") or []
-            if r.get("type") == "job" and r.get("site_key") and r.get("job") and r.get("bots", 0) > 0]
+    """the house's open orders the dealer can serve (fleet.rs `set_orders`): job orders that name a fleet site (house, job, site_key,
+    bots, level; one without a site_key has no site on main), and the training orders `trainable` on main (train, skill, level)."""
+    out = [{"house": rec["house"], "job": r["job"], "site_key": list(r["site_key"]), "bots": r["bots"], "level": r["level"], "item": r["item"]}
+           for r in rec.get("requests") or []
+           if r.get("type") == "job" and r.get("site_key") and r.get("job") and r.get("bots", 0) > 0]
+    # training orders a fleet job on main can serve: the dealer PINS the house's best bot below `level` (fleet.rs pin_bot_with, wood::want);
+    # `skill`/`level`/`train` are the key, `site_key` only names the crew a fletch/craft pin keeps. The rest are `no-capability`.
+    for r in rec.get("requests") or []:
+        if r.get("type") == "training" and trainable(r["skill"], r["level"]):
+            out.append({"house": rec["house"], "job": "", "train": True, "skill": r["skill"], "level": r["level"], "bots": 1,
+                        "site_key": list(FLETCH_CREW) if r["skill"] in ("fletch", "craft") else [], "item": r["item"]})
+    return out
 
 
 def control_patches(recs, current, stewards, houses):

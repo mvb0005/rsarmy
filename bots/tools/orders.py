@@ -8,14 +8,21 @@
 For every open job and training order of every house (asks are not orders for bots, so they are left out):
   requested  the order's `bots`
   qualified  the house's bots at or above the order's skill level
-  serving    the house's bots whose live job is the order's job AND whose site is one of its `site_key` (job orders only;
-             a training order is served by nobody: it is a gap in what the house can do)
+  serving    a JOB order: the house's bots whose live job is the order's job AND whose site is one of its `site_key` (crew
+             membership, the same count wood.rs uses: a crewed tier's crew is whoever the crews put there, qualified or not).
+             A TRAINING order (iteration 2): one bot while the dealer's pin holds (steward.TRAINABLE): Mining, a house Digger
+             on the highest ore band on main its level allows; Fletching/Crafting <= 10, a house bot on the yew crew (the Bowyer's).
   reason     for each bot not served, ONE of
                no-site <branch>   the order names no site on main; <branch> has it, if any (wood-bows, oath-hunts, ...)
-               no-bot             nobody (else) qualified: a training gap
+               no-bot             nobody (else) qualified: a job order's pool is short
+               no-capability <x>  a training order no behaviour on main trains (x names the missing one)
+               trainable          a training order the dealer can pin (not pinned yet)
                other-system <x>   a job the fleet's dealer does not deal (Duelists, RC Crafters, Smith roles)
                actionable         could be served now: a qualified bot, a site on main, a job the dealer deals
-  coverage = serving / requested over all orders (and over job orders alone).
+  coverage = serving / requested over all orders (and over job orders alone). An order that CLOSED because it was served
+  (the steward's record keeps `closedOrders`, 3 days) counts as requested and served while the live bots still hold it
+  (job: its bots on its sites; training: a house bot at the target level); one the bots do not hold vanished for another
+  reason (a stock gap closed by delivery) and is listed apart, not counted.
 
 Inputs, all live:
   - the steward records from the ops-state PVC (liverec.py: kubectl exec on the host, the mounted files in the cluster).
@@ -43,6 +50,30 @@ BRANCH = {"maple_logs": "wood-bows", "magic_logs": "wood-bows", "yew_longbow": "
 # training orders: where the skill would be trained, by skill (a hint for the reader, not a reason)
 TRAIN_HINT = {"mine": "charter-smithing has the Mining 85 training sites", "fletch": "wood-bows has the Bowyer",
               "magic": "no branch trains Magic (altar-keystones records the water-orb blockers)", "craft": "no branch trains Crafting 46"}
+# a training order no behaviour on main trains (steward.TRAINABLE says which do): the missing capability, by skill
+MISSING = {"magic": "a Magic trainer: no bot casts for xp (a spell-casting role that gets the house's best bot to Magic 56 for the water orb)",
+           "craft": "a Crafting trainer past 10: the Bowyer's spinning stops at 10 (wood.rs SPIN_FLAX_AT); glassblowing at the Falador furnace "
+                    "(Crafting 46 for the unpowered orb) or another role above it",
+           "fletch": "a Fletching trainer", "mine": "a Mining trainer", "smith": "a Smithing trainer"}
+SITES_JSON = os.path.join(os.path.dirname(HERE), "data", "fleet-sites.json")
+
+
+def mine_sites():
+    """the fleet's mining sites on main: (name, min level)"""
+    return [(s["name"], s["min"]) for s in json.load(open(SITES_JSON))["sites"] if s["kind"] == "mine"]
+
+
+def pinned(r, mine, table_site_mins):
+    """the house bots a trainable order's pin holds now. `mine`: account -> bot_table entry (the house's bots). Mining: Digger on the
+    highest ore band its level allows (the best bot below the target is the pin); Fletching/Crafting: on the yew crew."""
+    if r["skill"] in ("fletch", "craft"):
+        return [a for a, b in mine.items() if b["site"] in stw.FLETCH_CREW and b["job"] == "Woodcutter"]
+    below = [(b["lv"].get("mine", 0), a) for a, b in mine.items() if b["lv"].get("mine", 0) < r["level"]]
+    if not below: return []
+    lvl, a = max(below, key=lambda x: (x[0], [-ord(c) for c in x[1]]))
+    top = max((m for _, m in table_site_mins if m <= lvl), default=0)
+    on = dict(table_site_mins).get(mine[a]["site"])
+    return [a] if on is not None and on >= top and mine[a]["job"] == "Digger" else []
 
 
 def keys(r):
@@ -101,20 +132,24 @@ def coverage(records, bots, states):
             qual = [a for a, b in mine.items() if b["lv"].get(r["skill"], 0) >= r["level"]]
             requested = int(r.get("bots") or 1)
             if r["type"] == "job" and site_key:
-                serving = [a for a in qual if mine[a]["job"] == job and mine[a]["site"] in site_key]
+                # crew membership counts, qualified or not (wood.rs: the yew crew is the best fletchers it has, not "Fletching 70")
+                serving = [a for a, b in mine.items() if b["job"] == job and b["site"] in site_key]
+            elif r["type"] == "training" and stw.trainable(r["skill"], r["level"]):
+                serving = pinned(r, mine, mine_sites())
+                requested = 1
             else:
                 serving = []
             unserved = max(0, requested - len(serving))
             reasons = {}
             if unserved:
                 if r["type"] == "training":
-                    reasons["no-bot"] = unserved
+                    reasons["trainable" if stw.trainable(r["skill"], r["level"]) else "no-capability"] = unserved
                 elif job not in DEALT:
                     reasons["other-system"] = unserved
                 elif not site_key:
                     reasons["no-site"] = unserved
                 else:
-                    pool = len([a for a in qual if a not in serving])
+                    pool = len([a for a in qual if a not in serving])   # (qualified bots not already there)
                     if min(unserved, pool): reasons["actionable"] = min(unserved, pool)
                     if unserved > pool: reasons["no-bot"] = unserved - pool
             detail = []
@@ -122,11 +157,14 @@ def coverage(records, bots, states):
             if (reasons.get("other-system") or reasons.get("no-site")) and not site_key and r["item"] in BRANCH:
                 detail.append("site/behaviour on branch " + BRANCH[r["item"]])
             elif "no-site" in reasons: detail.append("no branch has it")
-            if r["type"] == "training" and r["skill"] in TRAIN_HINT: detail.append(TRAIN_HINT[r["skill"]])
+            if "no-capability" in reasons: detail.append("missing: " + MISSING.get(r["skill"], "a " + r["skill"] + " trainer"))
+            elif r["type"] == "training" and "trainable" in reasons: detail.append(stw.TRAINABLE[r["skill"]][1])
             rows.append({"house": house, "type": r["type"], "item": r["item"], "order": text(r, job, site_key), "job": job,
                          "skill": r["skill"], "level": r["level"], "site_key": site_key, "keys_from": kw,
                          "requested": requested, "qualified": len(qual), "serving": len(serving), "serving_bots": serving,
                          "reasons": reasons, "detail": detail})
+    closed, vanished = closed_rows(records, table, rows)
+    rows += closed
     req = sum(x["requested"] for x in rows)
     srv = sum(min(x["serving"], x["requested"]) for x in rows)
     jobs = [x for x in rows if x["type"] == "job"]
@@ -134,9 +172,29 @@ def coverage(records, bots, states):
     by = {}
     for x in rows:
         for k, n in x["reasons"].items(): by[k] = by.get(k, 0) + n
-    return {"orders": rows, "totals": {"requested": req, "serving": srv, "coverage": round(srv / req, 3) if req else None,
+    return {"orders": rows, "vanished": vanished, "totals": {"closed_served": sum(x["serving"] for x in closed), "requested": req, "serving": srv, "coverage": round(srv / req, 3) if req else None,
                                        "job_requested": jreq, "job_serving": jsrv, "job_coverage": round(jsrv / jreq, 3) if jreq else None,
                                        "by_reason": by}}
+
+
+def closed_rows(records, table, open_rows):
+    """(rows, vanished): the orders that CLOSED since the last record (steward.closed_orders, kept 3 days) and that the live bots still
+    hold (a row each, requested = served = the bots holding it) and those they don't (vanished: a delivery closed a stock gap, not us)"""
+    held, gone = [], []
+    for house in sorted(records):
+        for c in records[house].get("closedOrders") or []:
+            if any(x["house"] == house and x["item"] == c["item"] and x["type"] == c["type"] for x in open_rows): continue
+            job, site_key, _ = keys(c)
+            mine = {a: b for a, b in table.items() if b["house"] == house}
+            if c["type"] == "job" and site_key:
+                holding = [a for a, b in mine.items() if b["job"] == job and b["site"] in site_key]
+            else:
+                holding = [a for a, b in mine.items() if b["lv"].get(c["skill"], 0) >= c["level"]][:1]
+            row = {"house": house, "type": "closed-" + c["type"], "item": c["item"], "order": text(c, job, site_key), "job": job, "skill": c["skill"],
+                   "level": c["level"], "site_key": site_key, "requested": int(c.get("bots") or 1), "qualified": len(holding),
+                   "serving": min(len(holding), int(c.get("bots") or 1)), "serving_bots": holding, "reasons": {}, "detail": ["closed: served"]}
+            (held if holding else gone).append(row)
+    return held, [{"house": g["house"], "order": g["order"]} for g in gone]
 
 
 def render(doc):
@@ -149,6 +207,8 @@ def render(doc):
     pct = lambda v: "n/a" if v is None else f"{v:.0%}"
     out.append(f"\ncoverage: {t['serving']}/{t['requested']} = {pct(t['coverage'])} of bots ordered (job orders {t['job_serving']}/{t['job_requested']} = {pct(t['job_coverage'])}); "
                "unserved by reason: " + (", ".join(f"{k} {n}" for k, n in sorted(t["by_reason"].items(), key=lambda kv: -kv[1])) or "none"))
+    if t.get("closed_served"): out.append(f"  (includes {t['closed_served']} bots of orders that closed because they were served)")
+    if doc.get("vanished"): out.append("vanished (closed, not held by the bots: a delivery or a landing): " + "; ".join(f"{v['house']} {v['order']}" for v in doc["vanished"]))
     out.append(f"records {doc['records']}")
     return "\n".join(out)
 

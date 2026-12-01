@@ -60,7 +60,11 @@ fn crewed(site: Option<&str>) -> bool { site.and_then(|n| fleet::sites().site(n)
 fn fletch_of(s: &Shared, name: &str) -> u8 { s.fleet.fletch.get(name).copied().unwrap_or(1) }
 
 /// A crewed tier's target: control fleet.crews, else the house's open order for it (steward control "orders"), else the site's own `crew`
-pub fn want(s: &Shared, site: &Site) -> usize { s.fleet.crews.get(&site.name).copied().or_else(|| fleet::order_bots_for(HOUSE, &site.name)).unwrap_or(site.crew.unwrap_or(0)) }
+/// The fletching crew keeps one bot for a Fletching/Crafting training order of the house (the Bowyer's climb: fleet::bowyer_trains).
+pub fn want(s: &Shared, site: &Site) -> usize {
+    let train = (site.fletch && fleet::bowyer_trains(HOUSE)) as usize;
+    s.fleet.crews.get(&site.name).copied().or_else(|| fleet::order_bots_for(HOUSE, &site.name).map(|n| n.max(train))).unwrap_or(site.crew.unwrap_or(0).max(train))
+}
 
 /// Every rebalance (fleet::rebalance, the wood process), within its move budget: each crewed tier toward its target, one move
 /// per tier per pass. Fill: an online Woodcutter of the house with the tier's Woodcutting, not the steward, not on a crewed
@@ -74,7 +78,8 @@ pub fn crews(s: &mut Shared, moves: &mut usize) {
         let target = want(s, site);
         let on: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && m.site.as_deref() == Some(site.name.as_str())).map(|m| m.name.clone()).collect();
         if on.len() > target {
-            let Some(n) = on.iter().min_by_key(|n| (fleet::skill_level(s, n, "wc"), (*n).clone())).cloned() else { continue };
+            // (the fletching crew sheds its worst fletcher: the Bowyer and the training pin are its best; the others shed the lowest Woodcutting)
+            let Some(n) = on.iter().min_by_key(|n| (if site.fletch { fletch_of(s, n) } else { 0 }, fleet::skill_level(s, n, "wc"), (*n).clone())).cloned() else { continue };
             s.event(format!("WOOD {n}: {} crew over target ({} of {target}) → site work", site.name, on.len()));
             fleet::assign_job(s, &n); *moves += 1;
             continue;

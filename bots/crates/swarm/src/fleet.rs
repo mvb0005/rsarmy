@@ -503,26 +503,33 @@ fn ore_shares(need: &HashMap<u16, u32>, stock_of_ore: &dyn Fn(u16) -> u32) -> Ha
 /// An open job order of a house (steward.py `control_patches`, control key "orders"): `bots` of the house's `job` at one of
 /// `sites` (the order's `site_key`), qualified at `level` of the site's skill.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Order { pub house: String, pub job: String, pub sites: Vec<String>, pub bots: usize, pub level: u8 }
+pub struct Order { pub house: String, pub job: String, pub sites: Vec<String>, pub bots: usize, pub level: u8, pub skill: String, pub train: bool }
 static ORDERS: Mutex<Vec<Order>> = Mutex::new(Vec::new());
-/// Parse control "orders": `[{house, job, site_key: [site names], bots, level}]`; an entry without a house, a site or bots is dropped
+/// Parse control "orders": `[{house, job, site_key: [site names], bots, level}]`; an entry without a house, a site or bots is dropped.
+/// A training order (`"train": true`, `skill`, `level` = the target) needs no site: the dealer picks one (pin_site, wood::want).
 pub fn parse_orders(v: &serde_json::Value) -> Vec<Order> {
     v.as_array().map(|a| a.iter().filter_map(|o| {
         let sites: Vec<String> = match &o["site_key"] { serde_json::Value::String(x) => vec![x.clone()], serde_json::Value::Array(l) => l.iter().filter_map(|x| x.as_str().map(String::from)).collect(), _ => vec![] };
         let (house, bots) = (o["house"].as_str()?.to_string(), o["bots"].as_u64()? as usize);
-        (!sites.is_empty() && bots > 0).then(|| Order { house, job: o["job"].as_str().unwrap_or("").to_string(), sites, bots, level: o["level"].as_u64().unwrap_or(0).min(99) as u8 })
+        let train = o["train"].as_bool().unwrap_or(false);
+        ((train || !sites.is_empty()) && bots > 0).then(|| Order { house, job: o["job"].as_str().unwrap_or("").to_string(), sites, bots, level: o["level"].as_u64().unwrap_or(0).min(99) as u8,
+            skill: o["skill"].as_str().unwrap_or("").to_string(), train })
     }).collect()).unwrap_or_default()
 }
 /// Apply control "orders" (a list replaces; `[]` releases). Returns the event line when it changed.
 pub fn set_orders(v: &serde_json::Value) -> Option<String> {
     let o = parse_orders(v);
-    (std::mem::replace(&mut *ORDERS.lock(), o.clone()) != o).then(|| format!("control: orders → {} ({})", o.len(), o.iter().map(|x| format!("{} {} x{} {}", x.house, x.job, x.bots, x.sites.join("/"))).collect::<Vec<_>>().join("; ")))
+    (std::mem::replace(&mut *ORDERS.lock(), o.clone()) != o).then(|| format!("control: orders → {} ({})", o.len(), o.iter().map(|x| if x.train { format!("{} train {} to {}", x.house, x.skill, x.level) } else { format!("{} {} x{} {}", x.house, x.job, x.bots, x.sites.join("/")) }).collect::<Vec<_>>().join("; ")))
 }
 pub fn orders() -> Vec<Order> { ORDERS.lock().clone() }
 /// the faction label of a bot (kube view); None without a view
 fn house_of<'a>(s: &'a Shared, name: &str) -> Option<&'a str> { s.kube.as_ref().and_then(|k| k.faction.get(name)).map(|f| f.as_str()) }
 /// The house's open order bots for a crewed wood tier (wood::want): the largest order naming it, if any
-pub fn order_bots_for(house: &str, site: &str) -> Option<usize> { ORDERS.lock().iter().filter(|o| o.house == house && o.sites.iter().any(|x| x == site)).map(|o| o.bots).max() }
+pub fn order_bots_for(house: &str, site: &str) -> Option<usize> { ORDERS.lock().iter().filter(|o| !o.train && o.house == house && o.sites.iter().any(|x| x == site)).map(|o| o.bots).max() }
+/// A training order of the house for Fletching or Crafting (the Bowyer's: wood.rs crews the yews with the best fletcher, who strings
+/// bows from scratch, Crafting 1 -> 10): the yew crew keeps one bot for it. Orders are the control key's, `orders()` for a test.
+pub fn bowyer_trains(house: &str) -> bool { bowyer_trains_with(house, &ORDERS.lock()) }
+pub fn bowyer_trains_with(house: &str, orders: &[Order]) -> bool { orders.iter().any(|o| o.train && o.house == house && matches!(o.skill.as_str(), "fletch" | "craft")) }
 
 /// per site name: the bots the open orders of THIS bot's house still want there, less the house's bots of the order's job
 /// already on its sites (not counting `except`, the bot being dealt). Positive = short. Only for a bot at the order's level
@@ -531,7 +538,7 @@ pub fn order_bots_for(house: &str, site: &str) -> Option<usize> { ORDERS.lock().
 fn order_gaps_with(s: &Shared, except: &str, orders: &[Order]) -> HashMap<String, i64> {
     let mut out: HashMap<String, i64> = HashMap::new();
     let Some(house) = house_of(s, except) else { return out };
-    for o in orders.iter().filter(|o| o.house == house) {
+    for o in orders.iter().filter(|o| o.house == house && !o.train) {
         let on = |m: &Member| !m.retired && m.name != except && m.site.as_deref().is_some_and(|n| o.sites.iter().any(|x| x == n))
             && house_of(s, &m.name) == Some(house) && (o.job.is_empty() || format!("{:?}", m.job) == o.job);
         let gap = o.bots as i64 - s.roster.iter().filter(|m| on(m)).count() as i64;
@@ -542,7 +549,29 @@ fn order_gaps_with(s: &Shared, except: &str, orders: &[Order]) -> HashMap<String
             *e = (*e).max(gap);
         }
     }
+    // a training order pins its bot to the site that trains it: one open slot there, for that bot alone
+    if let Some(site) = pin_site_with(s, except, orders) { let e = out.entry(site).or_insert(i64::MIN); *e = (*e).max(1); }
     out
+}
+
+/// The bot a Mining training order pins: the house's best Digger-capable fleet bot below the order's level (highest current level,
+/// ties by name): online, a fleet account that may take the Digger job, not the steward or an Oath member, and not on a crew (a
+/// crewed tier's order needs it). None: no such bot, or the order isn't Mining (Fletching/Crafting go to the yew crew: wood.rs).
+pub fn pin_bot_with(s: &Shared, house: &str, o: &Order) -> Option<String> {
+    if !o.train || o.house != house || o.skill != "mine" { return None; }
+    s.roster.iter().filter(|m| !m.retired && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief) && house_of(s, &m.name) == Some(house)
+        && s.live.get(&m.name).is_some_and(|l| l.online) && fleet_account(&m.name, m.job) && job_ok(&m.name, m.job, Job::Digger)
+        && !m.site.as_deref().and_then(|n| sites().site(n)).is_some_and(|x| x.crew.is_some()) && !crate::oath::member(s, &m.name) && !crate::toll::is_steward(&m.name)
+        && skill_level(s, &m.name, "mine") < o.level)
+        .max_by_key(|m| (skill_level(s, &m.name, "mine"), std::cmp::Reverse(m.name.clone()))).map(|m| m.name.clone())
+}
+/// The site the pinned bot `name` trains Mining at: the highest ore band its level allows that it can be dealt (a free slot, or the one
+/// it already holds); the same site until the order closes (ties by name, the band by level only). None: `name` is not pinned.
+fn pin_site_with(s: &Shared, name: &str, orders: &[Order]) -> Option<String> {
+    let house = house_of(s, name)?;
+    orders.iter().find(|o| pin_bot_with(s, house, o).as_deref() == Some(name))?;
+    sites().sites.iter().filter(|x| x.kind == "mine" && can_deal(s, name, x, false) && (site_load(s, &x.name, name) < x.cap))
+        .max_by_key(|x| (x.min, std::cmp::Reverse(x.name.clone()))).map(|x| x.name.clone())
 }
 
 /// a bot moved by an order stays this long before an order moves it again (no flip-flop)
@@ -4812,11 +4841,12 @@ mod order_tests {
         s.live.insert(n.into(), Live { online: true, ..Default::default() });
         s.kube.get_or_insert_with(Default::default).faction.insert(n.into(), house.into());
     }
-    fn order(house: &str, bots: usize, level: u8, sites: &[&str]) -> Order { Order { house: house.into(), job: "Digger".into(), sites: sites.iter().map(|x| x.to_string()).collect(), bots, level } }
+    fn order(house: &str, bots: usize, level: u8, sites: &[&str]) -> Order { Order { house: house.into(), job: "Digger".into(), sites: sites.iter().map(|x| x.to_string()).collect(), bots, level, skill: "mine".into(), train: false } }
+    fn train(house: &str, skill: &str, level: u8) -> Order { Order { house: house.into(), job: String::new(), sites: vec![], bots: 1, level, skill: skill.into(), train: true } }
 
     #[test]
     fn the_control_key_parses_and_a_list_replaces() {
-        let v = serde_json::json!([{"house": CH, "job": "Digger", "site_key": [MITHRIL, "mithril_falador_underground"], "bots": 2, "level": 55},
+        let v = serde_json::json!([{"house": CH, "job": "Digger", "skill": "mine", "site_key": [MITHRIL, "mithril_falador_underground"], "bots": 2, "level": 55},
                                     {"house": CH, "job": "Digger", "site_key": null, "bots": 3, "level": 55}, {"house": CH, "site_key": "x", "bots": 0}]);
         assert_eq!(parse_orders(&v), vec![order(CH, 2, 55, &[MITHRIL, "mithril_falador_underground"])], "no site or no bots: dropped");
         assert!(parse_orders(&serde_json::Value::Null).is_empty(), "an absent key is no orders");
@@ -4871,6 +4901,33 @@ mod order_tests {
         order_moved("Dwell A");
         assert_eq!(order_move_with(&s, "Dwell A", &c, &b, &o), None, "dwell: not moved again within 30 min");
         assert_eq!(order_move_with(&s, "Dwell A", &c, &sites().site("trees_maple").unwrap(), &o), None, "a crewed site is not a move target");
+    }
+
+    /// a Mining training order pins the house's best Digger below the target to the highest ore band its level allows
+    #[test]
+    fn a_mining_training_order_pins_the_best_bot_below_the_target() {
+        load();
+        let mut s = Shared::default();
+        dig(&mut s, "Top", CH, 77, "iron_rimmington");
+        dig(&mut s, "Mid", CH, 70, "iron_rimmington");
+        dig(&mut s, "Done", CH, 85, "iron_rimmington");   // at the target already: never pinned
+        dig(&mut s, "Other", "iron-oath", 80, "iron_rimmington");
+        let o = [train(CH, "mine", 85)];
+        assert_eq!(pin_bot_with(&s, CH, &o[0]).as_deref(), Some("Top"));
+        let g = order_gaps_with(&s, "Top", &o);
+        let top = sites().sites.iter().filter(|x| x.kind == "mine" && x.min <= 77).map(|x| x.min).max().unwrap();
+        assert!(g.iter().any(|(n, v)| *v > 0 && sites().site(n).unwrap().min == top), "the pin's site is the highest band: {g:?}");
+        assert!(order_gaps_with(&s, "Mid", &o).is_empty() && order_gaps_with(&s, "Other", &o).is_empty(), "one pin, the best bot");
+        let pinned = best_site_with(&s, "Top", &o).unwrap();
+        assert_eq!(pinned.min, top);
+        let r = sites().site("iron_rimmington").unwrap();
+        assert_eq!(order_move_with(&s, "Top", &r, &pinned, &o), Some(" (order)"), "Top moves up to the pin's site");
+        assert_eq!(order_move_with(&s, "Mid", &r, &pinned, &o), None, "only the pinned bot");
+        // a bot on a crew is never pinned; a fletch/craft order is the yew crew's
+        s.roster.iter_mut().find(|m| m.name == "Top").unwrap().site = Some("trees_maple".into());
+        assert_eq!(pin_bot_with(&s, CH, &o[0]).as_deref(), Some("Mid"));
+        assert_eq!(pin_bot_with(&s, CH, &train(CH, "fletch", 85)), None);
+        assert!(bowyer_trains_with(CH, &[train(CH, "craft", 10)]) && !bowyer_trains_with(CH, &[train(CH, "mine", 85)]) && !bowyer_trains_with("x", &[train(CH, "fletch", 85)]));
     }
 
     /// rebalance spends the 4-move budget on orders (the only test that calls it: it is rate-limited per process)

@@ -299,9 +299,20 @@ class Control(unittest.TestCase):
         self.assertEqual(p["steward"], {CH: "Edda Reeve"})
         self.assertNotIn("pod", p["deliver"][-1]); self.assertNotIn("base", p["deliver"][-1])
 
+    def test_closed_orders_are_remembered_for_the_metric(self):
+        job = {"type": "job", "item": "maple_logs", "job": "Woodcutter", "bots": 6, "skill": "wc", "level": 45, "site_key": ["trees_maple"]}
+        ask = {"type": "ask", "item": "x", "n": 1, "to": CH}
+        r1 = st.closed_orders({"requests": [job, ask]}, {"requests": [], "now": 1000})
+        self.assertEqual([(c["item"], c["at"], c["bots"]) for c in r1], [("maple_logs", 1000, 6)], "an ask is not an order")
+        r2 = st.closed_orders({"requests": [], "closedOrders": r1}, {"requests": [], "now": 2000})
+        self.assertEqual(r2, r1, "kept, not re-stamped")
+        self.assertEqual(st.closed_orders({"requests": [], "closedOrders": r1}, {"requests": [job], "now": 2000}), [], "open again: not closed")
+        self.assertEqual(st.closed_orders({"requests": [], "closedOrders": r1}, {"requests": [], "now": 1000 + st.CLOSED_KEEP}), [], "expired")
+
     def test_orders_ride_the_control_patch(self):
         """the open job orders with a site_key go to every pod ("orders": fleet::set_orders); a house's entries are replaced
-        (and [] releases), the other houses' kept; training orders and orders without a site are not sent"""
+        (and [] releases), the other houses' kept; orders without a site are not sent; a training order is sent only when a fleet job
+        on main trains it (TRAINABLE: mine, fletch, craft <= 10), keyed by skill and level (the dealer pins a bot)"""
         GW = "greenwardens"
         req = [{"type": "job", "item": "maple_logs", "job": "Woodcutter", "bots": 6, "site": "the maples", "n": 1, "skill": "wc", "level": 45,
                 "best": 99, "site_key": ["trees_maple"]},
@@ -312,7 +323,15 @@ class Control(unittest.TestCase):
         cur = {"swarm-wood": {"orders": [{"house": GW, "job": "old", "site_key": ["x"], "bots": 1, "level": 1}, {"house": CH, "job": "Digger", "site_key": ["mithril_lumbridge_swamp"], "bots": 2, "level": 55}]}}
         p = st.control_patches({GW: rec}, cur, {GW: "Ash"}, [GW])["swarm-wood"]
         self.assertEqual([(o["house"], o["site_key"], o["bots"], o["level"]) for o in p["orders"]],
-                         [(CH, ["mithril_lumbridge_swamp"], 2, 55), (GW, ["trees_maple"], 6, 45)])
+                         [(CH, ["mithril_lumbridge_swamp"], 2, 55), (GW, ["trees_maple"], 6, 45), (GW, ["trees_yew"], 1, 85)])
+        tr = [o for o in p["orders"] if o.get("train")]
+        self.assertEqual([(o["skill"], o["level"], o["site_key"]) for o in tr], [("fletch", 85, ["trees_yew"])])
+        rec["requests"] = [{"type": "training", "item": "water_orb", "skill": "magic", "level": 56, "best": 0, "bots": 1, "job": "Crafter", "site_key": None},
+                           {"type": "training", "item": "stafforb", "skill": "craft", "level": 46, "best": 0, "bots": 1, "job": "Crafter", "site_key": None},
+                           {"type": "training", "item": "bow_string", "skill": "craft", "level": 10, "best": 0, "bots": 1, "job": "Woodcutter", "site_key": None},
+                           {"type": "training", "item": "runite_ore", "skill": "mine", "level": 85, "best": 77, "bots": 1, "job": "Digger", "site_key": None}]
+        self.assertEqual([(o["skill"], o["level"]) for o in st.control_patches({GW: rec}, cur, {GW: "Ash"}, [GW])["swarm-wood"]["orders"] if o.get("train")],
+                         [("craft", 10), ("mine", 85)], "magic 56 and craft 46 have no capability: not sent")
         rec["requests"] = []
         self.assertEqual([o["house"] for o in st.control_patches({GW: rec}, cur, {GW: "Ash"}, [GW])["swarm-wood"]["orders"]], [CH], "released")
         self.assertEqual(st.GAPS["maple_logs"]["site_key"], ["trees_maple"])
