@@ -379,6 +379,33 @@ class Altar(unittest.TestCase):
         self.assertNotEqual(late[0]["tag"], moves[0]["tag"], "re-issued after the settle time")
 
 
+class MageSupply(unittest.TestCase):
+    def test_the_magic_trainer_is_topped_up_with_runes_and_food_from_banks_that_are_not_working_stock(self):
+        def bot(a, job, bank, phase="Busy"):
+            return {"spec": {"account": a, "job": job}, "metadata": {"labels": {}}, "status": {"owner": "swarm-0", "phase": phase, "job": job, "bank": bank}}
+        bots = [bot("Fish", "Fisher", {"chaosrune": 839, "swordfish": 60}), bot("Gwen", "Carrier", {"chaosrune": 2242}), bot("Steel", "Duelist", {"chaosrune": 900}),
+                bot("Miner", "Miner", {"airrune": 300000}), bot("Quartz", "Crafter2", {"airrune": 5000000})]
+        view = {"level": 20, "bank_chaos": 0, "bank_air": 0, "bank_mind": 0, "bank_food": 0}
+        ctx = {"bots": bots, "states": {"swarm-rc": {"mages": {"Mage": view}}, "swarm": {"fleet": {"bots": [{"name": "Fish", "pos": [2946, 3368, 0]}]}}}}
+        moves, notes = st.mage_moves(ctx, [], 10_000)
+        got = {e["site"]: (e["from"], e["n"], e["to"], e["pod"], e["rpod"], e["noted"]) for e in moves}
+        self.assertEqual(got["mage-chaosrune"], ("Fish", 839, "Mage", "swarm", "swarm-rc", False), "not the Carrier or the Duelist")
+        self.assertEqual(got["mage-airrune"][:3], ("Quartz", 30000, "Mage"), "any holder not protected: Quartz is a Crafter2")
+        self.assertEqual(got["mage-swordfish"][:2], ("Fish", 25))
+        self.assertNotIn("mage-mindrune", got, "past 17 it casts bolts: no mind runes")
+        self.assertTrue(all(e["tag"].startswith(st.TAL_TAG) for e in moves))
+        again, _ = st.mage_moves(ctx, moves, 10_060)
+        self.assertEqual([e["tag"] for e in again], [e["tag"] for e in moves], "in flight: not issued twice")
+        stocked = {**view, "bank_chaos": 900, "bank_air": 9000, "bank_food": 20}
+        ctx["states"]["swarm-rc"]["mages"]["Mage"] = stocked
+        self.assertEqual(st.mage_moves(ctx, [], 10_000)[0], [])
+        ctx["states"]["swarm-rc"]["mages"]["Mage"] = {**view, "level": 3, "bank_chaos": None, "bank_mind": 0, "bank_air": 9000, "bank_food": 20}
+        self.assertEqual(st.mage_moves(ctx, [], 10_000)[0], [], "bank unseen: nothing yet")
+        ctx["states"]["swarm-rc"]["mages"]["Mage"] = {**view, "level": 3, "bank_chaos": 0, "bank_air": 9000, "bank_food": 20}
+        m, n = st.mage_moves(ctx, [], 10_000)
+        self.assertEqual(m, []); self.assertIn("mindrune", n[0])
+
+
 class TollPile(unittest.TestCase):
     """the Quartermaster's toll pile (swarm tollpile.rs): its bars and ore are house stock it delivers direct"""
     def bots(self, qm_bank, smiths=None):
@@ -477,7 +504,7 @@ class Control(unittest.TestCase):
                            {"type": "training", "item": "bow_string", "skill": "craft", "level": 10, "best": 0, "bots": 1, "job": "Woodcutter", "site_key": None},
                            {"type": "training", "item": "runite_ore", "skill": "mine", "level": 85, "best": 77, "bots": 1, "job": "Digger", "site_key": None}]
         self.assertEqual([(o["skill"], o["level"]) for o in st.control_patches({GW: rec}, cur, {GW: "Ash"}, [GW])["swarm-wood"]["orders"] if o.get("train")],
-                         [("craft", 46), ("craft", 10), ("mine", 85)], "magic 56 has no capability: not sent; craft 46 is the potter's")
+                         [("magic", 56), ("craft", 46), ("craft", 10), ("mine", 85)], "magic 56 is the mage's (swarm mage.rs); craft 46 the potter's")
         rec["requests"] = []
         self.assertEqual([o["house"] for o in st.control_patches({GW: rec}, cur, {GW: "Ash"}, [GW])["swarm-wood"]["orders"]], [CH], "released")
         self.assertEqual(st.GAPS["maple_logs"]["site_key"], ["trees_maple"])

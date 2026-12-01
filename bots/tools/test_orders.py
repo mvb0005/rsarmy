@@ -100,7 +100,7 @@ class Coverage(unittest.TestCase):
         states = {"swarm": state(entry("D5", "Digger", "train_iron_varrock_east", [1, 1, 77, 1, 1, 1]), entry("D3", "Digger", "iron_zoo", [1, 1, 70, 1, 1, 1]))}
         x, t = self.one(CH, req, bots, states)
         self.assertEqual((x["serving"], x["serving_bots"], x["reasons"], t["coverage"]), (1, ["D5"], {}, 1.0))   # the best bot below 85 holds the top band
-        for sk, lv, item, cap in (("magic", 56, "water_orb", True), ("craft", 46, "stafforb", False), ("craft", 10, "bow_string", False)):
+        for sk, lv, item, cap in (("pray", 70, "dragon_bones", True), ("craft", 46, "stafforb", False), ("craft", 10, "bow_string", False)):
             x, _ = self.one(GREEN, {"type": "training", "item": item, "skill": sk, "level": lv, "best": 0, "bots": 1, "job": "Woodcutter", "site_key": None})
             self.assertEqual(x["reasons"], {"no-capability": 1} if cap else {"trainable": 1}, item)
             if cap: self.assertTrue(any(d.startswith("missing:") for d in x["detail"]), x["detail"])
@@ -118,6 +118,15 @@ class Coverage(unittest.TestCase):
         # the RC pod's status `potters` names the dealt trainer: it serves the order, its level counts
         x, t = self.one(NA, req, bots, {"swarm-rc": {**state(), "potters": {"P2": {"level": 12, "xp": 1500, "bank_clay": 900}}}})
         self.assertEqual((x["serving"], x["serving_bots"], x["reasons"], t["coverage"]), (1, ["P2"], {}, 1.0))
+
+    def test_the_magic_trainer_serves_the_ninth_altar_magic_order(self):
+        NA = "ninth-altar"
+        req = {"type": "training", "item": "water_orb", "skill": "magic", "level": 56, "best": 0, "bots": 1, "job": "Crafter", "site_key": None}
+        bots = [bot("M1", NA, "Miner"), bot("M2", NA, "Miner")]
+        x, _ = self.one(NA, req, bots, {"swarm-rc": state()})
+        self.assertEqual((x["serving"], x["reasons"]), (0, {"trainable": 1}))
+        x, t = self.one(NA, req, bots, {"swarm-rc": {**state(), "mages": {"M2": {"level": 9, "xp": 500, "bank_chaos": 900}}}})
+        self.assertEqual((x["serving"], x["serving_bots"], x["reasons"], t["coverage"]), (1, ["M2"], {}, 1.0))
 
     def test_a_closed_order_the_bots_still_hold_counts_as_served(self):
         closed = {"type": "job", "item": "mithril_ore", "job": "Digger", "bots": 2, "skill": "mine", "level": 55, "site_key": MITH, "at": 900}

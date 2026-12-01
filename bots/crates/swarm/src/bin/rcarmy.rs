@@ -809,6 +809,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 else if job == Job::Mule { swarm::mule::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::Architect { swarm::architect::tick(name, &w, &mut ss.out, &mut exec, sh, &mut qarch); }
                 else if job == Job::Crafter2 { swarm::crafter2::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
+                else if job == Job::Altar && swarm::mage::is(name) { swarm::mage::tick(name, &w, &mut ss.out, &mut exec, sh); }
                 else if job == Job::Altar && swarm::potter::is(name) { swarm::potter::tick(name, &w, &mut ss.out, &mut exec, sh); }
                 else if job == Job::Altar { swarm::altar::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
                 else if job == Job::Feeder { swarm::crafter2::feeder_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
@@ -1103,10 +1104,17 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         let dealt = swarm::potter::deal(swarm::potter::wanted().is_some(), &swarm::potter::trainers(), &cands, &valid);
         if let Some(l) = swarm::potter::set_trainers(dealt) { s.event(l); }
     }
+    // the Magic trainer the `train magic` order opens (mage.rs): the same kind of Miner, never the potter
+    if s.roster.iter().any(|m| m.name == "Runelord" && m.job == Job::Crafter) {
+        let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired && m.name != "Runelord" && !swarm::toll::is_steward(&m.name) && !swarm::potter::is(&m.name) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect(); c.sort(); c };
+        let valid = |a: &str| s.roster.iter().any(|m| m.name == a && !m.retired && matches!(m.job, Job::Miner | Job::Altar)) && swarm::altar::site_of(a).is_none() && !swarm::potter::is(a);
+        let dealt = swarm::potter::deal(swarm::mage::wanted().is_some(), &swarm::mage::trainers(), &cands, &valid);
+        if let Some(l) = swarm::mage::set_trainers(dealt) { s.event(l); }
+    }
     let altars = swarm::altar::assigned();
     let mut moved = vec![];
     for m in s.roster.iter_mut() {
-        let want = altars.iter().any(|(a, _)| *a == m.name) || swarm::potter::is(&m.name);
+        let want = altars.iter().any(|(a, _)| *a == m.name) || swarm::potter::is(&m.name) || swarm::mage::is(&m.name);
         if want && m.job != Job::Altar && swarm::altar::may_take(m.job, &m.name) { moved.push((m.name.clone(), m.job, m.retired)); m.job = Job::Altar; m.retired = false; }
         else if !want && m.job == Job::Altar { moved.push((m.name.clone(), m.job, false)); m.job = Job::Miner; }
     }
