@@ -832,7 +832,8 @@ impl Exec {
             Action::OpNpcId { op, nid, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 // a pickpocket mark we can't walk to ("I can't reach that!" three times): bar it for every job and fail now (Fen Beryl, BankFerry, 2026-11-26: the rc pod's failure path never barred it)
-                else if *op == 3 && w.msg_since(self.st.msg0, "I can't reach that") && elapsed > Duration::from_secs(6) { crate::fleet::bar_mark(*nid); return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
+                // (not while stunned: a failed pick stuns, the movecheck cancels our walk to the mark and the engine answers "I can't reach that!" for a mark beside us; five BankFerries barred both Yanille men that way, 2026-11-30)
+                else if *op == 3 && w.msg_since(self.st.msg0, "I can't reach that") && !w.msg_since(self.st.msg0, "stunned") && elapsed > Duration::from_secs(6) { crate::fleet::bar_mark(*nid); return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
                 else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { if *op == 3 { crate::fleet::bar_mark(*nid); } return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
                 else {
                     if since_send >= Duration::from_secs(3) { out.op_npc(*op, *nid); self.st.last_send = Some(now); }

@@ -1582,7 +1582,7 @@ pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     // no mark in sight: wait here for one (the rest of the plan would walk us off to where we can't pay or work)
     let Some(mark) = mark else { return Some(vec![Action::WalkNear(c.0, c.1, 3)]) };
     // a failed pick hits 1 and stuns: not a Thief (whose death is its heal), so rest first (Diggers died here at 10 hp, 2026-11-22)
-    if w.stats.get(&3).map_or(false, |s| s.1 < EARN_MIN_HP) { return Some(vec![Action::Wait { until: Cond::HpAtLeast(EARN_RESUME_HP), timeout: 90 }]); }
+    if w.stats.get(&3).map_or(false, |s| s.1 < EARN_MIN_HP) { return Some(vec![Action::Wait { until: Cond::HpAtLeast(EARN_RESUME_HP), timeout: 300 }]); }
     Some(vec![Action::OpNpcId { op: 3, nid: mark.nid, timeout: 30, until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }])
 }
 
