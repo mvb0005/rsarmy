@@ -38,9 +38,11 @@ import steward as stw   # noqa: E402
 import liverec          # noqa: E402
 
 # the jobs fleet::best_site / assign_job deal by site (fleet.rs assign_job: wc -> Woodcutter, mine -> Digger, thieve, else Fisher)
-DEALT = {"Woodcutter", "Digger", "Fisher", "Thief", "Duelist"}   # (Duelists: farm.rs deals the hunts by the same orders, hunts.rs cap)
-OTHER = {"Crafter": "RC Crafters (the army, altar.rs)",
+DEALT = {"Woodcutter", "Digger", "Fisher", "Thief", "Duelist", "Crafter"}   # (Duelists: farm.rs deals the hunts by the same orders, hunts.rs cap)
+OTHER = {"Crafter": "RC Crafters (the army, altar.rs): an order with no altar site",
          "Smith": "Smith roles (assign_smith_roles, set once)"}
+# an altar line (swarm altar.rs): the Crafters of an order are the bots whose job reads "Altar" and whose pod status `altars` names the site
+LINE_JOB = {"Crafter": "Altar"}
 # the unmerged branch that holds the missing site or behaviour, by item (checked 2026-12-01 against `git diff main...<branch>`)
 BRANCH = {"maple_logs": "wood-bows", "magic_logs": "wood-bows", "yew_longbow": "wood-bows", "magic_longbow": "wood-bows",
           "dragon_bones": "oath-hunts", "rune_scimitar": "oath-hunts",
@@ -90,7 +92,7 @@ def bot_table(bots, states):
     out = {}
     for b in bots:
         acct = b["spec"]["account"]
-        out[acct] = {"house": stw.faction_of(b), "job": (b.get("status") or {}).get("job") or b["spec"].get("job"),
+        out[acct] = {"house": stw.faction_of(b), "job": (b.get("status") or {}).get("job") or b["spec"].get("job"), "bank": (b.get("status") or {}).get("bank") or {},
                      "site": b["spec"].get("site"), "lv": {}, "online": False}
     for pod, s in sorted((states or {}).items()):
         if not s: continue
@@ -107,6 +109,8 @@ def bot_table(bots, states):
                 t["pen"] = None if e.get("quest") else e.get("pen") or t.get("pen")   # the hunt it is dealt (a Steel on a quest holds none)
                 t["lv"]["attack"] = max(t["lv"].get("attack", 0), e.get("att") or 0)
                 t["lv"]["prayer"] = max(t["lv"].get("prayer", 0), stw.level_of(e.get("pray", 0)) or 0)
+        for a, v in (s.get("altars") or {}).items():
+            if a in out: out[a]["altar"] = v.get("site"); out[a]["altar_talisman"] = bool(v.get("talisman"))
         m = s.get("main") or {}
         if m.get("name") in out: out[m["name"]]["lv"]["rc"] = max(out[m["name"]]["lv"].get("rc", 0), m.get("level") or 0)
         fl = (s.get("fleet") or {}).get("fletching") or {}
@@ -135,6 +139,8 @@ def coverage(records, bots, states):
             if r["type"] == "job" and site_key:
                 # crew membership counts, qualified or not (wood.rs: the yew crew is the best fletchers it has, not "Fletching 70")
                 serving = [a for a, b in mine.items() if b["job"] == job and (b["site"] in site_key or (job == "Duelist" and b.get("pen") in site_key))]
+                if job in LINE_JOB:   # the Crafters on the order's altar, whichever house's account the steward dealt (the line is the RC pod's)
+                    serving = [a for a, b in table.items() if b["job"] == LINE_JOB[job] and b.get("altar") in site_key]
             elif r["type"] == "training" and stw.trainable(r["skill"], r["level"]):
                 serving = pinned(r, mine, mine_sites())
                 requested = 1
@@ -149,6 +155,11 @@ def coverage(records, bots, states):
                     reasons["other-system"] = unserved
                 elif not site_key:
                     reasons["no-site"] = unserved
+                elif job in LINE_JOB:
+                    # the line needs its talisman (held by any bot: Bot status.bank, or the crafter's own view); else it can't start
+                    items = [stw.ALTAR_TALISMANS[k][0] for k in site_key if k in stw.ALTAR_TALISMANS]
+                    have = any(b["bank"].get(i) for b in table.values() for i in items) or any(b.get("altar_talisman") for b in table.values() if b.get("altar") in site_key)
+                    reasons["actionable" if have else "no-talisman"] = unserved
                 else:
                     pool = len([a for a in qual if a not in serving])   # (qualified bots not already there)
                     if min(unserved, pool): reasons["actionable"] = min(unserved, pool)
@@ -158,6 +169,7 @@ def coverage(records, bots, states):
             if (reasons.get("other-system") or reasons.get("no-site")) and not site_key and r["item"] in BRANCH:
                 detail.append("site/behaviour on branch " + BRANCH[r["item"]])
             elif "no-site" in reasons: detail.append("no branch has it")
+            if "no-talisman" in reasons: detail.append("blocker: no " + "/".join(site_key) + " talisman held by any bot (the wizards pen drops fire and water: farm.rs DARK_WIZARDS)")
             if "no-capability" in reasons: detail.append("missing: " + MISSING.get(r["skill"], "a " + r["skill"] + " trainer"))
             elif r["type"] == "training" and "trainable" in reasons: detail.append(stw.TRAINABLE[r["skill"]][1])
             rows.append({"house": house, "type": r["type"], "item": r["item"], "order": text(r, job, site_key), "job": job,

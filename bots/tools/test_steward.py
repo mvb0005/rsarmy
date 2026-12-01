@@ -319,6 +319,17 @@ class Altar(unittest.TestCase):
         self.assertEqual(r["consolidate"], [], "never to the steward in the essence mine")
         self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Ada Fire", None, 2_400)])
 
+    def test_an_altar_order_is_ready_only_while_its_talisman_exists(self):
+        c = self.actx({"site": "fire", "talisman": False, "want": "a fire talisman"})
+        self.assertEqual(st.altar_ready(c), {"fire": False, "earth": True, "water": False})   # the Steels bank 81 earth talismans
+        c2 = self.actx({"site": "fire", "talisman": True})
+        self.assertTrue(st.altar_ready(c2)["fire"])                                          # its crafter holds one
+        rec = {"house": self.ALT, "altarReady": st.altar_ready(c),
+               "requests": [{"type": "job", "item": i, "job": "Crafter", "bots": 1, "level": 9, "site_key": [k]} for i, k in
+                            (("firerune", "fire"), ("earthrune", "earth"))]}
+        self.assertEqual({o["item"]: o["ready"] for o in st.open_orders(rec)}, {"firerune": False, "earthrune": True})
+        self.assertEqual(st.GAPS["waterrune"]["site_key"], ["water"])
+
     def test_a_crafter_wanting_its_talisman_gets_one_from_the_biggest_bank_once(self):
         v = {"site": "earth", "talisman": False, "want": "a earth talisman"}
         moves, notes = st.talisman_moves(self.actx(v), [], 10_000)
@@ -526,8 +537,9 @@ class Requests(unittest.TestCase):
         import json
         names = {x["name"] for x in json.load(open(os.path.join(st.ROOT, "bots/data/fleet-sites.json")))["sites"]}
         pens = names | {"dragons", "firegiants"}   # the Duelists' hunts are farm pens (hunts.rs), not fleet sites
+        altars = {"fire", "earth", "water"}        # the RC Crafters' lines are altar.rs sites (site.rs ALL)
         for item, g in st.GAPS.items():
-            for k in g.get("site_key") or []: self.assertIn(k, pens if g["job"] == "Duelist" else names, item)
+            for k in g.get("site_key") or []: self.assertIn(k, pens if g["job"] == "Duelist" else altars if g["job"] == "Crafter" else names, item)
 
     def test_plan_all_takes_the_records_it_is_given(self):
         ws = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")])]

@@ -58,8 +58,74 @@ pub fn set_control(v: &serde_json::Value) -> Option<String> {
     Some(line)
 }
 /// the site this account crafts (control "altars")
-pub fn site_of(name: &str) -> Option<&'static Site> { ASSIGN.lock().get(name).copied() }
-pub fn assigned() -> Vec<(String, &'static Site)> { ASSIGN.lock().iter().map(|(a, s)| (a.clone(), *s)).collect() }
+pub fn site_of(name: &str) -> Option<&'static Site> {
+    let a = ASSIGN.lock().get(name).copied();
+    a.or_else(|| LINES.lock().get(name).copied())
+}
+/// explicit (control "altars") and order-dealt crafters
+pub fn assigned() -> Vec<(String, &'static Site)> {
+    let mut m = LINES.lock().clone();
+    m.extend(ASSIGN.lock().iter().map(|(a, s)| (a.clone(), *s)));
+    m.into_iter().collect()
+}
+
+// ---------------------------------------------------------------- the lines the orders open (iteration 4)
+/// The house whose open Crafter orders (control "orders", `site_key` = the altar's site name) size the extra altar lines
+pub const ORDER_HOUSE: &str = "ninth-altar";
+/// an order that closed keeps its line this long (the same dwell as the fleet's order moves and the hunts)
+pub const DWELL: Duration = Duration::from_secs(30 * 60);
+/// the altars an order can open: the three with a talisman and no army line of their own (not air, body, nature)
+pub fn line_sites() -> Vec<&'static Site> { site::ALL.iter().copied().filter(|s| matches!(s.name, "fire" | "earth" | "water")).collect() }
+/// crafters a line runs now: the order's bots, never over MAX_LINE; the last order's while inside the dwell; else 0. Pure.
+pub fn line_cap_with(order: Option<usize>, last: Option<(usize, Duration)>) -> usize {
+    match (order, last) {
+        (Some(n), _) => n.min(MAX_LINE),
+        (None, Some((n, ago))) if ago < DWELL => n.min(MAX_LINE),
+        _ => 0,
+    }
+}
+/// at most this many crafters on one line (the stretch asks for 1; the talismans are one a crafter)
+pub const MAX_LINE: usize = 3;
+static SEEN: Mutex<Vec<(&'static str, usize, Instant)>> = Mutex::new(Vec::new());
+/// the crafters the open (and `ready`: its talisman exists) order wants on this site now; remembers it for the dwell
+pub fn line_cap(site: &'static Site) -> usize {
+    let order = crate::fleet::order_bots_ready(ORDER_HOUSE, site.name);
+    let mut seen = SEEN.lock();
+    if let Some(n) = order {
+        match seen.iter_mut().find(|e| e.0 == site.name) { Some(e) => { e.1 = n; e.2 = Instant::now(); } None => seen.push((site.name, n, Instant::now())) }
+    }
+    line_cap_with(order, seen.iter().find(|e| e.0 == site.name).map(|e| (e.1, e.2.elapsed())))
+}
+/// account → site for the dealt lines. `want`: crafters per site; `cur`: the lines dealt last time (kept while `valid`, so a
+/// crafter is never swapped); `explicit`: control "altars" (it covers a site's crafters first); `candidates`: who may be taken, in
+/// order. Pure.
+pub fn deal_lines(want: &BTreeMap<&'static str, usize>, cur: &BTreeMap<String, &'static Site>, explicit: &BTreeMap<String, &'static Site>,
+                  candidates: &[String], valid: &dyn Fn(&str) -> bool) -> BTreeMap<String, &'static Site> {
+    let mut out: BTreeMap<String, &'static Site> = BTreeMap::new();
+    for (name, n) in want {
+        let site = match site::by_name(name) { Some(s) => s, None => continue };
+        let covered = explicit.values().filter(|s| std::ptr::eq(**s, site)).count();
+        let n = n.saturating_sub(covered);
+        let mut have = 0;
+        for (a, s) in cur { if have < n && std::ptr::eq(*s, site) && !explicit.contains_key(a) && valid(a) { out.insert(a.clone(), site); have += 1; } }
+        for c in candidates { if have >= n { break; } if !out.contains_key(c) && !explicit.contains_key(c) && !cur.contains_key(c) { out.insert(c.clone(), site); have += 1; } }
+        // (a candidate already on another line stays there)
+    }
+    out
+}
+/// apply the dealt lines; the event line when they changed
+pub fn set_lines(m: BTreeMap<String, &'static Site>) -> Option<String> {
+    let mut cur = LINES.lock();
+    let same = cur.len() == m.len() && cur.iter().zip(m.iter()).all(|((a, s), (b, t))| a == b && std::ptr::eq(*s, *t));
+    if same { return None; }
+    let line = format!("orders: altar lines → {:?}", m.iter().map(|(a, s)| format!("{a}: {}", s.name)).collect::<Vec<_>>());
+    *cur = m;
+    Some(line)
+}
+pub fn lines() -> BTreeMap<String, &'static Site> { LINES.lock().clone() }
+/// the explicit control "altars" map
+pub fn explicit() -> BTreeMap<String, &'static Site> { ASSIGN.lock().clone() }
+static LINES: LazyLock<Mutex<BTreeMap<String, &'static Site>>> = LazyLock::new(Default::default);
 /// an account the key may take (Runelord, the desks and the fleet keep their jobs)
 pub fn may_take(job: Job, name: &str) -> bool {
     name != "Runelord" && !job.is_fleet() && !matches!(job, Job::Crafter | Job::Mule | Job::Architect | Job::Buyer | Job::Duelist | Job::Courier)
@@ -431,5 +497,41 @@ mod tests {
         assert_eq!(s.observe(1459, Region::WaterAltar, 120), 45, "45 water: 270 xp");
         assert_eq!(s.observe(1719, Region::EarthAltar, 130), 40, "40 earth: 260 xp");
         assert_eq!(s.ess, 112);
+    }
+
+    #[test]
+    fn an_order_sizes_its_line_with_a_dwell() {
+        let m = Duration::from_secs(60);
+        assert_eq!(line_cap_with(Some(1), None), 1);
+        assert_eq!(line_cap_with(Some(9), None), MAX_LINE, "never over the cap");
+        assert_eq!(line_cap_with(None, Some((1, 10 * m))), 1, "closed 10 min ago: the line stays");
+        assert_eq!(line_cap_with(None, Some((1, 31 * m))), 0, "past the dwell: released");
+        assert_eq!(line_cap_with(None, None), 0);
+    }
+    #[test]
+    fn lines_are_dealt_once_and_kept() {
+        let names = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let want: BTreeMap<&'static str, usize> = [("fire", 1), ("earth", 2)].into_iter().collect();
+        let none = BTreeMap::new();
+        let cands = names(&["Ann", "Bob", "Cy", "Di"]);
+        let d = deal_lines(&want, &none, &none, &cands, &|_| true);
+        assert_eq!(d.len(), 3);
+        assert_eq!(d["Ann"].name, "earth");
+        assert_eq!(d["Bob"].name, "earth");
+        assert_eq!(d["Cy"].name, "fire");
+        // next poll: other candidates come first, the dealt crafters stay where they are
+        let d2 = deal_lines(&want, &d, &none, &names(&["Aa", "Ann", "Bob", "Cy"]), &|_| true);
+        let nm = |m: &BTreeMap<String, &'static Site>| m.iter().map(|(a, s)| format!("{a}:{}", s.name)).collect::<Vec<_>>();
+        assert_eq!(nm(&d2), nm(&d));
+        // the order closes (earth gone): its crafters are released, fire stays
+        let w1: BTreeMap<&'static str, usize> = [("fire", 1)].into_iter().collect();
+        let d3 = deal_lines(&w1, &d, &none, &cands, &|_| true);
+        assert_eq!(d3.keys().collect::<Vec<_>>(), vec!["Cy"]);
+        // a crafter that went away is replaced; an explicit "altars" entry covers its site first
+        let d4 = deal_lines(&want, &d, &none, &cands, &|a| a != "Cy");
+        assert_eq!(d4.values().filter(|s| s.name == "fire").count(), 1);
+        assert!(!d4.contains_key("Cy"));
+        let ex: BTreeMap<String, &'static Site> = [("Zed".to_string(), site::by_name("fire").unwrap())].into_iter().collect();
+        assert!(deal_lines(&want, &none, &ex, &cands, &|_| true).values().all(|s| s.name == "earth"));
     }
 }

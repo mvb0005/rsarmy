@@ -60,6 +60,10 @@ limit); desks and ferries for the new altars are not built (crafter 2's line kee
 - **Start one:** `SWARM=swarm-rc scripts/swarm.sh ctl '{"altars": {"<account>": "fire"}}'`. The account becomes
   `Job::Altar` (status job "Altar"); drop it from the map (`{"altars": {}}` empties it) to send it back to mining. Never
   Runelord, the Mule, the Architect, a Courier, a Steel or a fleet account. A name in `altars` beats `crafter2`.
+- **By order (iteration 4):** the Ninth Altar's open Crafter orders open lines with no key: `altar::line_cap` reads
+  `fleet::order_bots_ready("ninth-altar", site)` (steward GAPS `site_key` fire/earth/water; `ready` = the talisman exists in a
+  bank view), keeps the line 30 min after the order closes, and `rcarmy.rs` deals an online Miner per crafter (event `orders: altar
+  lines`). An explicit `altars` entry for the site covers the order first. Never Runelord, crafter 2, Feeders or Couriers.
 - **Levels:** fire 14, earth 9, water 5 (runecraft.dbrow). Under the level, or without the site's talisman, it crafts **air**
   (the Rune Mysteries talisman) and switches by itself. Runes a essence = level / multiplier + 1 (fire 35, earth 26, water 19):
   Quartz (RC 77) makes 3 fire, 3 earth, 5 water a essence. Only Runelord (99) and Quartz (77) are over RC 5 (saves, 2026-11-28).

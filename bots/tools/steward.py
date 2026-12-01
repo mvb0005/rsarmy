@@ -149,9 +149,9 @@ GAPS = {
     "bow_string": {"skill": "craft", "level": 10, "job": "Woodcutter", "bots": 1, "site": "the Taverley flax (the Bowyer)"},
     "dragon_bones": {"skill": "prayer", "level": 37, "job": "Duelist", "bots": 3, "site": "the green dragons in the north", "site_key": ["dragons"]},   # swarm hunts.rs DRAGONS (farm pen)
     "rune_scimitar": {"skill": "attack", "level": 60, "job": "Duelist", "bots": 3, "site": "the fire giants in the deep dungeon", "site_key": ["firegiants"]},   # swarm hunts.rs FIRE_GIANTS (farm pen)
-    "firerune": {"skill": "rc", "level": 14, "job": "Crafter", "bots": 1, "site": "the fire altar", "needs": [("fire_talisman", 1, "iron-oath")]},
-    "earthrune": {"skill": "rc", "level": 9, "job": "Crafter", "bots": 1, "site": "the earth altar", "needs": [("earth_talisman", 1, "iron-oath")]},
-    "waterrune": {"skill": "rc", "level": 5, "job": "Crafter", "bots": 1, "site": "the water altar", "needs": [("water_talisman", 1, "iron-oath")]},
+    "firerune": {"skill": "rc", "level": 14, "job": "Crafter", "bots": 1, "site": "the fire altar", "site_key": ["fire"], "needs": [("fire_talisman", 1, "iron-oath")]},
+    "earthrune": {"skill": "rc", "level": 9, "job": "Crafter", "bots": 1, "site": "the earth altar", "site_key": ["earth"], "needs": [("earth_talisman", 1, "iron-oath")]},
+    "waterrune": {"skill": "rc", "level": 5, "job": "Crafter", "bots": 1, "site": "the water altar", "site_key": ["water"], "needs": [("water_talisman", 1, "iron-oath")]},
     "lawrune": {"skill": "rc", "level": 54, "job": "Crafter", "bots": 1, "site": "the law altar", "needs": [("law_talisman", 1, "iron-oath")]},
     "cosmicrune": {"skill": "rc", "level": 27, "job": "Crafter", "bots": 1, "site": "the cosmic altar", "needs": [("cosmic_talisman", 1, "iron-oath")]},
     "chaosrune": {"skill": "rc", "level": 35, "job": "Crafter", "bots": 1, "site": "the chaos altar in the north", "needs": [("chaos_talisman", 1, "iron-oath")]},
@@ -655,6 +655,14 @@ def altar_crafters(ctx):
 TAL_AWAY = {"Offline", "Paused"}
 
 
+def altar_ready(ctx):
+    """site -> True when its talisman exists to hand over: a bank view shows one, or a crafter of the site already reports it. An
+    ordered altar line (swarm altar.rs `line_cap`) starts only then: without a talisman a crafter would only train air."""
+    held = {site for b in ctx["bots"] for k in ((b.get("status") or {}).get("bank") or {}) for site, (item, _) in ALTAR_TALISMANS.items() if k == item}
+    held |= {v.get("site") for _, v in altar_crafters(ctx).values() if v.get("talisman")}
+    return {site: site in held for site in ALTAR_TALISMANS}
+
+
 def talisman_moves(ctx, prev, now):
     """-> (live + new raw handover entries, notes). An entry settles when its crafter reports the talisman, expires after
     TAL_SETTLE_S. Each giver gives at most what it banks, across every live entry."""
@@ -776,6 +784,10 @@ def open_orders(rec):
     out = [{"house": rec["house"], "job": r["job"], "site_key": list(r["site_key"]), "bots": r["bots"], "level": r["level"], "item": r["item"]}
            for r in rec.get("requests") or []
            if r.get("type") == "job" and r.get("site_key") and r.get("job") and r.get("bots", 0) > 0]
+    # an altar line (Crafter orders, swarm altar.rs): ready only while its talisman exists (`altarReady`, from the bank views)
+    ready = rec.get("altarReady") or {}
+    for o in out:
+        if o["job"] == "Crafter": o["ready"] = any(ready.get(k) for k in o["site_key"])
     # training orders a fleet job on main can serve: the dealer PINS the house's best bot below `level` (fleet.rs pin_bot_with, wood::want);
     # `skill`/`level`/`train` are the key, `site_key` only names the crew a fletch/craft pin keeps. The rest are `no-capability`.
     for r in rec.get("requests") or []:
@@ -1011,6 +1023,7 @@ def plan_all(ctx, prevs=None):
     if "ninth-altar" in recs:
         r = recs["ninth-altar"]
         r["talismans"], tn = talisman_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
+        r["altarReady"] = altar_ready(ctx)
         r["notes"] += tn
     # an ask is a demand row on the house asked (STEWARDS.md "Inter-house asks"): it sees it in its own record
     for h, r in recs.items():
