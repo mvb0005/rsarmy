@@ -123,6 +123,18 @@ pub const HOBGOBLINS: Pen = Pen { name: "hobgoblins", npcs: &[122], zone: (3064,
 /// banked (loot_bank_plan); the pen's own loot is none.
 pub const DARK_WIZARDS: Pen = Pen { name: "wizards", npcs: &[172], zone: (3216, 3356, 3240, 3382), camp: (3224, 3370), loot: 0, cap: 2,
     bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
+/// The wizards pen's cap: both spawns camped (2) while the ninth altar wants a fire or water talisman nobody holds (an open order that is
+/// not `ready`), and for the dwell after; else 1 (it still takes the other talismans).
+pub fn wizard_cap() -> usize {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let need = ["fire", "water"].iter().any(|s| crate::fleet::order_bots_for(crate::altar::ORDER_HOUSE, s).is_some() && crate::fleet::order_bots_ready(crate::altar::ORDER_HOUSE, s).is_none());
+    let mut l = LAST.lock();
+    if need { *l = Some(Instant::now()); }
+    wizard_cap_with(need, l.map(|t| t.elapsed()))
+}
+pub fn wizard_cap_with(need: bool, ago: Option<Duration>) -> usize {
+    if need || ago.is_some_and(|a| a < crate::hunts::DWELL) { DARK_WIZARDS.cap } else { 1 }
+}
 /// the bank a food pen's fighter retreats to and fetches its food at: Edgeville (the RC group's site bank) for the
 /// Wilderness pens (the hobgoblins, and the Oath hunts: hunts.rs), Draynor for the giants (unchanged)
 pub fn food_bank(pen: &Pen) -> ((i32, i32), (u16, i32, i32)) {
@@ -184,7 +196,7 @@ pub fn refresh(s: &Shared) {
     let prayer = |n: &str| s.duel.prayer.get(n).map(|e| crate::duel::base_level(e.0 as u32)).unwrap_or(1);
     let rank = |n: &str| if prayer(n) >= PROTECT_PRAYER { 0 } else if old.get(n).is_some_and(|o| o.name == GIANTS.name) { 1 } else { 2 };
     // (a Steel on a quest holds no hunt slot: the hunt's order wants it hunting, and the quest in progress is not cut short)
-    *a = assign_capped(&names, &PENS, &|n, p| {
+    *a = assign_sticky(&names, &PENS, &|n, p| {
         if crate::hunts::is_hunt(p) && crate::quest::role::active(n) { return false; }
         // no levels published yet (duel::tick is skipped while a trip runs, so a reload leaves every Steel stat-less): never a recruit
         // pen, which sent Steels of attack 47-63 on the long walk to the cows after each deploy (2026-11-25)
@@ -192,7 +204,7 @@ pub fn refresh(s: &Shared) {
         let Some((att, str_, _, hp)) = stats(n) else { return old.get(n).map_or(p.min_hp == 0 && p.max_att == 0, |o| o.name == p.name) };
         let slack = if old.get(n).is_some_and(|o| o.name == p.name) { 5 } else { 0 };
         crate::hunts::fits(p, hp, att.max(str_), prayer(n), slack) && recruit_ok(p, att.max(str_).saturating_sub(slack))
-    }, &rank, &crate::hunts::cap);
+    }, &rank, &crate::hunts::cap, &|n| old.get(n).filter(|o| o.name == DARK_WIZARDS.name).map(|o| o.name));
     // combat-shift fighters (Fishers on shift) share the pens' caps and claims, dealt after the Steels so the Steels never move
     let mut shift: Vec<String> = ON.lock().keys().cloned().collect();
     shift.sort();
@@ -244,14 +256,27 @@ pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &P
 }
 /// `assign_ranked` with the pens' caps given (the Oath hunts' follow their orders, hunts::cap)
 pub fn assign_capped(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8, cap: &dyn Fn(&Pen) -> usize) -> HashMap<String, &'static Pen> {
+    assign_sticky(names, pens, ok, rank, cap, &|_| None)
+}
+/// `assign_capped` where `keep(name)` names a pen the fighter holds now: it keeps that gated pen (while it still fits and has room)
+/// before any other deal, so no earlier pen or a Prayer-43 rank pulls it off (the wizards pen, 2026-12-01: its holders flipped away).
+pub fn assign_sticky(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8, cap: &dyn Fn(&Pen) -> usize,
+                     keep: &dyn Fn(&str) -> Option<&'static str>) -> HashMap<String, &'static Pen> {
     let mut n = vec![0usize; pens.len()];
     let mut out: HashMap<String, &'static Pen> = HashMap::new();
+    for name in names {
+        let Some(want) = keep(name) else { continue };
+        if let Some(i) = (0..pens.len()).find(|&i| pens[i].name == want && pens[i].min_hp > 0) {
+            if n[i] < cap(pens[i]) && ok(name, pens[i]) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
+        }
+    }
     let mut first: Vec<&&str> = names.iter().filter(|nm| rank(nm) < 2).collect();
     first.sort_by_key(|nm| rank(nm));
     // ranks 0 and 1 try the giants before any other gated pen (PENS lists the hobgoblins first, which filled with the 43+ Steels);
     // a Protect from Melee pen (the fire giants, hunts.rs) before the giants, so the giants' 8 don't take every 43+ Steel
     let flick: Vec<usize> = (0..pens.len()).filter(|&i| pens[i].min_prayer >= PROTECT_PRAYER).chain(pens.iter().position(|p| p.name == GIANTS.name)).collect();
     for name in first {
+        if out.contains_key(*name) { continue; }
         if let Some(g) = flick.iter().copied().find(|&g| n[g] < cap(pens[g]) && ok(name, pens[g])) { n[g] += 1; out.insert(name.to_string(), pens[g]); }
     }
     for name in names {
@@ -282,6 +307,10 @@ pub fn pen_of(name: &str) -> Option<&'static Pen> {
 static MOVED: LazyLock<Mutex<HashMap<String, (&'static Pen, Instant)>>> = LazyLock::new(Default::default);
 static IDLE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 pub const IDLE_REDEAL: Duration = Duration::from_secs(60);
+/// the wizards pen has two spawns and a 60 s respawn (m50_52 npc 172, respawnrate 100): after a kill the fighters wait at the spawns
+/// longer than that, or the pen empties while they are re-dealt (every "no target" there was right after a kill, 2026-12-01)
+pub const WIZARD_IDLE: Duration = Duration::from_secs(240);
+pub fn idle_redeal(p: &Pen) -> Duration { if p.name == DARK_WIZARDS.name { WIZARD_IDLE } else { IDLE_REDEAL } }
 pub const REDEAL_FOR: Duration = Duration::from_secs(15 * 60);
 /// the open pen (not gated) other than `cur` with room and the fewest fighters
 pub fn redeal_pick(cur: &Pen, lvl: u8, load: &dyn Fn(&Pen) -> usize) -> Option<&'static Pen> {
@@ -292,13 +321,13 @@ fn idle_note(name: &str, cur: &Pen, lvl: u8, idle: bool) {
     let mut t = IDLE.lock();
     if !idle { t.remove(name); return; }
     let since = *t.entry(name.to_string()).or_insert_with(Instant::now);
-    if since.elapsed() < IDLE_REDEAL { return; }
+    if since.elapsed() < idle_redeal(cur) { return; }
     t.remove(name);
     drop(t);
     let load = |p: &Pen| { let a = ASSIGN.lock(); let m = MOVED.lock();
         a.iter().filter(|(n, home)| m.get(*n).filter(|(_, u)| Instant::now() < *u).map(|(q, _)| q.name == p.name).unwrap_or(home.name == p.name)).count() };
     if let Some(p) = redeal_pick(cur, lvl, &load) {
-        eprintln!("[rcarmy] {name}: FARM idle {}s in {}, re-dealt to {} for {} min", IDLE_REDEAL.as_secs(), cur.name, p.name, REDEAL_FOR.as_secs() / 60);
+        eprintln!("[rcarmy] {name}: FARM idle {}s in {}, re-dealt to {} for {} min", idle_redeal(cur).as_secs(), cur.name, p.name, REDEAL_FOR.as_secs() / 60);
         MOVED.lock().insert(name.to_string(), (p, Instant::now() + REDEAL_FOR));
     }
 }
@@ -522,6 +551,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 if c.last_op.is_some_and(|o| o.elapsed() < Duration::from_secs(30)) && c.xp_seen.1.is_some_and(|x| x.elapsed() < Duration::from_secs(8)) {
                     let mut st = STATS.lock(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name)); c.g_kill_n += 1;
                     st.by_fighter.entry(name.to_string()).or_default().push(Instant::now());
+                    if pen.name == DARK_WIZARDS.name { eprintln!("[rcarmy] {name}: WIZARD kill {} (npc {}, at {:?}; pen kills so far {})", c.g_kill_n, TARGET_TYPE.lock().get(name).copied().unwrap_or(0), c.g_target_at, st.kills.get(pen.name).copied().unwrap_or(0)); }
                     if let Some(at) = c.g_target_at { c.g_kills.push((at, Instant::now())); note_kill(name, at); } // its bones land here
                 }
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
@@ -1906,6 +1936,24 @@ mod tests {
         let few = &few[..few.len().min(before)];
         assert!(assign_by(few, &PENS, &stats_ok(60, 60)).values().all(|p| p.name != DARK_WIZARDS.name));
         assert!(assign_by(&refs, &PENS, &stats_ok(30, 60)).values().all(|p| p.name != DARK_WIZARDS.name), "under 40 hp stays out");
+    }
+    /// the wizards' holders keep the pen against the name-order deal and a Prayer-43 rank; the idle re-deal waits out the respawn
+    #[test]
+    fn wizard_holders_stay_and_wait_out_the_respawn() {
+        let _t = SERIAL.lock();
+        let names: Vec<String> = (0..30).map(|i| format!("W{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let ok = stats_ok(60, 60);
+        let base = assign_by(&refs, &PENS, &ok);
+        let hold: Vec<&str> = refs.iter().copied().filter(|n| base[*n].name != DARK_WIZARDS.name).take(2).collect();
+        let keep = |n: &str| hold.contains(&n).then_some(DARK_WIZARDS.name);
+        let a = assign_sticky(&refs, &PENS, &ok, &|n| if hold.contains(&n) { 0 } else { 2 }, &|p| p.cap, &keep);
+        for n in &hold { assert_eq!(a[*n].name, DARK_WIZARDS.name, "{n} keeps the wizards"); }
+        assert_eq!(a.values().filter(|p| p.name == DARK_WIZARDS.name).count(), DARK_WIZARDS.cap, "still at the cap");
+        assert!(idle_redeal(&DARK_WIZARDS) > Duration::from_secs(60) && idle_redeal(&GOBLINS) == IDLE_REDEAL);
+        assert_eq!(wizard_cap_with(true, None), 2);
+        assert_eq!(wizard_cap_with(false, Some(Duration::from_secs(60))), 2, "dwell after the need");
+        assert_eq!(wizard_cap_with(false, None), 1);
     }
     /// Steels (Attack/Strength above the recruit ceiling) never deal into the cows or chickens, even when the better pens
     /// are full: they overflow onto goblins and warriors; recruits still take the low pens
