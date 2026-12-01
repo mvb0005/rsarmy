@@ -7,7 +7,10 @@
 //   GET  /board/api/state            {version, boards, threads (with posts), members, site}
 //   POST /board/api/post             {thread, author, body}                         append a post
 //   POST /board/api/thread           {id?, board, title, author, body, tag?, sticky?} open a thread
-//   POST /board/api/member           {name, faction, title, joined, sig, rank, persona?, guest?}  add or replace a member
+//   POST /board/api/card             {thread, body}                                 replace the thread's pinned `card` (a block
+//                                    shown above the posts, BBCode, 1-4000 chars; sets card_at). Posts stay append-only and
+//                                    a card never touches `last`. Poster key (the desk cards: bots/tools/desk-cards.py)
+//   POST /board/api/member          {name, faction, title, joined, sig, rank, persona?, guest?}  add or replace a member
 //   POST /board/api/site             {...}                                          merge into the site doc
 //   POST /board/api/import           {docs: [{col, id, data}]}                       replace those documents
 //   POST /board/api/poll             {id, thread, title, about, status, factions}     a poll on a thread
@@ -138,6 +141,13 @@ function route(req, res, pathname) {
             t.posts = [...(t.posts ?? []), { author: v.author.trim(), at, body: v.body.trim() }];
             t.last = at; put('threads', v.thread, t); bump();
             return send(res, 200, { ok: true, thread: v.thread, n: t.posts.length });
+        }
+        if (route === 'card') {
+            const t = get('threads', String(v.thread ?? ''));
+            if (!t) return send(res, 404, { error: 'no such thread' });
+            if (!str(v.body, MAX_BODY)) return send(res, 400, { error: 'want body (1-4000 chars)' });
+            t.card = v.body.trim(); t.card_at = now(); put('threads', v.thread, t); bump();
+            return send(res, 200, { ok: true, thread: v.thread, card_at: t.card_at });
         }
         if (route === 'thread') {
             if (!str(v.board, 80) || !get('boards', v.board)) return send(res, 404, { error: 'no such board' });

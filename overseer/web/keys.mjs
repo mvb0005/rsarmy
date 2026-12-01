@@ -1,6 +1,6 @@
 // The site's write keys, one per role (docs/OVERSEER.md "Keys"). Each comes from the Secret spectate-web, all optional:
 //   ARCHITECT_TOKEN  (key architect-token)  everything: the board, moderation (hide), imports, polls, uploads
-//   POSTER_TOKEN     (key poster-token)     the board's posters: post, thread, member, site, memory, ballot
+//   POSTER_TOKEN     (key poster-token)     the board's posters: post, thread, member, site, memory, ballot, card
 //   MEDIA_TOKEN      (key media-token)      uploads only: videos, steward records, the chronicle, live docs
 //   BOARD_TOKEN      (key board-token)      the old single key: still everything, so nothing breaks while the
 //                                           callers move to their own keys. Each use is counted (whoami) and logged.
@@ -16,7 +16,7 @@ const KEYS = [
 
 // what each role may do; `legacy` and `architect` may do everything
 const CAN = {
-    poster: new Set(['post', 'thread', 'member', 'site', 'memory', 'ballot']),
+    poster: new Set(['post', 'thread', 'member', 'site', 'memory', 'ballot', 'card']),
     media: new Set(['upload'])
 };
 export const legacyUses = { n: 0, last: null };
