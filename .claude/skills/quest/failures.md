@@ -118,6 +118,12 @@ The engine's reach rules are stricter than "within 1 tile":
   relog and `train_fails` (Fen Steel relogged, then stopped Firemaking, 2026-11-22). Training chops now get
   `train::CHOP_SECS` (30 s), and a training-tree timeout counts 1 in 5 (`role::chop_quiet`, as fleet.rs does).
   A skilling timeout is never a FAIL: match the fleet's quiet counting.
+- **A fight radius met across a wall:** `Do::Kill` arrives within 6 tiles of `at`, and on the Troll Stronghold's top floor
+  the entrance strip (x 2835+) is 4 tiles from the general's spawn 2831,10086 across a blocked strip (x 2833-2834); the
+  generals' hall is reached only by door 3776 at 2838,10057. The server's path stopped on 2835,10086: "I can't reach that!"
+  ×N into a 45-min stage cap (Ivo, Ned, Wyn Steel, troll stage 6, 2026-11-28). Fix: a `Room` box for the npc's room
+  (`troll::HALL`, fit from the spawns) and a `Travel` into it before the Kill. Check every Kill/Talk `at` with
+  `webwalk route <stand> <at>` from the side a bot arrives on: "no path" or a door count > 0 means a room box.
 - **Loc state changed under us:** a picked banana tree is the next loc id (2074–2077), and another bot leaves the
   coffin open. The world model tracks loc changes: target the current id.
 
