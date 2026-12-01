@@ -784,6 +784,7 @@ MAGE_ITEMS = {  # status key: (obj, item, low (bank under it -> ask), chunk, lea
     "bank_food": (373, "swordfish", 8, 25, 8),
 }
 MAGE_BUSY = {"Crafter2", "Mule", "Feeder", "BankFerry", "Courier", "Runner", "Cook"}   # the RC army's air and the food desk are working stock
+MAGE_REACH = 250   # tiles from the trainer's bank to a giver's meeting bank (Ardougne and Yanille are exposed walks: webwalk risk 1619)
 MAGE_BANK = (3011, 3354)   # the trainer's bank (swarm mage.rs BANK)
 MAGE_STRIKE_LEVEL = 17   # wind strike (mind) below it, wind bolt (chaos) from it
 
@@ -801,7 +802,9 @@ def mage_moves(ctx, prev, now):
     ms = mages(ctx)
     live = [e for e in prev or [] if str(e.get("site", "")).startswith("mage-") and now - e["at"] < TAL_SETTLE_S and e["to"] in ms]
     job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
-    live = [e for e in live if job.get(e["from"]) not in MAGE_BUSY]   # (an entry from the army's own working stock is dropped)
+    banks = banks_table()
+    reach = lambda name: name is None or math.dist(MAGE_BANK, dict(banks).get(name, (0, 9999))) <= MAGE_REACH
+    live = [e for e in live if job.get(e["from"]) not in MAGE_BUSY and reach(e.get("bank"))]   # (the army's own stock, or a far meeting bank: dropped)
     out, notes = list(live), []
     owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
     runners, pos, banks = loot_runners_of(ctx), positions(ctx), banks_table()
@@ -818,7 +821,7 @@ def mage_moves(ctx, prev, now):
                     and (b.get("status") or {}).get("phase") not in TAL_AWAY
                     and job.get(b["spec"]["account"]) not in MAGE_BUSY
                     and not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners)]
-            held = [h for h in held if h[0] >= least]
+            held = [h for h in held if h[0] >= least and reach(meeting_bank(pos.get(h[1]), banks))]
             # the trainer walks to the giver's bank: the nearest big holder first (a holder's n is worth n/10 tiles)
             held.sort(key=lambda h: (math.dist(MAGE_BANK, (pos.get(h[1]) or (0, 9999))[:2]) - h[0] / 10, h[1]))
             if not held:
