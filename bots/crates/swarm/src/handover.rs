@@ -359,6 +359,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         sh.lock().event(format!("{name}: {line}"));
         active = ACTIVE.lock();
     }
+    // the other side (this process runs both) finished the entry: a giver with nothing to give marks it done and the receiver
+    // waited out MAX_TIME for it (Tuff 5 min after Gwen Miller's "nothing to give", 2026-11-30)
+    if active.get(name).is_some_and(|h| done(&h.e.key()) && !crate::army::in_trade(w)) {
+        let h = active.remove(name).unwrap(); drop(active);
+        exec.set(vec![]);
+        sh.lock().event(format!("{name}: HANDOVER {} → {} {} x{}: dropped (the other side finished it)", h.e.from, h.e.to, h.e.obj, h.e.n));
+        return false;
+    }
     // the entry left the control file (or changed, a new bank): drop the errand
     if active.get(name).is_some_and(|h| !from_auto(&h.e) && !entries().contains(&h.e)) {
         let h = active.remove(name).unwrap(); drop(active);
