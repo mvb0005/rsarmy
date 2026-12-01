@@ -366,6 +366,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         sh.lock().event(format!("{name}: HANDOVER {} → {} {} x{}: cancelled (no longer in the control file as it was)", h.e.from, h.e.to, h.e.obj, h.e.n));
         return false;
     }
+    // the other side was refused (no way to the bank) and parked the entry: a giver waiting for it would hold the bot's plan
+    // and desk for MAX_TIME, then again every RETRY (Ned Smith, the pantry owner, went silent for Cooks 2026-11-30)
+    if active.get(name).is_some_and(|h| ABANDONED.lock().get(&h.e.wait_key()).is_some_and(|t| Instant::now() < *t)) {
+        let h = active.remove(name).unwrap(); drop(active);
+        exec.set(vec![]);
+        sh.lock().event(format!("{name}: HANDOVER {} → {} {} x{}: dropped (the other side parked it: refused or abandoned)", h.e.from, h.e.to, h.e.obj, h.e.n));
+        return false;
+    }
     let Some(h) = active.get_mut(name) else { return false };
     let reqs: Vec<String> = w.messages.iter().filter_map(|m| m.strip_suffix(":tradereq:").map(|s| s.to_string())).collect();
     let busy_exec = exec.busy() && !exec.traveling() || exec.traveling() && !at_bank(w, crate::chatmarket::bank_booth(h.e.bank));
