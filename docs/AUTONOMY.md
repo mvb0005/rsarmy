@@ -192,3 +192,19 @@ training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafte
   after the relog). Nothing else in swarm-rc. Bugs found live and fixed in the same session: wheel side, trainer identity lost on a restart (it was re-dealt to Ada Slate, an altar crafter),
   handover bank default.
 - **LOGOUTs** (`kubectl --context rsarmy -n rsarmy logs <pod> -c rcarmy | grep -ac "server sent LOGOUT"`): swarm-0 0, swarm-rc-0 0, swarm-wood-0 0; every `swarm.sh deploy` printed 0 since the resume.
+
+### Iteration 8 result (2026-12-01, merged b3242466 and 5 follow-ups, swarm-rc deployed 2 times, ops image 5 times)
+- **Order**: ninth-altar `train magic 0 -> 56 (water_orb)`, was `no-capability`. Now served by `mage.rs`, a Magic trainer in the RC pod, dealt like the potter (one online Miner, saved in `.tui/mage.json`,
+  rides `Job::Altar`, status `mages`; a candidate held in a hand-over is skipped: Ada Slate waited on the steward). `orders.py` counts it as the pin; `steward.TRAINABLE["magic"]`.
+- **Route, from the content** (`skill_combat/configs/magic/magic_combat_spells.dbrow`, xp in tenths; cast delay 5 ticks in `player_magic.rs2`): Magic 56 = 184,040 xp. Wind strike (mind+air, 5.5 xp) to 17, then wind bolt
+  (1 chaos + 2 air, 13.5 xp): ~13,500 bolts, 13.5k chaos, 27k air, ~16k xp/h at one cast per 3 s (~12 h plus banking). Fire bolt (22.5 xp) would halve the chaos but the keystone owes 18,000 firerune, so it is left out.
+  Alchemy/superheat need fire; teleports and telegrab need law (4.2k, no producer); curses need water/earth (20k/5k). Stock (Bot status.bank): air 8.4M (Runelord's army), body 17.7M, chaos 16.7k, mind 6.4k, fire 29.7k, law 4.2k.
+- **Missing producer**: chaos runes (the chaos altar line; GAPS has `chaosrune`, nobody runs it). The stock covers 81% of the route; it sits in ~157 small banks (Steels 3.5k, Thieves 3.6k, Diggers 2.9k, Fishers 1.6k).
+- **Supply** (`steward.mage_moves`, raw hand-overs bank to bank, the trainer walks): air (30k, from a Miner, never the Crafter2/Mule/Feeder/BankFerry/Cook), chaos 1,500, mind 400 (level < 17), 25 swordfish. Givers are within 250 tiles of the trainer's
+  bank (Ardougne/Yanille walks are webwalk-exposed, 1619 > 330), nearest big holder first; a Steel may give chaos/mind it never casts. Bugs found live and fixed: Crafter2 Quartz picked as air giver, far givers.
+- **Safety gates** (mage.rs, tests): the pack holds one batch (100 casts; a pile in the pack is banked and one batch taken out); food first (no cast under 3 pieces, 5 carried); escape at hp <= 4 with no food to the refuge; the tick-eater
+  flees to the refuge; chickens (hit 0) and the cows beside them only; no casting without a bank look; waits at the bank when the bank lacks a rune.
+- **Coverage** (orders.py): 10/12 = 83% before; the magic row is `served` once the trainer reports (Bram Iolite, dealt 07:0x). Xp/h, runes used and incidents: not measured. At the time of writing the first hand-overs
+  (air, mind, food at Varrock east / Falador east) were in flight and the trainer had not yet cast. Follow-up: measure `mages.xp_h`, `triage.py --job Altar`.
+- **LOGOUTs**: swarm-0 0, swarm-rc-0 0, swarm-wood-0 0 (`kubectl --context rsarmy -n rsarmy logs <pod> -c rcarmy | grep -ac "server sent LOGOUT"`); both swarm-rc deploys printed 0.
+- **Follow-ups**: a chaos stockpile at one bank (consolidation) to cut the trainer's walking; the chaos altar line; verify the Falador east bank to the pen walk and the cast rate live.
