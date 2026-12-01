@@ -112,3 +112,20 @@ training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafte
 - Coverage before 6/18 = 33% (job 1/11), after (steward run 03:47Z, 1 min after deploy 84c4c243): **11/18 = 61%** (job 6/11 = 55%);
   fire giants 3/3, dragons 2/3 (1 actionable, still walking). Deaths in the last 30 min: 2, both Troll Stronghold quest (before the deploy), none at the hunts.
   Left: other-system 4 (Crafters 3, Smith 1), no-capability 2 (magic, craft 46).
+
+## Iteration 4: serve the RC Crafter orders (2026-12-01)
+- Landed: `rune-line` merged (altar.rs, `site::ALL` fire/earth/water, talisman supply, wizards pen) and the Ninth Altar's open Crafter
+  orders now open altar lines: GAPS `site_key` fire/earth/water; the steward marks an order `ready` only while its talisman exists
+  (`altarReady`, from the Bot status.bank views); `altar::line_cap` reads `fleet::order_bots_ready("ninth-altar", site)` (30 min dwell,
+  cap 3); `rcarmy.rs` deals one online Miner per crafter (event `orders: altar lines`), only in the RC pod, never Runelord, a house
+  steward, crafter 2, a Feeder or a Courier. Held while the order stands; an explicit `altars` entry covers its site first.
+  `orders.py` counts "Altar" bots on the site as serving and names `no-talisman`; `other-system` stays for Crafters with no altar.
+- WIP patch (`rune-line.patch`) applied whole: `TAL_AWAY` still fits (handover.rs skips a retired side); the wizards-pen test was
+  rewritten because main's `PENS` now lead with the Oath hunts (the pen fills after every gated pen before it).
+- Measured (steward run 04:09Z, 12 min after deploy, 0 LOGOUTs in swarm-rc and swarm): coverage 9/15 -> **10/15 = 67%** (job orders 5/8)
+  once Ada Slate took the earth line; that is the 61% figure's successor, on a smaller order set. RC health: swarm-rc xph10 82k before,
+  111k after (xph60 99k): Runelord's body line and the xp rate are untouched (`rune: body`).
+- Blocker: **fire and water talismans do not exist** (no Bot status.bank shows one); those two orders read `no-talisman` and open no
+  line until the wizards pen (2 Steels, 2/128 a kill) drops them. Earth has 172 in the Steels' banks (the views fill as they bank). Ada
+  Slate (RC 1) trains air to 9 first, then `talisman_moves` hands her an earth talisman.
+- Left: other-system 1 (Smith), no-capability 2 (magic, craft 46), fire/water talismans.
