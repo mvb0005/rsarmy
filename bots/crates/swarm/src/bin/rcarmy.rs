@@ -1083,9 +1083,10 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     if let Some(l) = swarm::altar::set_control(&v["altars"]) { s.event(l); }
     // the lines the ninth-altar orders open (fleet::order_bots_ready; altar.rs line_cap): a Miner of this group is dealt to each ordered
     // altar whose talisman exists, kept while the order stands and for the dwell after; never Runelord, crafter 2, a Feeder or a Courier
-    {
+    // (only in the RC group's pod, the one that holds Runelord: orders reach every pod's control file, and a line needs the couriers)
+    if s.roster.iter().any(|m| m.name == "Runelord" && m.job == Job::Crafter) {
         let want: std::collections::BTreeMap<&'static str, usize> = swarm::altar::line_sites().into_iter().map(|x| (x.name, swarm::altar::line_cap(x))).filter(|(_, n)| *n > 0).collect();
-        let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired && m.name != "Runelord" && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect(); c.sort(); c };
+        let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired && m.name != "Runelord" && !swarm::toll::is_steward(&m.name) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect(); c.sort(); c };
         let valid = |a: &str| s.roster.iter().any(|m| m.name == a && !m.retired && matches!(m.job, Job::Miner | Job::Altar));
         let dealt = swarm::altar::deal_lines(&want, &swarm::altar::lines(), &swarm::altar::explicit(), &cands, &valid);
         if let Some(l) = swarm::altar::set_lines(dealt) { s.event(l); }
