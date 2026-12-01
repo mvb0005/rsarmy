@@ -74,9 +74,20 @@ class Coverage(unittest.TestCase):
         x, _ = self.one(NINTH, fire, [held], {"swarm-rc": {}})                          # held by a Steel: the line could start
         self.assertEqual(x["reasons"], {"actionable": 1})
 
-    def test_other_systems_are_not_dealt(self):
-        x, _ = self.one(CH, {"type": "job", "item": "runite_bar", "job": "Smith", "bots": 1, "site": "the furnace", "skill": "smith", "level": 85})
-        self.assertEqual(list(x["reasons"]), ["other-system"])
+    def test_smith_order_is_served_by_a_qualified_furnace_smith(self):
+        req = {"type": "job", "item": "runite_bar", "job": "Smith", "bots": 1, "site": "the furnace", "skill": "smith", "level": 85}
+        smith = lambda n, anvil, lv: entry(n, "Smith", None, [1, 1, 1, 1, 1, lv]) | {"anvil": anvil}
+        bots = [bot("Z1", CH, "Smith"), bot("F1", CH, "Smith")]
+        # the only Smith at 85 works the anvils: not served, the blocker names him (a set role is never flipped)
+        x, _ = self.one(CH, req, bots, {"swarm": state(smith("Z1", True, 85), smith("F1", False, 76))})
+        self.assertEqual((x["qualified"], x["serving"], x["reasons"], x["keys_from"]), (1, 0, {"no-bot": 1}, "GAPS"))
+        self.assertIn("Z1", " ".join(x["detail"]))
+        # a furnace Smith at 85 serves it
+        x, _ = self.one(CH, req, bots, {"swarm": state(smith("Z1", True, 85), smith("F1", False, 85))})
+        self.assertEqual((x["serving"], x["serving_bots"], x["reasons"]), (1, ["F1"], {}))
+        # nobody at 85: no-bot, never other-system
+        x, _ = self.one(CH, req, bots, {"swarm": state(smith("Z1", True, 80), smith("F1", False, 76))})
+        self.assertEqual(x["reasons"], {"no-bot": 1})
 
     def test_training_is_a_gap(self):
         x, _ = self.one(CH, {"type": "training", "item": "runite_ore", "skill": "mine", "level": 85, "best": 77, "bots": 1, "job": "Digger", "site_key": None})
@@ -85,8 +96,8 @@ class Coverage(unittest.TestCase):
 
     def test_training_pin_serves_and_no_capability_is_named(self):
         req = {"type": "training", "item": "runite_ore", "skill": "mine", "level": 85, "best": 77, "bots": 1, "job": "Digger", "site_key": None}
-        bots = BOTS + [bot("D5", CH, "Digger", "adamantite_lumbridge_swamp")]
-        states = {"swarm": state(entry("D5", "Digger", "adamantite_lumbridge_swamp", [1, 1, 77, 1, 1, 1]), entry("D3", "Digger", "iron_zoo", [1, 1, 70, 1, 1, 1]))}
+        bots = BOTS + [bot("D5", CH, "Digger", "train_iron_varrock_east")]
+        states = {"swarm": state(entry("D5", "Digger", "train_iron_varrock_east", [1, 1, 77, 1, 1, 1]), entry("D3", "Digger", "iron_zoo", [1, 1, 70, 1, 1, 1]))}
         x, t = self.one(CH, req, bots, states)
         self.assertEqual((x["serving"], x["serving_bots"], x["reasons"], t["coverage"]), (1, ["D5"], {}, 1.0))   # the best bot below 85 holds the top band
         for sk, lv, item, cap in (("magic", 56, "water_orb", True), ("craft", 46, "stafforb", True), ("craft", 10, "bow_string", False)):

@@ -12,16 +12,19 @@
 tolls:
   castle-wars/falador-charter/steel_bar:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "the toll pile (charter-smithing, tollpile.rs): furnace Smiths hand bars over a 300 ferry floor to the Quartermaster at qm_in, and the steward has the Quartermaster deliver direct (PILE_JOBS); ~8k from the furnace banks plus Zed Cooper's set-aside. Needs the swarm deploy; watch TOLLPILE"
   slayer/falador-charter/steel_bar:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "the toll pile (charter-smithing, tollpile.rs): furnace Smiths hand bars over a 300 ferry floor to the Quartermaster at qm_in, and the steward has the Quartermaster deliver direct (PILE_JOBS); ~8k from the furnace banks plus Zed Cooper's set-aside. Needs the swarm deploy; watch TOLLPILE"
   blast-furnace/falador-charter/steel_bar:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
-    next: "the set-aside moves Zed Cooper's bars over XP_RESERVE (~4,200); the rest needs a toll pile at the Quartermaster (Rust, STEWARDS.md 'Steel')"
+    next: "the toll pile (charter-smithing, tollpile.rs): furnace Smiths hand bars over a 300 ferry floor to the Quartermaster at qm_in, and the steward has the Quartermaster deliver direct (PILE_JOBS); ~8k from the furnace banks plus Zed Cooper's set-aside. Needs the swarm deploy; watch TOLLPILE"
   blast-furnace/falador-charter/mithril_ore:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
-    next: "Wilderness mithril rocks into the Digger sites (gen-fleet-sites.py excludes them), and a reserve so the smelter stops melting the ore first (audit F3)"
+    next: "charter-smithing: the pirates' hideout and hobgoblin-mine mithril are Digger sites (the pen capped at 6 until a live run), ore demand reads the stock over the reserve and weighs owed ore 3x, the Quartermaster delivers its ore direct; ~1,060 more to mine"
   blast-furnace/falador-charter/runite_bar:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "needs 1 runite ore (Mining 85: three training sites, minetrain.rs, ~25k xp/h, ETA ~70 h for Bram Miller) and a Smithing 85 smelt: only Zed Cooper (an anvil Smith), a user decision on a one-off furnace trip (STEWARDS.md 'Charter mining')"
   blast-furnace/iron-oath/big_bones:
     owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
     next: "payable from stock (Bo Chandl 11,856): the ops image must carry steward.py's loot rule (the live run counts 3,342), and Tuff (HP 10, 0 coins) can't reach the Ardougne meeting; proposed Oath steward Ora Steel (505 banked, delivers from her own bank at once)"
@@ -48,7 +51,7 @@ tolls:
     next: "no water talisman exists: the wizards pen drops it (2/128); then control altars {<account>: water}, bank Draynor. Quartz (5 a essence) ~5 h; a trainee from 5 ~8 h"
   abyss-essence-pouches/falador-charter/mithril_bar:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
-    next: "723 held against the 500 running floor (steward KEEP): the furnace's mithril (~385/h) must bank with a giver; the set-aside covers a Smith over 1,028"
+    next: "the toll pile takes the furnace Smiths' mithril over 40 each; 735 held against 500 kept + 390 owed, so the ore reserve leaves 155 ore for the smelters (steward BAR_ORE); delivered once the pile holds 390"
   abyss-essence-pouches/ninth-altar/law_talisman:
     owner: "W5 quester agent (branch quest-troll): finish Troll Stronghold, hand a law talisman to an Altar account"
     next: "a Steel completes Troll Stronghold (open on 2) and hands the talisman to an Altar account; architect.rs ITEMS needs law_talisman (1458, no note)"
@@ -57,6 +60,7 @@ tolls:
     next: "big-net fishing for caskets (8/128 a cosmic talisman), handed to an Altar account; architect.rs ITEMS needs cosmic_talisman (1454, note 1455)"
   castle-wars/falador-charter/runite_ore:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "Mining 85 training (charter-smithing: train_iron_* sites, the best Digger first), then the runite_wilderness site (3060,3884, cap 1) banks each ore to the Quartermaster, who delivers the first direct"
   castle-wars/greenwardens/yew_longbow:
     owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
     next: "deploy swarm-wood: the Bowyer (best yew-crew fletcher) trains Crafting 1 -> 10 on wool (~460 spins), spins 2 Taverley flax at Falador, strings a yew longbow and banks it; it delivers direct"

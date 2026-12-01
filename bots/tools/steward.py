@@ -108,12 +108,28 @@ DIRECT_ITEMS = {"maple_logs": "Woodcutter", "magic_logs": "Woodcutter", "yew_lon
 # in force they sit idle. Every other holder of steel is a working Smith or a Carrier. Only a status.bank view counts (a pack
 # alone is the furnace load).
 SMITH_FLOOR = {"steel_bar": 4000 + 28, "mithril_bar": 1000 + 28}
+# The Quartermaster's toll pile (swarm tollpile.rs, W3 charter smithing 2026-11-28): the furnace Smiths hand their bars over the
+# anvil ferry's floor into the Quartermaster's bank while the reserve is short, and the Quartermaster is the Charter's ore store
+# (the Diggers' notes, the runite keystone). Its holdings of these items are house stock it delivers direct to the Architect (like
+# the Mule): its bank is at Falador west, and a hand-over to the steward would park the desk at a booth. Its other holdings (the
+# smelters' iron, coal and adamantite) stay working stock.
+PILE_JOBS = {"Quartermaster": {"steel_bar", "mithril_bar", "mithril_ore", "runite_ore", "runite_bar"}}
+# A bar row the ore reserve yields to (W3): the mithril bars still to smelt for the bar toll (keep + owed - held) are left out of the
+# mithril ore reserve, so the smelters get that much ore while the rest stays unsmelted for the ore toll. Runite is not here: the
+# first runite ore is the Castle Wars keystone, delivered as it lands (the bar's smelt waits on a decision: STEWARDS.md).
+BAR_ORE = {"mithril_bar": "mithril_ore"}
+
+
+def pile(account, item, job):
+    """a holding of the Quartermaster's toll pile (PILE_JOBS)"""
+    return item in PILE_JOBS.get(job.get(account), ())
 
 
 def giveable(h, job, runners):
     """how much of holding h may be consolidated (0: working stock)"""
     a = h["account"]
     j = job.get(a)
+    if pile(a, h["item"], job): return h["n"]
     if j == "Smith" and h["item"] in SMITH_FLOOR and h["src"] == "bot-status bank":
         return max(0, h["n"] - SMITH_FLOOR[h["item"]])
     return 0 if working_stock(a, j, runners) else h["n"]
@@ -138,7 +154,7 @@ GAPS = {
     "mithril_ore": {"skill": "mine", "level": 55, "job": "Digger", "bots": 10, "site": "the mithril rocks, the north ones too",
                     "site_key": ["mithril_falador_underground", "mithril_lumbridge_swamp"]},
     "runite_ore": {"skill": "mine", "level": 85, "job": "Digger", "bots": 1, "site": "the runite rocks past the ditch"},
-    "runite_bar": {"skill": "smith", "level": 85, "job": "Smith", "bots": 1, "site": "the furnace", "needs": [("runite_ore", 1, None)]},
+    "runite_bar": {"skill": "smith", "level": 85, "job": "Smith", "bots": 1, "site": "the furnace", "site_key": ["furnace"], "needs": [("runite_ore", 1, None)]},
     "maple_logs": {"skill": "wc", "level": 45, "job": "Woodcutter", "bots": 6, "site": "the maples", "site_key": ["trees_maple"]},
     "magic_logs": {"skill": "wc", "level": 75, "job": "Woodcutter", "bots": 2, "site": "the magic trees", "site_key": ["trees_magic"]},
     # the Bowyer (swarm wood.rs, the yew crew's best fletcher) makes its own bowstrings: no ask to the Charter
@@ -460,7 +476,7 @@ def plan_house(house, ctx, prev, items, lv=None):
     # Smith waiting there is the bar-ferry harm moved onto the xp lead).
     def wood(h): return DIRECT_ITEMS.get(h["item"]) == job.get(h["account"]) and h["src"] == "bot-status bank"
     cand = [{**h, "n": h["n"] if job.get(h["account"]) in DIRECT_JOBS or wood(h) else giveable(h, job, runners)} for h in mine
-            if h["account"] and (job.get(h["account"]) in DIRECT_JOBS or wood(h) or (set_aside(h["account"], h["item"]) and h["src"] == "bot-status bank"))]
+            if h["account"] and (job.get(h["account"]) in DIRECT_JOBS or wood(h) or pile(h["account"], h["item"], job) or (set_aside(h["account"], h["item"]) and h["src"] == "bot-status bank"))]
     def least(it): return MIN_MOVE["keystone"] if any(r["item"] == it and r.get("kind") == "keystone" for r in rows) else MIN_MOVE["bulk"]
     direct = {h["item"]: h for h in sorted(cand, key=lambda h: h["n"])
               if owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], least(h["item"]))}
@@ -475,7 +491,7 @@ def plan_house(house, ctx, prev, items, lv=None):
         if e.get("to", ARCHITECT) == ARCHITECT:
             return not (it in direct and e["from"] == steward and direct[it]["account"] != steward)
         if e.get("to", ARCHITECT) != ARCHITECT and e.get("bank") and reaches(e["to"], e["bank"], facts, booths): return False   # would be REFUSED: replan
-        return (not held_as_stock(e["from"]) or set_aside(e["from"], it)) and it not in direct
+        return (not held_as_stock(e["from"]) or set_aside(e["from"], it) or pile(e["from"], it, job)) and it not in direct
     dropped = [e for e in live if not keep_live(e)]
     live = [e for e in live if keep_live(e)]
     # every consolidation meets at the giver's nearest bank (an entry issued before the field had none: it read as Edgeville)
@@ -518,12 +534,20 @@ def plan_house(house, ctx, prev, items, lv=None):
         elif e.get("to", ARCHITECT) == ARCHITECT and e["from"] in rbook: rbook[e["from"]][it["item"]] = rbook[e["from"]].get(it["item"], 0) + it["n"]
     cons_live = {(e["from"], e["items"][0]["item"]) for e in live if e.get("to", ARCHITECT) != ARCHITECT}
     issued = list(live); new = 0
+    # the ore a bar row still needs smelted (BAR_ORE): out of that ore's reserve and its deliveries
+    yields = {}
+    for bar, ore in BAR_ORE.items():
+        if owed.get(bar) and owed.get(ore):
+            short = keep.get(bar, 0) + owed[bar] - sum(h["n"] for h in mine if h["item"] == bar)
+            if short > 0:
+                yields[ore] = short
+                rec["notes"].append(f"{ore}: {short:,} left out of the reserve for the smelters ({bar}: {owed[bar]:,} owed over the {keep.get(bar, 0):,} kept)")
     for item, need in owed.items():
         hs = [h for h in mine if h["item"] == item]
         total = sum(h["n"] for h in hs)
         k = keep.get(item, 0)
         avail = max(0, total - k)
-        res = min(avail, need)
+        res = max(0, min(avail, need) - yields.get(item, 0))
         rec["stock"][item] = {"total": total, "holders": sorted(([h["account"] or "(unattributed)", h["n"], h["src"]] for h in hs), key=lambda x: -x[1])[:8]}
         if k: rec["keep"][item] = k
         if res: rec["reserve"][item] = res
@@ -544,8 +568,9 @@ def plan_house(house, ctx, prev, items, lv=None):
         if item in direct:
             # a direct giver (the Mule) delivers to the Architect itself: no consolidation, and the steward's entry steps aside
             d = direct[item]
-            if not flight_arch.get(item) and new < MAX_NEW and r:
-                n = min(d["n"], need, r["owed"], cap_of(item))
+            # (never past the reserve: the keep and an ore a bar row needs smelted stay; 0 waits for the next run)
+            n = min(d["n"], need, r["owed"] if r else 0, cap_of(item), res)
+            if not flight_arch.get(item) and new < MAX_NEW and r and n > 0:
                 e = entry(house, seq, d["account"], ARCHITECT, item, n, r["work"], now, delivered_total(ctx["works"], house, item),
                           owner_pod.get(d["account"]) or d["pod"]); seq += 1; new += 1
                 rec["deliver"].append(e); issued.append(e)

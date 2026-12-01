@@ -151,11 +151,26 @@ The verified keystones, the re-sized tolls and the replaced candidates are in do
   idle. A Smith's pack (the furnace load) and every Carrier stay working stock. The `fleet.qm.bars` aggregate is no
   longer added once status.bank names the holders: it is the same bars, counted twice (46.8k steel against ~26k real).
   - **Still short:** about 4,200 of the 13,500 steel owed is collectable this way.
-  - **Proposed (Rust, not built):** the Quartermaster keeps a toll pile. When `reserve.steel_bar` > 0, `qm_smelt_load`
-    sends 1 bar in 4 of the furnace Smiths' output to the bar keeper's booth as a note stack tagged for the toll. It
-    stops when the pile reaches the reserve. The bar keeper (Una Wright) becomes a giver for `steel_bar` above its
-    `ANVIL_BUF`. It touches fleet.rs (`qm_smelt_load`, `bar_keeper_for`) and stock.rs, both under edit by other agents
-    today.
+  - **Built: the toll pile** (branch `charter-smithing`, 2026-11-28; swarm `tollpile.rs`). See "The toll pile" below.
+- **The toll pile** (W3). The furnace output above the anvils' needs moves into the Quartermaster's bank, bank to bank, with no
+  new station:
+  - A furnace Smith (`anvil == Some(false)`) between loads, whose bank holds more of a pile bar than its ferry floor (`PILE`:
+    steel 300, mithril 40; at least 100 / 20 a hand-in), while the pile is under `reserve.<bar>`, withdraws that bar as notes at the
+    Falador west booth. It then hands `n` to the Quartermaster at the qm_in desk, three tiles away, and banks the rest again.
+  - The Quartermaster banks the notes with its junk, so its Bot status.bank shows the pile. The room is
+    `reserve − pile − hand-ins in flight`. A hand-in not traded within 10 min is given up, and that Smith waits 15 min.
+  - The pile counts in fleet.rs `bar_counts` (`made`), so the xp and book gates see the reserve covered and the anvils' book
+    never stalls on bars that moved into it.
+  - steward.py `PILE_JOBS`: the Quartermaster's steel_bar, mithril_bar, mithril_ore, runite_ore and runite_bar are house stock.
+    It delivers them **direct to the Architect**, like the Mule; its smelting ore stays working stock. The larger direct holder
+    goes first, the pile or the set-aside Smith, one Architect entry per item at a time. A direct delivery never exceeds the
+    reserve, so the keep is never delivered.
+  - **The ore reserve yields to a bar row** (`BAR_ORE`). The mithril bars still to smelt (keep + owed − held: 500 + 390 − 735 =
+    155 on 2026-11-28) are left out of the mithril ore reserve and its delivery, so the smelters get that much ore and the rest
+    stays unsmelted.
+  - Status: `fleet.toll_pile` ({bars: {held, reserve, room}, inflight}). Log lines: `TOLLPILE <smith>: N of its M steel_bar out as
+    notes…`, `… handed N …`, `… gave up …`, `… the pile is full …`.
+  - While it delivers, the Quartermaster's desks pause (~4 min, Falador to Edgeville and back). That is a few trips in all.
 - A move must be worth a trip: at least 500 for bulk, and a twentieth of what's owed.
 - Deliver entries are capped at 50,000 items, or 400,000 for runes and shafts (one stack each), with 3 new entries per
   house per run.
@@ -267,6 +282,34 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
 - **The Architect** banks between turns once fewer than 4 slots are free. Its PM work claims persist in
   `.tui/architect-claims.json`. `works.py sync` merges every swarm pod's `.tui/architect-tally.jsonl`, deduped by row
   content, so moving the `architect` group keeps the rows.
+
+## Charter mining (W3, branch `charter-smithing`, 2026-11-28; swarm `minetrain.rs`)
+- **The mithril ore toll.**
+  - Ore demand: fleet.rs `ore_gaps` reads the Quartermaster's stock over the reserve, and weighs a reserved ore 3× its mix need
+    (`TOLL_ORE_WEIGHT`). Before this, the 1,004 reserved mithril notes read as a full stock, and no Digger was sent to mithril.
+  - New Digger sites (gen-fleet-sites.py): the Wilderness mithril.
+    - `mithril_pirates_hideout`: 4 rocks, webwalk risk 34.
+    - The hobgoblin mine's two groups, 15 and 4 rocks, inside the Oath's hobgoblin pen. There DANGER and the 120 trip-risk cap
+      are waived (risk 161–291, under the walk's 330). Each group is capped at `PEN_CAP` 6 Diggers until a live run shows they mine
+      and don't just flee the hobgoblins.
+- **Mining 85 training.**
+  - The Charter's best was Mining 77, at ~3k xp/h on the guild coal.
+  - The `train_iron_*` sites are 3–4-rock iron spots worked by one Digger with no home rock, the ore dropped (132k iron in stock).
+    With a rune pickaxe that is about 25k xp/h (read from mine.dbrow: iron respawn 20 ticks × the player-count scale, pickaxe rate
+    2). It has not been measured yet.
+  - The sites: Varrock east at min 77, Fight Arena north and south at min 76 (on the hub side). Their level band beats every ore
+    site, so the best Diggers are dealt them and rebalance promotes them.
+  - A Digger leaves its training site at 85 (`deal_ok`).
+- **The runite keystone run.**
+  - `runite_wilderness` (3060,3884, Wilderness level 46): min 85, cap 1, flush 1 and haul 1 to the Quartermaster.
+  - It is dealt by its level band, above training, while the fleet holds fewer than 2 runite ore (`KEYSTONE_ORE`), and `runite` is
+    one of the Quartermaster's trades.
+  - The first ore is the Castle Wars keystone, delivered direct.
+- **Open: the runite bar's smelt.** Smithing 85 is only Zed Cooper, the anvil xp lead, so "single-station roles" says he never
+  goes to a furnace. The options for the user:
+  - (a) a one-off keystone trip: the ore and 8 coal to Zed, smelted at the nearest furnace, delivered at Edgeville;
+  - (b) wait for a furnace Smith to reach 85 (best 76).
+  Nothing is built for it yet; it is days out behind Mining 85.
 
 ## Scenes and video
 - **Milestones are scenes:**

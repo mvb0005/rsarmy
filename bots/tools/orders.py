@@ -100,6 +100,7 @@ def bot_table(bots, states):
             t = out.get(e["name"])
             if t is None or (t["online"] and not e.get("online")): continue
             if e.get("online"): t["online"] = True; t["site"] = e.get("site") or t["site"]
+            if e.get("anvil") is not None: t["anvil"] = e["anvil"]   # a Smith's role: True the Varrock anvils, False the Falador furnace (set once)
             if e.get("levels"):
                 for i, sk in enumerate(stw.FLEET_SKILLS):
                     if i < len(e["levels"]) and (e.get("online") or not t["lv"].get(sk)): t["lv"][sk] = e["levels"][i]
@@ -139,6 +140,8 @@ def coverage(records, bots, states):
             if r["type"] == "job" and site_key:
                 # crew membership counts, qualified or not (wood.rs: the yew crew is the best fletchers it has, not "Fletching 70")
                 serving = [a for a, b in mine.items() if b["job"] == job and (b["site"] in site_key or (job == "Duelist" and b.get("pen") in site_key))]
+                if job == "Smith":   # a Smith at the order's level on the furnace (fleet.rs assign_smith_roles: chosen once, never flipped)
+                    serving = [a for a in qual if mine[a]["job"] == "Smith" and mine[a].get("anvil") is False]
                 if job in LINE_JOB:   # the Crafters on the order's altar, whichever house's account the steward dealt (the line is the RC pod's)
                     serving = [a for a, b in table.items() if b["job"] == LINE_JOB[job] and b.get("altar") in site_key]
             elif r["type"] == "training" and stw.trainable(r["skill"], r["level"]):
@@ -151,6 +154,12 @@ def coverage(records, bots, states):
             if unserved:
                 if r["type"] == "training":
                     reasons["trainable" if stw.trainable(r["skill"], r["level"]) else "no-capability"] = unserved
+                elif job == "Smith":
+                    # a qualified Smith is chosen for the furnace only while its role is unset; a set role is never flipped
+                    reasons["no-bot"] = unserved
+                    on_anvil = [a for a in qual if mine[a]["job"] == "Smith" and mine[a].get("anvil") is True]
+                    detail_smith = ("blocker: " + ", ".join(on_anvil) + " (smith >= " + str(r["level"]) + ") work the anvils, a role set once (a flip is a 240-tile walk: STEWARDS.md 'Charter mining')"
+                                    if on_anvil else "blocker: no Smith at smith " + str(r["level"]) + " yet; the next unassigned one that reaches it takes the furnace (fleet.rs assign_smith_roles)")
                 elif job not in DEALT:
                     reasons["other-system"] = unserved
                 elif not site_key:
@@ -165,6 +174,7 @@ def coverage(records, bots, states):
                     if min(unserved, pool): reasons["actionable"] = min(unserved, pool)
                     if unserved > pool: reasons["no-bot"] = unserved - pool
             detail = []
+            if job == "Smith" and "no-bot" in reasons: detail.append(detail_smith)
             if "other-system" in reasons: detail.append(OTHER.get(job, job))
             if (reasons.get("other-system") or reasons.get("no-site")) and not site_key and r["item"] in BRANCH:
                 detail.append("site/behaviour on branch " + BRANCH[r["item"]])
