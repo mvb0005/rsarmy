@@ -138,6 +138,10 @@ The verified keystones, the re-sized tolls and the replaced candidates are in do
   in the mine) held the item's one Architect slot. Now a live consolidation of a direct item, and the steward's own
   Architect entry for it, are cancelled (`dropped`), and only the steward's own entries move its book. Runelord's pack is
   still working stock.
+- **The wood tolls deliver direct too** (`DIRECT_ITEMS`, W2 2026-11-28): a Woodcutter's banked maple and magic logs and the
+  Bowyer's strung yew and magic longbows (swarm wood.rs), by Bot status.bank only. The maples and magic trees bank at Seers',
+  two boats from the east, and a hand-over there would need Lena Reeve on the same booth. A keystone holder of 1 is worth a
+  trip; other items from 500. The Bowyer spins its own bowstrings, so GAPS no longer asks the Charter for them.
 - **The steel set-aside:** a Smith's own bars, by Bot status.bank, over stock.rs `XP_RESERVE` plus a pack (`SMITH_FLOOR`:
   steel 4,028, mithril 1,028) are house stock the steward may collect. Today that is the xp lead, Zed Cooper (8,188 →
   4,160 collectable). Like the Mule, it delivers **direct to the Architect**. Credit follows the giver's label, and a
@@ -212,7 +216,11 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
       (farm.rs `buries_obj`).
   - deliver and handover never read it: they are the paths meant to spend it.
 - **`"steward"`** (toll.rs): `"steward": {"<house faction id>": "<account>"}`. It records the steward of each house; it is
-  shown in status `toll.steward`, and `toll::is_steward` is there for later use. No behaviour hangs on it yet.
+  shown in status `toll.steward`, and `toll::is_steward` keeps the steward off the toll wood crews (wood.rs).
+- **`"fleet": {"crews": {...}, "bows": {...}}`** (wood.rs, the wood pod): `crews` sets a toll wood tier's crew by site name
+  (`{"trees_maple": 6, "trees_yew": 2, "trees_magic": 2}`, the site's own `crew` when absent); `bows` is how many strung bows
+  the Bowyer keeps banked (`{"yew_longbow": 1, "magic_longbow": 1}` when absent). The planner doesn't write them yet: its
+  job requests ("6 Woodcutter to the maples") are the same numbers.
 - **A raw `"handover"`** (handover.rs), for a hand-written move (the planner uses `deliver` + `to`):
   `"handover": [{"from": "<holder>", "to": "<steward>", "obj": <base obj id>, "n": N, "bank": "<bank name>", "noted": true, "tag": "<unique>"}]`
   - `obj` is the numeric base id (steel_bar 2353, mithril_ore 447, big_bones 532, swordfish 373, yew_logs 1515, maple_logs

@@ -96,6 +96,11 @@ def house_of(account, item, label, holders):
 # runes) is the one: the Altar's steward, Ned Sunstone, mines essence, so every Talc -> Ned hand-over waited 20 min for a
 # receiver in the essence mine ("not now: region Mine") and was abandoned, 16 times by 2026-11-29.
 DIRECT_JOBS = {"Mule"}
+# The wood tolls (W2 wood & bows, 2026-11-28; swarm wood.rs): a Woodcutter's banked maple or magic logs and the Bowyer's strung
+# keystone bows go direct too. The maples and magic trees bank at Seers', two boats from the east; a hand-over there needs the
+# steward (Lena Reeve, a Woodcutter at Falador) on the same booth, and none had completed by 2026-11-29. A keystone is worth a
+# trip at 1. Only a status.bank view counts (a pack is a load on its way to the bank).
+DIRECT_ITEMS = {"maple_logs": "Woodcutter", "magic_logs": "Woodcutter", "yew_longbow": "Woodcutter", "magic_longbow": "Woodcutter"}
 # The steel set-aside: a Smith's own bars over stock.rs XP_RESERVE plus a pack are house stock the steward may collect. The xp
 # lead holds them (Zed Cooper, 8,588 steel); xp mode smiths only bars over XP_RESERVE + the toll reserve, so with the reserve
 # in force they sit idle. Every other holder of steel is a working Smith or a Carrier. Only a status.bank view counts (a pack
@@ -132,12 +137,14 @@ GAPS = {
                     "site_key": ["mithril_falador_underground", "mithril_lumbridge_swamp"]},
     "runite_ore": {"skill": "mine", "level": 85, "job": "Digger", "bots": 1, "site": "the runite rocks past the ditch"},
     "runite_bar": {"skill": "smith", "level": 85, "job": "Smith", "bots": 1, "site": "the furnace", "needs": [("runite_ore", 1, None)]},
-    "maple_logs": {"skill": "wc", "level": 45, "job": "Woodcutter", "bots": 6, "site": "the maples"},
-    "magic_logs": {"skill": "wc", "level": 75, "job": "Woodcutter", "bots": 2, "site": "the magic trees"},
-    "magic_longbow": {"skill": "fletch", "level": 85, "job": "Woodcutter", "bots": 1, "site": "the bench",
-                      "needs": [("magic_logs", 1, None), ("bow_string", 1, "falador-charter")]},
-    "yew_longbow": {"skill": "fletch", "level": 70, "job": "Woodcutter", "bots": 1, "site": "the yews",
-                    "needs": [("bow_string", 1, "falador-charter")]},
+    "maple_logs": {"skill": "wc", "level": 45, "job": "Woodcutter", "bots": 6, "site": "the maples", "site_key": ["trees_maple"]},
+    "magic_logs": {"skill": "wc", "level": 75, "job": "Woodcutter", "bots": 2, "site": "the magic trees", "site_key": ["trees_magic"]},
+    # the Bowyer (swarm wood.rs, the yew crew's best fletcher) makes its own bowstrings: no ask to the Charter
+    "magic_longbow": {"skill": "fletch", "level": 85, "job": "Woodcutter", "bots": 1, "site": "the yews (the Bowyer)", "site_key": ["trees_yew"],
+                      "needs": [("magic_logs", 1, None), ("bow_string", 1, None)]},
+    "yew_longbow": {"skill": "fletch", "level": 70, "job": "Woodcutter", "bots": 1, "site": "the yews (the Bowyer)", "site_key": ["trees_yew"],
+                    "needs": [("bow_string", 1, None)]},
+    "bow_string": {"skill": "craft", "level": 10, "job": "Woodcutter", "bots": 1, "site": "the Taverley flax (the Bowyer)"},
     "dragon_bones": {"skill": "prayer", "level": 37, "job": "Duelist", "bots": 3, "site": "the green dragons in the north"},
     "rune_scimitar": {"skill": "attack", "level": 60, "job": "Duelist", "bots": 3, "site": "the fire giants"},
     "firerune": {"skill": "rc", "level": 14, "job": "Crafter", "bots": 1, "site": "the fire altar", "needs": [("fire_talisman", 1, "iron-oath")]},
@@ -383,10 +390,12 @@ def plan_house(house, ctx, prev, items, lv=None):
     # A set-aside Smith delivers direct too: credit follows the giver's label, and a trade with the Architect's desk is one-
     # sided and proven, where a hand-over to the steward needs both at the booth and none had completed by 2026-11-29 (a
     # Smith waiting there is the bar-ferry harm moved onto the xp lead).
-    cand = [{**h, "n": h["n"] if job.get(h["account"]) in DIRECT_JOBS else giveable(h, job, runners)} for h in mine
-            if h["account"] and (job.get(h["account"]) in DIRECT_JOBS or (set_aside(h["account"], h["item"]) and h["src"] == "bot-status bank"))]
+    def wood(h): return DIRECT_ITEMS.get(h["item"]) == job.get(h["account"]) and h["src"] == "bot-status bank"
+    cand = [{**h, "n": h["n"] if job.get(h["account"]) in DIRECT_JOBS or wood(h) else giveable(h, job, runners)} for h in mine
+            if h["account"] and (job.get(h["account"]) in DIRECT_JOBS or wood(h) or (set_aside(h["account"], h["item"]) and h["src"] == "bot-status bank"))]
+    def least(it): return MIN_MOVE["keystone"] if any(r["item"] == it and r.get("kind") == "keystone" for r in rows) else MIN_MOVE["bulk"]
     direct = {h["item"]: h for h in sorted(cand, key=lambda h: h["n"])
-              if owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], MIN_MOVE["bulk"])}
+              if owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], least(h["item"]))}
     live, settled, expired = settle(prev.get("issued") or [], ctx["works"], house, hold, now)
     # a consolidation still in flight from a giver that is working stock now (issued before it was, or before it took the job),
     # or of an item a direct giver now delivers itself: dropped, so the hand-over is cancelled on this run (it would hold the
@@ -593,6 +602,14 @@ def events(prev, rec):
 
 
 # ---------------------------------------------------------------- control keys (per pod, all houses merged)
+def open_orders(rec):
+    """the house's open JOB orders that name a fleet site (the dealer's input, fleet.rs `set_orders`): house, job, site_key,
+    bots, level. A training order is a gap in what the house can do, so it is not dealt; one without a site_key has no site on main."""
+    return [{"house": rec["house"], "job": r["job"], "site_key": list(r["site_key"]), "bots": r["bots"], "level": r["level"], "item": r["item"]}
+            for r in rec.get("requests") or []
+            if r.get("type") == "job" and r.get("site_key") and r.get("job") and r.get("bots", 0) > 0]
+
+
 def control_patches(recs, current, stewards, houses):
     """pod -> the JSON to merge into its control file. `recs`: every house's record this run (only `houses` are being
     written; the others' entries already in the control files are kept as they are). `current`: pod -> control file."""
@@ -616,7 +633,11 @@ def control_patches(recs, current, stewards, houses):
             if not r: continue
             for item in {x["item"] for x in r["works"]} | set((r.get("prevReserveItems") or {}).get(pod, [])):
                 res[item] = res.get(item, 0) + r["reservePods"].get(pod, {}).get(item, 0)
-        out[pod] = {"deliver": keep + ours, "reserve": res, "steward": stewards}
+        # orders: our houses' open job orders replace theirs; the other houses' stay (a list replaces, so [] releases)
+        orders = [o for o in (cur.get("orders") or []) if o.get("house") not in houses]
+        for h in houses:
+            if recs.get(h): orders += open_orders(recs[h])
+        out[pod] = {"deliver": keep + ours, "reserve": res, "steward": stewards, "orders": orders}
     return out
 
 

@@ -234,6 +234,37 @@ class Direct(unittest.TestCase):
         self.assertEqual(r3["book"], {"bodyrune": 62_000})
 
 
+class Wood(unittest.TestCase):
+    """the wood tolls (swarm wood.rs): a Woodcutter's banked maples and magic logs and the Bowyer's strung bow go direct"""
+    GW = "greenwardens"
+
+    def wctx(self, banks):
+        bots = [bot("Lena Reeve", self.GW, "Woodcutter", "swarm-wood-0"), bot("Ada Hewer", self.GW, "Woodcutter", "swarm-wood-0"),
+                bot("Bo Hewer", self.GW, "Woodcutter", "swarm-wood-0"), bot("Kai Tanner", self.GW, "Woodcutter", "swarm-wood-0")]
+        for b in bots:
+            if b["spec"]["account"] in banks: b["status"]["bank"] = banks[b["spec"]["account"]]
+        ws = [work("farming", [asp(self.GW, "maple_logs", 2000, "stretch"), asp(self.GW, "magic_logs", 5, "keystone"),
+                               asp(self.GW, "magic_longbow", 1, "keystone")]),
+              work("castle-wars", [asp(self.GW, "yew_longbow", 1, "keystone")])]
+        return {"works": ws, "factions": [{"metadata": {"name": self.GW}, "spec": {"steward": {"account": "Lena Reeve"}}}],
+                "bots": bots, "states": {"swarm-wood": state()}, "now": 10_000}
+
+    def test_banked_wood_delivers_direct_and_a_keystone_is_worth_a_trip_at_one(self):
+        r = st.plan_house(self.GW, self.wctx({"Ada Hewer": {"maple_logs": 700}, "Bo Hewer": {"maple_logs": 300, "magic_logs": 3},
+                                              "Kai Tanner": {"yew_longbow": 1}}), {}, ITEMS, lv={})
+        self.assertEqual(r["consolidate"], [], "no hand-over to the steward")
+        got = sorted((e["from"], e["items"][0]["item"], e["items"][0]["n"], e["work"]) for e in r["deliver"])
+        self.assertEqual(got, [("Ada Hewer", "maple_logs", 700, "farming"), ("Bo Hewer", "magic_logs", 3, "farming"),
+                               ("Kai Tanner", "yew_longbow", 1, "castle-wars")])
+        self.assertTrue(all("to" not in e for e in r["deliver"]))
+
+    def test_the_bowyer_makes_its_own_bowstrings(self):
+        r = st.plan_house(self.GW, self.wctx({}), {}, ITEMS, lv={self.GW: {"fletch": (80, "Kai Tanner")}})
+        asks = [q for q in r["requests"] if q["type"] == "ask"]
+        self.assertEqual(asks, [], "no bowstring ask to the Charter")
+        self.assertIn(("training", "bow_string"), [(q["type"], q["item"]) for q in r["requests"]])
+
+
 class SetAside(unittest.TestCase):
     def test_the_smiths_bank_over_the_floor_is_collectable_its_pack_and_a_carrier_are_not(self):
         bots = BOTS + [bot("Tia Turner", CH, "Carrier"), bot("Una Wright", CH, "Smith")]
@@ -268,11 +299,31 @@ class Control(unittest.TestCase):
         self.assertEqual(p["steward"], {CH: "Edda Reeve"})
         self.assertNotIn("pod", p["deliver"][-1]); self.assertNotIn("base", p["deliver"][-1])
 
+    def test_orders_ride_the_control_patch(self):
+        """the open job orders with a site_key go to every pod ("orders": fleet::set_orders); a house's entries are replaced
+        (and [] releases), the other houses' kept; training orders and orders without a site are not sent"""
+        GW = "greenwardens"
+        req = [{"type": "job", "item": "maple_logs", "job": "Woodcutter", "bots": 6, "site": "the maples", "n": 1, "skill": "wc", "level": 45,
+                "best": 99, "site_key": ["trees_maple"]},
+               {"type": "job", "item": "runite_ore", "job": "Digger", "bots": 1, "site": "x", "n": 1, "skill": "mine", "level": 85, "best": 99, "site_key": None},
+               {"type": "training", "item": "magic_longbow", "job": "Woodcutter", "bots": 1, "n": 1, "skill": "fletch", "level": 85, "best": 80, "site_key": ["trees_yew"]},
+               {"type": "ask", "item": "bow_string", "n": 1, "to": CH}]
+        rec = {"house": GW, "requests": req, "issued": [], "works": [], "reservePods": {"swarm-wood": {}}, "prevReserveItems": {}}
+        cur = {"swarm-wood": {"orders": [{"house": GW, "job": "old", "site_key": ["x"], "bots": 1, "level": 1}, {"house": CH, "job": "Digger", "site_key": ["mithril_lumbridge_swamp"], "bots": 2, "level": 55}]}}
+        p = st.control_patches({GW: rec}, cur, {GW: "Ash"}, [GW])["swarm-wood"]
+        self.assertEqual([(o["house"], o["site_key"], o["bots"], o["level"]) for o in p["orders"]],
+                         [(CH, ["mithril_lumbridge_swamp"], 2, 55), (GW, ["trees_maple"], 6, 45)])
+        rec["requests"] = []
+        self.assertEqual([o["house"] for o in st.control_patches({GW: rec}, cur, {GW: "Ash"}, [GW])["swarm-wood"]["orders"]], [CH], "released")
+        self.assertEqual(st.GAPS["maple_logs"]["site_key"], ["trees_maple"])
+        self.assertEqual(st.GAPS["magic_logs"]["site_key"], ["trees_magic"])
+
     def test_a_consolidation_meets_at_the_givers_nearest_bank(self):
         """Ned Smith at the fishing guild gives at Ardougne (not Edgeville over White Wolf Mountain, 2026-11-28); a live entry
         issued without a bank gets one; an unknown position leaves it to the Edgeville default"""
         banks = st.banks_table()
-        self.assertEqual(len(banks), 8)
+        self.assertEqual(len(banks), 9)
+        self.assertEqual(st.meeting_bank([2722, 3560, 0], banks), "seers", "the maples bank at Seers' (W2)")
         self.assertEqual(dict(banks)["edgeville"], (3095, 3489))
         self.assertEqual(st.meeting_bank([2586, 3418, 0], banks), "ardougne")
         self.assertEqual(st.meeting_bank([3093, 9891, 0], banks), "edgeville", "a dungeon tile: the ground above")

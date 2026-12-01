@@ -30,6 +30,33 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
   and web-walks to it when it's over 14 tiles away. Measured right after: normal 7.0k, oak 11.3k, willow 14.1k xp/h per
   bot, none at 0 (the sites before: 0.5-3k normal, 4-12k oak/willow).
 
+### Toll wood: maples, yews, magic trees and the Bowyer (W2, 2026-11-28; `swarm::wood`)
+- **Tiers as data:** fleet.rs `TIERS` holds every log's levels (trees.dbrow, cut_logs.dbrow); `wc_tier` reads it (maple 3, yew 4,
+  magic 5; it used to call every tier past willow "willow"). `gen-fleet-sites.py` emits `trees_maple` (all west), `trees_yew`
+  and `trees_magic` (all west), routed with `--coins 100` (the boats), each with `log`, `crew` (default 6 / 2 / 2), `bank_load`,
+  and `fletch` (yews only).
+- **Crewed, never dealt:** `best_site` skips a site with `crew` (it would pile every WC 74+ bot on). `wood::crews` (in rebalance,
+  the wood pod) fills each to `fleet.crews` (`scripts/swarm.sh ctl '{"fleet":{"crews":{"trees_maple":6}}}'` with SWARM=swarm-wood),
+  else the site's `crew`, from online **Greenwardens** Woodcutters (kube label), never the steward, with the fares for a western
+  tier. Yews take the best Fletching; maples and magic the best Woodcutting off the oaks/willows (shaft crew last). Over
+  target: the lowest WC goes back to site work. Log: `WOOD <name>: <site> → trees_maple crew (k of n; ...)`.
+- **Orders (AUTONOMY iteration 1):** the steward's open job orders with a `site_key` ride the control key `"orders"` (`[{house, job,
+  site_key, bots, level}]`, fleet::set_orders; `[]` releases). A crew's target is `fleet.crews`, else the house's order for it
+  (`wood::want`), else the site's `crew`. Dealt sites: `best_site` puts an open order gap (`order_gaps`) first, and `rebalance`'s
+  `order_move` moves a qualified house bot off a site with no gap of its own, within the 4-move budget, with a 30 min dwell.
+- **Banked:** a full load goes to the nearest bank (BANKS has the **Seers' bank** since W2; chatmarket `seers`), everything
+  but tools, coins and food (`fleet::deposit_junk`): never `bank_first`, which banks the coins a western bot needs for the boats
+  home. The yews are fletched into unstrung longbows first (the Fletching climb) and those are banked. The bank view feeds
+  Bot status.bank; steward.py `DIRECT_ITEMS` has the holder deliver maple logs (from 500), magic logs and the strung bows (from 1)
+  to the Architect itself. A crew member east of the mountain travels to the tier's centre first (`wood::approach`): a spread
+  tier has no centre walk, and gather's mountain guard drops trees across it (an eastern bot at Falador would idle).
+- **The Bowyer** (`wood::bowyer`: the yew crew's best Fletching, 70+): Crafting 1 -> 10 on wool (shears from the Lumbridge
+  general store slot 2, the Lumbridge sheep, the castle wheel; balls dropped), then flax from the 3 Taverley plants spun on
+  the Falador wheel (0,2981,3314), a yew longbow fletched and strung at 70 and banked; at 85 it cuts one magic log on
+  `trees_magic` and strings the magic longbow. Targets: `fleet.bows` (`{"yew_longbow":1,"magic_longbow":1}` default). Status:
+  `state` → `fleet.wood` (tiers, crews, bowyer); its live `state` reads `bowyer: Crafting 4/10 on wool` etc.
+
+
 ### Headless arrows: feathers travel, shafts stay (BACKLOG 12, 2026-11-26)
 - The woodcutters fletch (their Fletching is 55-75, so this is xp, not unlocks). Their banked shafts stay in their own banks: only
   **feathers** cross pods (a Steel in swarm gives, a Woodcutter in swarm-wood receives; `fleet::think` `handing_feathers`).

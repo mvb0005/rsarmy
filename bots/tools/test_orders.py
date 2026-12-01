@@ -71,7 +71,7 @@ class Coverage(unittest.TestCase):
         self.assertEqual(x["qualified"], 0)                                                # the Charter's Diggers are not the Wardens'
 
     def test_render_has_the_total_line(self):
-        d = orders.coverage({GREEN: rec({"type": "job", "item": "maple_logs", "job": "Woodcutter", "bots": 2, "site": "s", "skill": "wc", "level": 45})}, BOTS, STATES)
+        d = orders.coverage({GREEN: rec({"type": "job", "item": "runite_ore", "job": "Digger", "bots": 2, "site": "s", "skill": "wc", "level": 45})}, BOTS, STATES)
         out = orders.render({**d, "records": "x"})
         self.assertIn("coverage: 0/2 = 0%", out); self.assertIn("no-site 2", out)
 

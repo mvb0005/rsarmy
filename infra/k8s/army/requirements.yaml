@@ -26,10 +26,13 @@ tolls:
     owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
   farming/greenwardens/maple_logs:
     owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
+    next: "deploy swarm-wood: the trees_maple crew (6, control fleet.crews) cuts and banks at Seers' (wood.rs); a holder of 500+ delivers direct (steward DIRECT_ITEMS). Watch WOOD lines and status.bank maple_logs"
   farming/greenwardens/magic_logs:
     owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
+    next: "deploy swarm-wood: the trees_magic crew (2) banks each load at Seers'; a holder of any delivers direct (a keystone is worth a trip at 1)"
   farming/greenwardens/magic_longbow:
     owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
+    next: "Fletching 80 -> 85 for the Bowyer (Kai Tanner, ~1.09M xp: ~14.5k yew longbows (u) at 75 xp, cut and fletched by the yew crew's lead); then it cuts one magic log and strings it (wood.rs). A log-hauler funnel to the one fletcher is faster: user call"
   slayer/iron-oath/dragon_bones:
     owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
   abyss-essence-pouches/ninth-altar/firerune:
@@ -51,6 +54,7 @@ tolls:
     owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
   castle-wars/greenwardens/yew_longbow:
     owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
+    next: "deploy swarm-wood: the Bowyer (best yew-crew fletcher) trains Crafting 1 -> 10 on wool (~460 spins), spins 2 Taverley flax at Falador, strings a yew longbow and banks it; it delivers direct"
   castle-wars/ninth-altar/water_orb:
     owner: "W6 altar keystones (Opus agent, branch altar-keystones): Magic 56 + water orb; big-net caskets for the cosmic talisman"
     next: "Magic 1 -> 56 on the Altar's own runes, an unpowered orb (Crafting 46 or a trade), Charge Water Orb at the obelisk; architect.rs ITEMS needs water_orb (571, note 572)"

@@ -284,7 +284,7 @@ pub fn owner_tick(owner: &str, spec: &crate::desk::DeskSpec, w: &World, out: &mu
 /// The last name is no bank of fleet::BANKS but the Fishing Guild's booth (GUILD_BOOTH): the pantry owner's station. A
 /// hand-over from the owner meets there and the receiver walks (the owner never travels as a giver, 2026-12-01: Ned Smith
 /// left the pantry for Ardougne and the guild desk went silent). `nearest_bank_to` never picks it.
-pub const BANK_NAMES: [&str; 9] = ["falador west", "falador east", "draynor", "edgeville", "varrock west", "varrock east", "ardougne", "yanille", "fishing guild"];
+pub const BANK_NAMES: [&str; 10] = ["falador west", "falador east", "draynor", "edgeville", "varrock west", "varrock east", "ardougne", "yanille", "seers", "fishing guild"];
 /// fleet-sites.json fish_guild `bank`
 pub const GUILD_BOOTH: (u16, i32, i32) = (2213, 2585, 3419);
 pub fn bank_booth(i: usize) -> (u16, i32, i32) { crate::fleet::BANKS.get(i).copied().unwrap_or(GUILD_BOOTH) }
