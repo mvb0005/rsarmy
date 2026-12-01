@@ -96,3 +96,8 @@ training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafte
 - Left: other-system 10 (Duelists 6 oath-hunts, Crafters 3 rune-line, Smith 1 charter-smithing); no-bot 5 (training:
   fletch 85, mine 85, magic 56, craft 46, craft 10). Three of those training orders gate keystones (magic longbow,
   runite ore, water orb), so **iteration 2 = deal training orders.**
+
+## Iteration 2: deal training orders
+- 2026-12-01 cause of "train mine 77 -> 85 trainable x1, serving 0": the mining pin only took a *free* slot (`pin_site_with`), and every
+  Digger band was full (adamantite 3/3, mithril 10/10, coal 35/35 of 36 Diggers at 70+), so no gap existed and nobody moved, silently.
+  Fix: the pin takes the highest band over its cap (best_site `og`, rebalance cap check) and rebalance moves another worker off it.
