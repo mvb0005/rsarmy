@@ -305,11 +305,12 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
   - It is dealt by its level band, above training, while the fleet holds fewer than 2 runite ore (`KEYSTONE_ORE`), and `runite` is
     one of the Quartermaster's trades.
   - The first ore is the Castle Wars keystone, delivered direct.
-- **Open: the runite bar's smelt.** Smithing 85 is only Zed Cooper, the anvil xp lead, so "single-station roles" says he never
-  goes to a furnace. The options for the user:
-  - (a) a one-off keystone trip: the ore and 8 coal to Zed, smelted at the nearest furnace, delivered at Edgeville;
-  - (b) wait for a furnace Smith to reach 85 (best 76).
-  Nothing is built for it yet; it is days out behind Mining 85.
+- **Decided (user, 2026-12-01): the runite bar's smelt.** Smithing 85 is only Zed Cooper, the anvil xp lead, so "single-station
+  roles" says he never goes to a furnace. The user chose both, in order:
+  - this keystone: (a) a one-off keystone trip: the ore and 8 coal to Zed, smelted at the nearest furnace, delivered at Edgeville.
+    It is an exception for the mission, not a role flip: Zed returns to the anvils after;
+  - long term: (b) wait for a furnace Smith to reach 85 (best 77, Una Wright), and the furnace order serves itself from then on.
+  Nothing is built for the trip yet; it is days out behind Mining 85.
 
 ## Scenes and video
 - **Milestones are scenes:**
