@@ -244,7 +244,9 @@ def bot_facts(ctx):
         for b in (s.get("fleet") or {}).get("bots") or []:
             if not b.get("name"): continue
             lv = {sk: b["levels"][i] for i, sk in enumerate(FLEET_SKILLS) if b.get("levels") and i < len(b["levels"])}
-            out[b["name"]] = {"pos": b.get("pos"), "levels": lv, "coins": sum(n for o, n in b.get("inv") or [] if o == COINS)}
+            f = {"pos": b.get("pos"), "levels": lv, "coins": sum(n for o, n in b.get("inv") or [] if o == COINS), "on": bool(b.get("online")) or bool(b.get("pos"))}
+            # every pod lists every fleet account: the pods it isn't running in carry zeroed, offline copies. The live one wins.
+            if b["name"] not in out or (f["on"] and not out[b["name"]]["on"]): out[b["name"]] = f
     return out
 
 

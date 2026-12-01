@@ -415,6 +415,17 @@ class Control(unittest.TestCase):
         r4 = st.plan_house(CH, ctx(ws, BOTS + [fisher], {"swarm": s}, now=10_600), {"issued": [done], "nextSeq": 2, "stationOwners": ["Ned Smith"]}, ITEMS, lv={})
         self.assertEqual([(e["from"], e["work"]) for e in r4["deliver"]], [("Fay Fisher", "blast-furnace")])
 
+    def test_the_live_copy_of_a_bot_wins_over_the_zeroed_offline_ones(self):
+        """every pod lists every fleet account; Cy Smith (Fisher, fish 77, 0 coins, at the guild) runs in swarm, the others read
+        zeros and no position: he qualifies for the guild (live, 2026-12-01 'no other house member can')"""
+        live = state(bots=[("Cy Smith", [])]); lvl(live, "Cy Smith", 77, [2603, 3416, 0])
+        dead = {"bots": [], "fleet": {"bots": [{"name": "Cy Smith", "inv": [], "levels": [0] * 6, "pos": None, "online": False}], "pantry": {}}}
+        banks = dict(st.banks_table())
+        for order in ({"swarm": live, "swarm-wood": dead}, {"swarm-wood": dead, "swarm": live}):
+            f = st.bot_facts({"states": order})
+            self.assertIsNone(st.reaches("Cy Smith", "fishing guild", f, banks))
+            self.assertEqual(st.pick_receiver("Edda Reeve", "Ned Smith", "fishing guild", ["Cy Smith", "Edda Reeve", "Ned Smith"], f, banks)[0], "Cy Smith")
+
     def test_a_west_bank_needs_the_boat_fares_from_the_mainland(self):
         banks = dict(st.banks_table())
         self.assertIn("boat fares", st.reaches("Edda Reeve", "ardougne", {"Edda Reeve": {"pos": [3226, 3222, 0], "levels": {}, "coins": 5}}, banks))
