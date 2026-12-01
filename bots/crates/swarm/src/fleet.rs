@@ -536,6 +536,10 @@ pub fn order_bots_for(house: &str, site: &str) -> Option<usize> { ORDERS.lock().
 pub fn order_bots_ready(house: &str, site: &str) -> Option<usize> { ORDERS.lock().iter().filter(|o| !o.train && o.ready && o.house == house && o.sites.iter().any(|x| x == site)).map(|o| o.bots).max() }
 /// A training order of the house for Fletching or Crafting (the Bowyer's: wood.rs crews the yews with the best fletcher, who strings
 /// bows from scratch, Crafting 1 -> 10): the yew crew keeps one bot for it. Orders are the control key's, `orders()` for a test.
+/// The target level of the house's open training order for `skill` (the highest, if several), control "orders" `{train, skill, level}`.
+/// The Crafting trainer (potter.rs) reads it; None: no such order open.
+pub fn train_target(house: &str, skill: &str) -> Option<u8> { train_target_with(house, skill, &ORDERS.lock()) }
+pub fn train_target_with(house: &str, skill: &str, orders: &[Order]) -> Option<u8> { orders.iter().filter(|o| o.train && o.house == house && o.skill == skill).map(|o| o.level).max() }
 pub fn bowyer_trains(house: &str) -> bool { bowyer_trains_with(house, &ORDERS.lock()) }
 pub fn bowyer_trains_with(house: &str, orders: &[Order]) -> bool { orders.iter().any(|o| o.train && o.house == house && matches!(o.skill.as_str(), "fletch" | "craft")) }
 

@@ -100,7 +100,7 @@ class Coverage(unittest.TestCase):
         states = {"swarm": state(entry("D5", "Digger", "train_iron_varrock_east", [1, 1, 77, 1, 1, 1]), entry("D3", "Digger", "iron_zoo", [1, 1, 70, 1, 1, 1]))}
         x, t = self.one(CH, req, bots, states)
         self.assertEqual((x["serving"], x["serving_bots"], x["reasons"], t["coverage"]), (1, ["D5"], {}, 1.0))   # the best bot below 85 holds the top band
-        for sk, lv, item, cap in (("magic", 56, "water_orb", True), ("craft", 46, "stafforb", True), ("craft", 10, "bow_string", False)):
+        for sk, lv, item, cap in (("magic", 56, "water_orb", True), ("craft", 46, "stafforb", False), ("craft", 10, "bow_string", False)):
             x, _ = self.one(GREEN, {"type": "training", "item": item, "skill": sk, "level": lv, "best": 0, "bots": 1, "job": "Woodcutter", "site_key": None})
             self.assertEqual(x["reasons"], {"no-capability": 1} if cap else {"trainable": 1}, item)
             if cap: self.assertTrue(any(d.startswith("missing:") for d in x["detail"]), x["detail"])
@@ -108,6 +108,16 @@ class Coverage(unittest.TestCase):
         b2 = BOTS + [bot("W2", GREEN, "Woodcutter", "trees_yew")]
         x, _ = self.one(GREEN, {"type": "training", "item": "magic_longbow", "skill": "fletch", "level": 85, "best": 80, "bots": 1, "job": "Woodcutter", "site_key": ["trees_yew"]}, b2, STATES)
         self.assertEqual((x["serving"], x["reasons"]), (1, {}))
+
+    def test_the_crafting_trainer_serves_the_ninth_altar_craft_order(self):
+        NA = "ninth-altar"
+        req = {"type": "training", "item": "stafforb", "skill": "craft", "level": 46, "best": 0, "bots": 1, "job": "Crafter", "site_key": None}
+        bots = [bot("P1", NA, "Miner"), bot("P2", NA, "Miner")]
+        x, _ = self.one(NA, req, bots, {"swarm-rc": state()})
+        self.assertEqual((x["serving"], x["reasons"]), (0, {"trainable": 1}))
+        # the RC pod's status `potters` names the dealt trainer: it serves the order, its level counts
+        x, t = self.one(NA, req, bots, {"swarm-rc": {**state(), "potters": {"P2": {"level": 12, "xp": 1500, "bank_clay": 900}}}})
+        self.assertEqual((x["serving"], x["serving_bots"], x["reasons"], t["coverage"]), (1, ["P2"], {}, 1.0))
 
     def test_a_closed_order_the_bots_still_hold_counts_as_served(self):
         closed = {"type": "job", "item": "mithril_ore", "job": "Digger", "bots": 2, "skill": "mine", "level": 55, "site_key": MITH, "at": 900}

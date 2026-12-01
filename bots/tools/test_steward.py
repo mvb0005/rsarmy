@@ -357,6 +357,26 @@ class Altar(unittest.TestCase):
         self.assertEqual([e["tag"] for e in ps["swarm-rc"]["handover"]], [moves[0]["tag"]])
         self.assertNotIn("at", ps["swarm-rc"]["handover"][0])
 
+    def test_the_crafting_trainer_gets_clay_notes_from_the_quartermaster_once(self):
+        """the ninth altar's craft trainer (swarm potter.rs) runs short of clay: the Quartermaster's notes come over by a raw hand-over"""
+        def ctx(view, stock=4021):
+            qm = {"spec": {"account": "Ada Smith", "job": "Quartermaster"}, "metadata": {"labels": {}}, "status": {"owner": "swarm-0", "phase": "Busy"}}
+            return {"bots": [qm], "states": {"swarm": {"fleet": {"qm": {"stock": {"clay": stock}}, "bots": [{"name": "Ada Smith", "pos": [2946, 3368, 0]}]}},
+                                             "swarm-rc": {"potters": {"Pebble": view}}}}
+        v = {"level": 1, "bank_clay": 0}
+        moves, notes = st.potter_moves(ctx(v), [], 10_000)
+        self.assertEqual([(e["from"], e["to"], e["obj"], e["n"], e["noted"], e["pod"], e["rpod"], e["site"]) for e in moves],
+                         [("Ada Smith", "Pebble", 434, st.CLAY_CHUNK, True, "swarm", "swarm-rc", "clay")])
+        self.assertTrue(moves[0]["tag"].startswith(st.TAL_TAG), "rides the talisman hand-over keys")
+        again, _ = st.potter_moves(ctx(v), moves, 10_060)
+        self.assertEqual([e["tag"] for e in again], [moves[0]["tag"]], "in flight: not issued twice")
+        self.assertEqual(st.potter_moves(ctx({**v, "bank_clay": 1200}), [], 10_000)[0], [], "stocked: nothing moves")
+        self.assertEqual(st.potter_moves(ctx({**v, "bank_clay": None}), [], 10_000)[0], [], "bank unseen: nothing yet")
+        m, n = st.potter_moves(ctx(v, stock=100), [], 10_000)
+        self.assertEqual(m, []); self.assertIn("wants clay", n[0])
+        late, _ = st.potter_moves(ctx(v), moves, 10_000 + st.TAL_SETTLE_S + 1)
+        self.assertNotEqual(late[0]["tag"], moves[0]["tag"], "re-issued after the settle time")
+
 
 class TollPile(unittest.TestCase):
     """the Quartermaster's toll pile (swarm tollpile.rs): its bars and ore are house stock it delivers direct"""
@@ -456,7 +476,7 @@ class Control(unittest.TestCase):
                            {"type": "training", "item": "bow_string", "skill": "craft", "level": 10, "best": 0, "bots": 1, "job": "Woodcutter", "site_key": None},
                            {"type": "training", "item": "runite_ore", "skill": "mine", "level": 85, "best": 77, "bots": 1, "job": "Digger", "site_key": None}]
         self.assertEqual([(o["skill"], o["level"]) for o in st.control_patches({GW: rec}, cur, {GW: "Ash"}, [GW])["swarm-wood"]["orders"] if o.get("train")],
-                         [("craft", 10), ("mine", 85)], "magic 56 and craft 46 have no capability: not sent")
+                         [("craft", 46), ("craft", 10), ("mine", 85)], "magic 56 has no capability: not sent; craft 46 is the potter's")
         rec["requests"] = []
         self.assertEqual([o["house"] for o in st.control_patches({GW: rec}, cur, {GW: "Ash"}, [GW])["swarm-wood"]["orders"]], [CH], "released")
         self.assertEqual(st.GAPS["maple_logs"]["site_key"], ["trees_maple"])

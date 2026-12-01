@@ -186,7 +186,8 @@ FLEET_SKILLS = ["wc", "fish", "mine", "cook", "thieve", "smith"]
 # what trains it. Anything else is a `no-capability` order (bots/tools/orders.py names the missing behaviour).
 TRAINABLE = {"mine": (99, "Diggers: the highest ore band the level allows (fleet.rs pin_site_with)"),
              "fletch": (99, "the yew crew's best fletcher (wood.rs; fletches yews, strings the keystone bows)"),
-             "craft": (10, "the Bowyer's bowstrings (wood.rs string_step: spinning, Crafting 1 -> 10)")}
+             "craft": (99, "Crafting to 10: the Bowyer's bowstrings (wood.rs string_step); past it a ninth-altar RC Miner at the potter's wheel "
+                           "(swarm potter.rs: clay from the Quartermaster by hand-over, bucket of water from the Edgeville well, bowls)")}
 FLETCH_CREW = ["trees_yew"]   # the crew a fletch/craft training order keeps a bot on
 
 
@@ -390,6 +391,7 @@ def levels(ctx):
             up(fac.get(b["name"]), "attack", b.get("att"), b["name"])
         m = s.get("main") or {}
         if m.get("name"): up(fac.get(m["name"]), "rc", m.get("level"), m["name"])
+        for a, v in (s.get("potters") or {}).items(): up(fac.get(a), "craft", v.get("level"), a)   # the Crafting trainer (swarm potter.rs)
         fl = (s.get("fleet") or {}).get("fletching") or {}
         bands = [int(k) for k, v in (fl.get("levels_by_5") or {}).items() if v]
         if bands and fl.get("cutler"): up(fac.get(fl["cutler"]), "fletch", max(bands), "the Cutler's crew (5-level band)")
@@ -721,6 +723,49 @@ def talisman_moves(ctx, prev, now):
     return out, notes
 
 
+# ---------------------------------------------------------------- the Crafting trainer's clay (swarm potter.rs)
+# The ninth altar's `train craft` order is served by one RC Miner at the Barbarian Village potter's wheel. It needs clay (the Diggers'
+# clay: the Quartermaster holds thousands of notes, nothing else uses them) in its own bank: a raw hand-over of notes from the QM
+# (handover.rs, `noted`: the trainer's bank deposit un-notes them). The trainer reports `bank_clay` in its pod's status `potters`.
+CLAY_TAG = f"{TAL_TAG}clay-"
+CLAY_OBJ = 434
+CLAY_LOW = 300      # hand more over under this many in the trainer's bank (and pack)
+CLAY_CHUNK = 1500   # notes per hand-over (a bowl is 33 xp with the oven, 18 without: Crafting 46 is ~3,800 clay)
+CLAY_KEEP = 200     # the Quartermaster keeps these
+
+
+def potters(ctx):
+    """account -> (pod, view) for every Crafting trainer a pod reports"""
+    out = {}
+    for pod, s in (ctx.get("states") or {}).items():
+        for a, v in ((s or {}).get("potters") or {}).items(): out[a] = (pod, v)
+    return out
+
+
+def potter_moves(ctx, prev, now):
+    """-> (live + new raw handover entries of clay notes Quartermaster -> trainer, notes)"""
+    pots = potters(ctx)
+    live = [e for e in prev or [] if e.get("site") == "clay" and now - e["at"] < TAL_SETTLE_S and e["to"] in pots]
+    out, notes = list(live), []
+    qm = next((b for b in ctx["bots"] if b["spec"].get("job") == "Quartermaster"), None)
+    stock = max(((s or {}).get("fleet") or {}).get("qm", {}).get("stock", {}).get("clay", 0) for s in (ctx.get("states") or {}).values()) if ctx.get("states") else 0
+    owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
+    pos = positions(ctx)
+    for a, (pod, v) in sorted(pots.items()):
+        have = v.get("bank_clay")
+        if have is None or have >= CLAY_LOW or any(e["to"] == a for e in live): continue
+        if not qm or stock <= CLAY_KEEP:
+            notes.append(f"{a} wants clay: the Quartermaster holds {stock} clay notes"); continue
+        giver = qm["spec"]["account"]
+        n = min(CLAY_CHUNK, stock - CLAY_KEEP)
+        e = {"from": giver, "to": a, "obj": CLAY_OBJ, "n": n, "noted": True, "tag": f"{CLAY_TAG}{now}-{len(out)}", "at": now, "site": "clay",
+             "pod": owner_pod.get(giver), "rpod": pod}
+        b = meeting_bank(pos.get(giver), banks_table())
+        if b: e["bank"] = b
+        out.append(e)
+    return out, notes
+
+
 def entry(house, seq, frm, to, item, n, work, now, base, pod):
     """one deliver entry. `base`: the house's delivered total (to the Architect) or the giver's holding (to the steward)
     when issued, to see it land; `pod`: the giver's pod (its control file runs it)"""
@@ -818,7 +863,7 @@ def open_orders(rec):
     for r in rec.get("requests") or []:
         if r.get("type") == "training" and trainable(r["skill"], r["level"]):
             out.append({"house": rec["house"], "job": "", "train": True, "skill": r["skill"], "level": r["level"], "bots": 1,
-                        "site_key": list(FLETCH_CREW) if r["skill"] in ("fletch", "craft") else [], "item": r["item"]})
+                        "site_key": list(FLETCH_CREW) if r["skill"] == "fletch" or (r["skill"] == "craft" and r["level"] <= 10) else [], "item": r["item"]})
     return out
 
 
@@ -1050,6 +1095,9 @@ def plan_all(ctx, prevs=None):
         r["talismans"], tn = talisman_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
         r["altarReady"] = altar_ready(ctx)
         r["notes"] += tn
+        clay, cn = potter_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
+        r["talismans"] += clay
+        r["notes"] += cn
     # an ask is a demand row on the house asked (STEWARDS.md "Inter-house asks"): it sees it in its own record
     for h, r in recs.items():
         r["asked"] = [{"by": o, **{k: q[k] for k in ("item", "n", "for")}} for o, ro in recs.items() if o != h
