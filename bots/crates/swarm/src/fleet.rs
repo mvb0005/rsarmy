@@ -1343,6 +1343,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
 /// it (Wyn Cooper idled at 2916,3335 in the Dark Wizards' Tower's reach and died, 2026-11-23).
 fn hold_safe(name: &str, m: &Member, w: &World, exec: &mut Exec, sh: &Arc<Mutex<Shared>>) {
     if !matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) || w.region() != Region::Surface || in_trade(w) { return; }
+    // a combat shift fights inside the pen's reach: stepping out only for farm::tick to walk back in (Finn Turner, Juno Glazer 2026-11-30)
+    if crate::farm::on_shift(name) { return; }
     let Some((x, z, 0)) = w.pos() else { return };
     // the nearest clear tile by walking, and a plain click there (the server's path): an escape is never sent through web
     // walking, whose risk cap refused the bot the danger it already stood in (audit F12: Ivo Hewer, 742 relogs, 2026-11-28)
