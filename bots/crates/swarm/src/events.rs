@@ -101,6 +101,8 @@ pub struct EventCtl {
     /// the crafter: a strange plant on a tile beside his own is picked in a free tick of his trade cycle
     /// (army::crafter_plant_due), never by a plan that stands him beside it while it ripens (31 s idle, 2026-12-01)
     pub defer_plants: bool,
+    /// a trade is on (window open, between its screens, or just closed): the crafter's blind craft is in flight, so event actions wait (cube, calls)
+    pub trade_hot: bool,
     /// npc index we're answering, and when we last started talking to one
     talked: Vec<(u16, Instant)>,
     /// event npcs that called our name (nid, type, when): kept 60 s until the talk is ordered and not cancelled (a desk trade opening cancelled Talc's talk and the dwarf turned angry, 2026-11-24)
@@ -530,6 +532,8 @@ impl EventCtl {
             // inside the maze the Old Man has said his piece: talking to him again broke Runelord's maze walk 29 s in
             // ("npc 410 called us" → FAIL op1 npc → re-plan, 2026-11-25); the only way out is the centre
             if region == Region::Maze { continue; }
+            // the crafter's trade first (a call or an op closes it): the caller waits, and the free ticks between cycles answer it
+            if self.trade_hot && self.called.iter().any(|(n, _, t)| n == nid && t.elapsed() < Duration::from_secs(20)) { continue; }
             self.talked.push((*nid, Instant::now()));
             self.claims.push((*nid, "called us"));
             self.log.push(format!("random event: npc {ntype} called us; talking to it (trading {trading})"));
@@ -594,6 +598,8 @@ impl EventCtl {
 
     /// Strange box: open it and answer, one box at a time. Returns true while we hold one (the caller then skips
     /// planning: the box can't be dropped, and it replicates while we ignore it).
+    pub fn call_pending(&self) -> bool { self.called.iter().any(|(n, _, _)| !self.talked.iter().any(|(t, _)| t == n)) }
+
     pub fn cube_tick(&mut self, w: &World, out: &mut crate::net::Out) -> bool {
         if !w.has(OBJ_STRANGE_BOX) { self.cube_since = None; return false; }
         if self.cube_last.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) { return true; }

@@ -563,7 +563,12 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // random events first (they pre-empt the plan); the mime stage is driven entirely by EventCtl. Fighters
                 // loot in farm::tick: this generic coin loot pre-empted their whole fight loop (5 of 20 stood on kill-tile
                 // coin piles and never fought, 2026-11-16)
-                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && (member.job != army::Job::Duelist && ev.loot_tick(&w, &mut ss.out, member.job != army::Job::Crafter && !swarm::site::in_altar(&w))));
+                // the crafter's open trade (window, the gap between its screens, 1 s after) outranks the strange box and loot: opening the box in
+                // the gap closed the trade and cost the blind craft 10 min of 8-tick cycles (2026-12-01)
+                let trade_hot = job == Job::Crafter && trade_open_seq.is_some();
+                if job == Job::Crafter { ev.trade_hot = trade_hot; let pend = w.has(swarm::events::OBJ_STRANGE_BOX) || ev.call_pending(); let mut s = sh.lock(); s.main.event_pending = pend; }
+                let on_stage = ev.mime_tick(&w, &mut ss.out) || (!army::in_trade(&w) && !trade_hot && ev.cube_tick(&w, &mut ss.out)) || (!army::in_trade(&w) && !trade_hot && (member.job != army::Job::Duelist && ev.loot_tick(&w, &mut ss.out, member.job != army::Job::Crafter && !swarm::site::in_altar(&w))));
+                if on_stage && job == Job::Crafter { sh.lock().main.event_op_f = Some(w.frames); }
                 // the mime stage is driven by EventCtl alone: the "talk to the Old Man" op that brought us here can't finish,
                 // and left queued it tripped the exec wedge watchdog after the show (28 trips, 2026-11-17); the plan restarts on return
                 if w.region() == swarm::world::Region::MimeStage && exec.busy() { exec.set(vec![]); }
@@ -581,6 +586,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         // instrument (2026-11-25): crafter trades with a ferry that just had a genie/old man event kept closing
                         // "we closed it" every ~4 s with exec idle; this is the one unlogged close of an open trade
                         if trading { sh.lock().event(format!("{name}: event plan closes the trade: {:?}", p.first().map(|a| a.label()))); ss.out.close_modal(); w.main_if = None; }
+                        if job == Job::Crafter { sh.lock().main.event_op_f = Some(w.frames); }
                         exec.set(p); }
                     else if !exec.in_dialog() && ev.housekeeping(&w, &mut ss.out, job == Job::Crafter, trading, if questing { swarm::quest::role::keeps(name) } else if job == Job::Crafter { &[swarm::events::OBJ_TRIFFID_FRUIT] /* dropped in his request's batch (desk_tick) */ } else { &[] }) == 2 && !exec.label().starts_with("wait") {
                         exec.set(vec![swarm::exec::Action::Wait { until: swarm::exec::Cond::All(vec![swarm::exec::Cond::Lacks(swarm::events::OBJ_GENIE_LAMP), swarm::exec::Cond::Lacks(swarm::events::OBJ_PICKAXE_HANDLE)]), timeout: 6 }]);

@@ -247,6 +247,10 @@ pub struct MainStats {
     /// frame of the crafter's last strange-plant pick (his op closes an open trade window), and blind crafts it killed
     #[serde(skip)]
     pub plant_pick_f: Option<u64>,
+    /// frame of the last random-event action (strange box open/answer, event plan, loot) and whether an event is pending (a box held, a call unanswered)
+    pub event_op_f: Option<u64>,
+    pub event_pending: bool,
+    pub blind_event: u64,
     pub blind_plant: u64,
     /// per-trade ratings, newest last: (partner, essence, craft ticks, ticks to open, ticks to close, cycle ticks)
     #[serde(skip)]
@@ -1864,14 +1868,15 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                 // it in that tick; a re-accept needs a main-screen frame in between). (accepted_main can't say it: a think
                 // between the main screen's close and the confirm's open resets it, live 2026-12-01)
                 if first && tc.blind_at.is_some_and(|f| w.frames == f + 1) && !tc.offer_acc && give.is_empty() && !mule && w.trade_mine.slots.iter().flatten().next().is_none()
-                    && w.inv.count(ESSENCE) == 0 && w.free_slots() >= 26 && s.main.blind.is_none() && s.main.blind_off.is_none_or(|t| t.elapsed() > BLIND_OFF) {
+                    && w.inv.count(ESSENCE) == 0 && w.free_slots() >= 26 && s.main.blind.is_none() && s.main.blind_off.is_none_or(|t| t.elapsed() > BLIND_OFF)
+                    && !s.main.event_pending && w.chat.is_none() {
                     let a = site().altar;
                     out.op_loc_here(1, a.0, a.1, a.2);
                     s.main.blind = Some((w.frames, partner.clone(), w.xp(STAT_RUNECRAFT)));
                     drop(s); tt(sh, "c.blindcraft");
                 } else if first && s.main.blind_dbg.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) {
                     s.main.blind_dbg = Some(Instant::now());
-                    let why = if s.main.blind_off.is_some_and(|t| t.elapsed() <= BLIND_OFF) { "off after a failed blind craft" } else if tc.blind_at.is_none_or(|f| w.frames != f + 1) { "ORDER: giver read after the crafter (no confirm on the frame after our accept)" } else { "gate" };
+                    let why = if s.main.event_pending || w.chat.is_some() { "random event pending: safe 8-tick path this cycle" } else if s.main.blind_off.is_some_and(|t| t.elapsed() <= BLIND_OFF) { "off after a failed blind craft" } else if tc.blind_at.is_none_or(|f| w.frames != f + 1) { "ORDER: giver read after the crafter (no confirm on the frame after our accept)" } else { "gate" };
                     let m = format!("BLIND off ({why}): blind_at {:?} frame {} accepted_main {} offer_acc {} give {give:?} mule {mule} mine {:?} ess {} free {} pending {} off {:?}", tc.blind_at, w.frames, tc.accepted_main, tc.offer_acc,
                         w.trade_mine.slots.iter().flatten().collect::<Vec<_>>(), w.inv.count(ESSENCE), w.free_slots(), s.main.blind.is_some(), s.main.blind_off.map(|t| t.elapsed().as_secs()));
                     s.event(m);
@@ -1983,12 +1988,23 @@ pub fn blind_craft_frame(w: &World, ess: u32, ess_prev: u32, sh: &Arc<Mutex<Shar
         s.main.blind_plant += 1;
         let (n, pf) = (s.main.blind_plant, s.main.plant_pick_f);
         s.event(format!("BLIND craft with {partner} lost to a strange-plant pick (pick frame {pf:?}, blind frame {f0}); blind stays on (plant losses {n})"));
+    } else if ess <= ess_prev && event_killed(s.main.event_op_f, f0, w.main_if, w.chat.is_some()) {
+        // a random event (strange box open/answer, event npc dialog, loot) went out or was open in the window: it closed the trade, not the click
+        s.main.blind_event += 1;
+        let (n, ef) = (s.main.blind_event, s.main.event_op_f);
+        s.event(format!("BLIND craft with {partner} lost to a random event (main_if {:?}, chat {}, event frame {ef:?}, blind frame {f0}); blind stays on (event losses {n})", w.main_if, w.chat.is_some()));
     } else if ess <= ess_prev {
         s.main.blind_fail += 1; s.main.blind_off = Some(Instant::now());
         let (ok, fail) = (s.main.blind_ok, s.main.blind_fail);
         s.event(format!("BLIND craft with {partner} did not land (main_if {:?}, xp {xp0} → {xp}); the 8-tick path for {} min (ok {ok}, failed {fail})", w.main_if, BLIND_OFF.as_secs() / 60));
     }
     None
+}
+
+/// A missed blind craft explained by a random event: a non-trade interface (the strange box, 6554) or a dialog is open, or an
+/// event action went out within PLANT_BLIND_GAP frames before the click.
+pub fn event_killed(op: Option<u64>, blind_frame: u64, main_if: Option<u16>, chat: bool) -> bool {
+    chat || main_if.is_some_and(|i| i != IF_TRADEMAIN && i != IF_TRADECONFIRM) || plant_killed(op, blind_frame)
 }
 
 /// A blind craft that died within PLANT_BLIND_GAP frames after our own plant pick was killed by the pick, not by the click.
@@ -2576,6 +2592,21 @@ mod trade_tick_tests {
         w.trade_other = rs_proto::inv::Inv { slots: vec![Some((BODY_RUNE, 100_000))] };
         let mut o = out(); runner_trade("Gia", &w, &mut o, &sh, &mut tc, Desk::Crafter);
         assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "the crafter's runes reset our accept: accept again now");
+    }
+
+    #[test]
+    fn random_events_are_not_blind_failures() {
+        assert!(event_killed(None, 100, Some(6554), false), "the strange box is open");
+        assert!(event_killed(None, 100, None, true), "a dialog is open");
+        assert!(event_killed(Some(95), 100, None, false), "an event op just went out");
+        assert!(!event_killed(None, 100, None, false));
+        assert!(!event_killed(Some(50), 100, Some(IF_TRADECONFIRM), false));
+        let sh = shared();
+        let mut w = World::default();
+        w.frames = 14; w.main_if = Some(6554);
+        { let mut s = sh.lock(); s.main.blind = Some((11, "Gia".into(), 1000)); }
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
+        let s = sh.lock(); assert_eq!(s.main.blind_event, 1); assert_eq!(s.main.blind_fail, 0); assert!(s.main.blind_off.is_none());
     }
 
     #[test]
