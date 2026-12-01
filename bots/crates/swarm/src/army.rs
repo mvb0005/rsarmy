@@ -77,7 +77,7 @@ const UNDECIDED: u8 = 255;
 pub static COURIER_GOAL: std::sync::LazyLock<Mutex<HashMap<String, u8>>> = std::sync::LazyLock::new(Default::default);
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
-pub const MAX_BANK_FERRIES: usize = 45; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
+pub const MAX_BANK_FERRIES: usize = 50; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
 /// the only load anyone hands the crafter: a full inventory (28 minus the talisman)
 pub const FULL_LOAD: u32 = 27;
 /// ms after the crafter's xp frame (craft tick C) from which an op reaches it un-delayed (frame C+4 → read at C+5)
@@ -1434,8 +1434,9 @@ pub fn body_ferry_target(miners: usize) -> usize { (miners * 2).div_ceil(3).clam
 /// (30 ferries made 140k xp/h with a trade queue of ~1.5, 2026-11-23). 32 left ~5% idle ticks between 8-tick trades
 /// (single 1-tick slips and a few 10-30 tick gaps, 2026-11-25): 35 gave the headroom (35 x 640 = 22.4k vs 20.2k ess/h needed).
 /// The 7-tick cycle (blind craft, 2026-12-01) takes 23.1k/h, and at 8 ticks the dispatch already had only ~2 loaded ferries
-/// left at the bank with 5 of 35 stranded west of the mountain: 45 (28.8k/h, ~25k with five stranded). 70 miners stay.
-pub const SPARE_FERRY_CAP: usize = 45;
+/// left at the bank with 5 of 35 stranded west of the mountain: 45 (28.8k/h, ~25k with five stranded). At 45, 92% of 7-tick
+/// cycles were exact and the rest waited 3-27 ticks for a partner with ~2 loaded ferries at the bank (xph10 160.8k): 50.
+pub const SPARE_FERRY_CAP: usize = 50;
 /// the ferry fetching a spare talisman out of its bank (one at a time; dropped after SPARE_GIVER_SECS)
 pub static SPARE_GIVER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 const SPARE_GIVER_SECS: u64 = 180;
@@ -2265,8 +2266,8 @@ mod stage_tests {
     /// ferry is demoted back (rcarmy: demote above the target); a small roster keeps 2 miners per 3 ferries
     #[test]
     fn body_ferries_reach_the_cap() {
-        assert_eq!(body_ferry_target(70), SPARE_FERRY_CAP);
-        assert_eq!(body_ferry_target(68), SPARE_FERRY_CAP);
+        assert_eq!(body_ferry_target(80), SPARE_FERRY_CAP);
+        assert_eq!(body_ferry_target(75), SPARE_FERRY_CAP);
         assert_eq!(body_ferry_target(30), 20);
         assert_eq!(body_ferry_target(0), 3);
     }

@@ -625,3 +625,28 @@ the wizards pen is gated like the giants (hp 40, attack 25).
 `ptr::eq(&BODY)` checks are its air↔body route legs and stay. Who crafts (Quartz off crafter 2's air line, or trainees)
 is the user's call.
 **Reverse:** clear `"altars"`; revert the branch.
+
+## 2026-12-01: Runelord's 7-tick cycle (blind craft), dispatch paced by the ideal cycle, plants in a free tick (branch `runelord-ticks`)
+**Context:** the user wants tick-perfect records, slowed only by random events. Runelord ran at xph60 ~122k. That was 80% of
+the 8-tick ceiling (151.9k = 6000/8 × 27 × 7.5), not the "153.7k, at its ceiling" in XPH.md, which used 28 essence. Only 53% of
+cycles were the ideal 8 ticks. Every lost tick was in "open", where the partner arrived late. The trade itself was exact.
+**Decision:**
+- **Dispatch C is never slower than the ideal cycle** (`dispatch::c()`). The beat released one ferry per *measured* gap,
+  so arrivals came one per gap. That is a fixed point at any C, and it held at 5.4–6.0 s for hours. Over-supply only queues a
+  ferry in the altar. `on_the_way` only counts ferries within 150 tiles of the bank: five loaded ferries stranded at Yanille
+  re-registered on every re-plan.
+- **Blind craft:** the altar OPLOC rides the crafter's confirm. If it is read after the confirm that completes the trade, the
+  craft runs in the same tick, so the cycle goes from 8 to 7 (173.6k ceiling). The click closes any open modal and would
+  decline an unfinished trade, so it goes out only when the confirm screen shows on the frame right after our blind
+  accept (proof that the giver is read first). A miss turns it off for 10 min. Status: `main.trades.blind_ok/blind_fail`.
+  This is plain client input, not a content change.
+- **Strange plant** (npc timer 45, hostile at 90): picked on the frame the crafter's trade request would go out, once 46
+  ticks old (it costs 1 tick). Before, a plan stood him beside it until it ripened (31 s without a trade). The fruit is dropped in
+  the next request's batch, ahead of the op (a drop's clearPendingAction after it would cancel the request).
+- **Body ferry cap 35 → 45** (MAX_BANK_FERRIES 45): 7 ticks needs 23.1k essence/h. With the 8-tick pace only ~2 loaded ferries
+  waited at the bank.
+**Gotcha:** PLAYER_INFO (the frame counter) can be read before that tick's stat and inventory updates. A landed blind craft
+was first called a miss, and the desk then waited 12 s.
+**Not done:** the five ferries stranded west of White Wolf Mountain that pickpocket Yanille men for their boat fares. They are
+fare/recovery work and not Runelord's loop; the cap covers them.
+**Reverse:** revert the branch's commits (the blind craft is the `c.blindcraft` block in `desk_tick` plus `blind_craft_frame`; with it gone, set `IDEAL_CYCLE` back to 8).

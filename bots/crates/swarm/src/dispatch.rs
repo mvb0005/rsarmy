@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 /// loads to keep waiting at the crafter
 /// (2 left the crafter waiting for its next partner: xph10 145k → 131k, open 5.3 → 6.5 t; 3 measured next, 2026-11-17)
-pub const N: f32 = 3.0;
+/// (4 at the 7-tick pace: arrivals bunch, gap max 8-18 s a minute, and 3 left 8% of cycles waiting, 2026-12-01)
+pub const N: f32 = 4.0;
 const SEED_C: f32 = 4.8;
 /// the crafter's ideal cycle in seconds (army::IDEAL_CYCLE ticks)
 fn ideal_c() -> f32 { crate::army::IDEAL_CYCLE as f32 * 0.6 }

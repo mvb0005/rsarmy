@@ -55,7 +55,7 @@ the agility methods are the three courses, which many bots can run at once.
 | herblore | Brew Prayer potion 114.8k | Brew Fishing potion 147.7k | Brew Weapon poison 180.5k | none (blocked) |
 | agility | Barbarian Outpost course 12.4k | Barbarian Outpost course 12.4k | Wilderness course 32.0k | Barbarian Outpost course [can] 12.4k |
 | thieving | Pickpocket Guard 22.8k | Pickpocket Fremennik citizen 38.4k | Pickpocket Knight of Ardougne 66.5k | Pickpocket Fremennik citizen [can] 38.4k |
-| runecraft | Craft Chaos runes 174.1k | Craft Nature runes 184.4k | Craft Law runes 194.6k | Craft Body runes [run] 153.7k |
+| runecraft | Craft Chaos runes 196.7k | Craft Nature runes 208.3k | Craft Law runes 219.9k | Craft Body runes [run] 173.6k |
 
 Reading it: the winners are what the content makes them. Oak beats willow, maple and yew up to level 70 because the success
 numbers fall faster than xp rises (yew with a rune axe lands one log per ~23 t at 99; see `--methods woodcutting`); fly fishing
@@ -113,7 +113,8 @@ duel arena delivers 80-90% of it, and the measured ~3.3k/bot at combat 5-12 matc
 - `BURY_T` = 2.0
 - `BONES_H` = 60
 - `BREW_T` = 2.0
-- `RC_CYCLE` = 8.2
+- `RC_CYCLE` = 7.0
+- `RC_LOAD` = 27
 - `FIRE_T` = 4.0
 - `ATK_T` = 4.0
 - `HIT_P` = 0.8
@@ -402,15 +403,15 @@ Per band; `xp/h` is real xp per hour at that exact level (a method that needs le
 ## Runecraft
 | lvl | best (theoretical) | xp/h | where | requirements | bottleneck | fleet-feasible | fleet xp/h |
 |---|---|---|---|---|---|---|---|
-| 1 | Craft Air runes (trade-fed crafter) | 102.4k | Air altar | Air talisman, Rune Mysteries | essence supply: 20488 ess/h (~10 essence miners per crafter) | none (blocked) |  |
-| 10 | Craft Earth runes (trade-fed crafter) | 133.2k | Earth altar | Earth talisman, Rune Mysteries | essence supply: 20488 ess/h (~10 essence miners per crafter) | none (blocked) |  |
-| 20 | Craft Body runes (trade-fed crafter) | 153.7k | Body altar | Body talisman, Rune Mysteries | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
-| 30 | Craft Cosmic runes (trade-fed crafter) | 163.9k | Cosmic altar | Cosmic talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
-| 40 | Craft Chaos runes (trade-fed crafter) | 174.1k | Chaos altar | Chaos talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
-| 50 | Craft Nature runes (trade-fed crafter) | 184.4k | Nature altar | Nature talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
-| 60 | Craft Law runes (trade-fed crafter) | 194.6k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
-| 70 | Craft Law runes (trade-fed crafter) | 194.6k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
-| 80 | Craft Law runes (trade-fed crafter) | 194.6k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
-| 90 | Craft Law runes (trade-fed crafter) | 194.6k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
-| 99 | Craft Law runes (trade-fed crafter) | 194.6k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 20488 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 153.7k |
+| 1 | Craft Air runes (trade-fed crafter) | 115.7k | Air altar | Air talisman, Rune Mysteries | essence supply: 23143 ess/h (~10 essence miners per crafter) | none (blocked) |  |
+| 10 | Craft Earth runes (trade-fed crafter) | 150.4k | Earth altar | Earth talisman, Rune Mysteries | essence supply: 23143 ess/h (~10 essence miners per crafter) | none (blocked) |  |
+| 20 | Craft Body runes (trade-fed crafter) | 173.6k | Body altar | Body talisman, Rune Mysteries | essence supply: 23143 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 173.6k |
+| 30 | Craft Cosmic runes (trade-fed crafter) | 185.1k | Cosmic altar | Cosmic talisman, Rune Mysteries; members | essence supply: 23143 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 173.6k |
+| 40 | Craft Chaos runes (trade-fed crafter) | 196.7k | Chaos altar | Chaos talisman, Rune Mysteries; members | essence supply: 23143 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 173.6k |
+| 50 | Craft Nature runes (trade-fed crafter) | 208.3k | Nature altar | Nature talisman, Rune Mysteries; members | essence supply: 23143 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 173.6k |
+| 60 | Craft Law runes (trade-fed crafter) | 219.9k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 23143 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 173.6k |
+| 70 | Craft Law runes (trade-fed crafter) | 219.9k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 23143 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 173.6k |
+| 80 | Craft Law runes (trade-fed crafter) | 219.9k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 23143 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 173.6k |
+| 90 | Craft Law runes (trade-fed crafter) | 219.9k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 23143 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 173.6k |
+| 99 | Craft Law runes (trade-fed crafter) | 219.9k | Law altar | Law talisman, Rune Mysteries; members | essence supply: 23143 ess/h (~10 essence miners per crafter) | Craft Body runes (trade-fed crafter) [run] | 173.6k |
 

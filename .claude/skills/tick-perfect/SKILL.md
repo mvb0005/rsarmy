@@ -66,6 +66,14 @@ the cycle. Crafter cycle (tick 0 = load lands):
 | 7 | giver's offer+accept and crafter's accept (sent at window open) read → confirm screen |
 | 8 | both confirms → next tick 0 |
 
+**7 ticks since 2026-12-01 (blind craft, `army::desk_tick`):** the crafter sends the altar click in the same batch as his
+confirm. Read after the confirm that completes the trade, the OPLOC sets the interaction and the craft runs in that tick's
+player loop, so land and craft share tick 0 (`RATE … craft 0t … cycle 7t`). The click's `clearPendingAction` closes any
+modal, so it would decline a trade that isn't complete yet. It is sent only when the giver is provably read first: the
+confirm screen shows on the very frame after the crafter's blind accept. A miss turns it off for 10 min. Note that
+PLAYER_INFO can be read before that tick's stat and inventory updates, so judge a frame's effects a read later. Status
+`main.trades.blind_ok/blind_fail`.
+
 Anything above the ideal is a link to fix. Anything needing a content/engine change (e.g. removing the craft delay)
 is a **cheat: ask the user first**.
 
