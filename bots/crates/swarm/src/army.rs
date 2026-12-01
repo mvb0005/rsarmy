@@ -77,7 +77,7 @@ const UNDECIDED: u8 = 255;
 pub static COURIER_GOAL: std::sync::LazyLock<Mutex<HashMap<String, u8>>> = std::sync::LazyLock::new(Default::default);
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
-pub const MAX_BANK_FERRIES: usize = 40; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
+pub const MAX_BANK_FERRIES: usize = 45; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
 /// the only load anyone hands the crafter: a full inventory (28 minus the talisman)
 pub const FULL_LOAD: u32 = 27;
 /// ms after the crafter's xp frame (craft tick C) from which an op reaches it un-delayed (frame C+4 → read at C+5)
@@ -1430,8 +1430,10 @@ pub fn body_ferry_target(miners: usize) -> usize { (miners * 2).div_ceil(3).clam
 
 /// Spare talismans arm new ferries up to this many: the 8-tick cycle takes ~20k essence/h, ~31 ferries at ~640/h each
 /// (30 ferries made 140k xp/h with a trade queue of ~1.5, 2026-11-23). 32 left ~5% idle ticks between 8-tick trades
-/// (single 1-tick slips and a few 10-30 tick gaps, 2026-11-25): 35 gives the headroom (35 x 640 = 22.4k vs 20.2k ess/h needed).
-pub const SPARE_FERRY_CAP: usize = 35;
+/// (single 1-tick slips and a few 10-30 tick gaps, 2026-11-25): 35 gave the headroom (35 x 640 = 22.4k vs 20.2k ess/h needed).
+/// The 7-tick cycle (blind craft, 2026-12-01) takes 23.1k/h, and at 8 ticks the dispatch already had only ~2 loaded ferries
+/// left at the bank with 5 of 35 stranded west of the mountain: 45 (28.8k/h, ~25k with five stranded). 70 miners stay.
+pub const SPARE_FERRY_CAP: usize = 45;
 /// the ferry fetching a spare talisman out of its bank (one at a time; dropped after SPARE_GIVER_SECS)
 pub static SPARE_GIVER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 const SPARE_GIVER_SECS: u64 = 180;
@@ -1727,6 +1729,12 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         return;
     }
     if !std::ptr::eq(here, site()) { return; } // the old site: plan() walks us out
+    // our strange plant, ripe: picked in the tick the next trade request would go out (delay over, no window, not in the
+    // window gap); the request follows on the next frame
+    let delay_over = sh.lock().main.f_xp.is_none_or(|f| w.frames < f || w.frames >= f + 4);
+    if delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && tc.seen.is_none_or(|t| t.elapsed() > Duration::from_millis(1500)) {
+        if let Some(nid) = crafter_plant_due(w, sh, name) { out.op_npc(1, nid); sh.lock().event(format!("{name}: triffid event: picking strange plant #{nid} in a request tick")); return; }
+    }
     desk_tick(w, out, sh, tc, Desk::Crafter);
 }
 
@@ -1862,6 +1870,9 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             let window_gap = tc.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
             if desk == Desk::Crafter && delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && partner_adjacent && !window_gap
                 && tc.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+                // the fruit goes in the request's batch, ahead of the op (a drop runs clearPendingAction: after it, it would
+                // cancel the request); it took the 27th essence's slot
+                if let Some(slot) = w.inv.first_slot(crate::events::OBJ_TRIFFID_FRUIT) { out.drop_slot(crate::events::OBJ_TRIFFID_FRUIT, slot); }
                 out.op_player_trade(pid); tc.requested = Some(Instant::now()); tc.last = tc.requested; tt(sh, "c.req");
                 return;
             }
@@ -1887,6 +1898,30 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     }
 }
 
+
+/// a strange plant on a tile next to ours (not diagonal): an op on it runs without a step, so the crafter keeps his tile
+pub fn plant_beside(w: &World, x: i32, z: i32) -> bool { w.pos().is_some_and(|(px, pz, _)| (px - x).abs() + (pz - z).abs() == 1) }
+/// the crafter's strange plant (macro_event_triffid.rs2, npc timer=45): (nid, frame first seen, frame of our last pick, msg_seq then)
+static CRAFTER_PLANT: Mutex<Option<(u16, u64, Option<u64>, u64)>> = Mutex::new(None);
+/// ticks from the plant's spawn to ripe fruit (its ai_timer, 45; +1 margin). It turns hostile at 90, so there are 6 cycles to slot it.
+const PLANT_RIPE: u64 = 46;
+/// The crafter's free tick for his strange plant. Its op would cost a trade a tick at most: sent on the frame his trade request
+/// would go out (the delay is over, no window), the pick runs that tick and the request goes out on the next frame (the giver's
+/// own request, read the same tick, still lands). Picked once ripe (a pick before ripening only says "isn't ready"); "not here
+/// for you" (someone else's plant) ends it. Returns the plant to pick on this frame.
+pub fn crafter_plant_due(w: &World, sh: &Arc<Mutex<Shared>>, name: &str) -> Option<u16> {
+    let plant = w.npcs.list.iter().find(|n| n.ntype == crate::events::NPC_PLANT && plant_beside(w, n.x, n.z)).map(|n| n.nid);
+    let Some(nid) = plant else { *CRAFTER_PLANT.lock() = None; return None };
+    // (Shared before the static: never one under the other)
+    let others = { let s = sh.lock(); s.rand_events.get(&nid).is_some_and(|e| e.owner.as_deref().is_some_and(|o| o != name) || e.not_owners.iter().any(|n| n == name)) };
+    let mut g = CRAFTER_PLANT.lock();
+    if g.as_ref().is_none_or(|p| p.0 != nid) { *g = Some((nid, w.frames, None, w.msg_seq)); }
+    let (_, seen, tried, seq) = g.unwrap();
+    if tried.is_some() && (w.msg_since(seq, "not here for you") || w.msg_since(seq, "You pick the fruit")) { return None; }
+    if others || w.frames < seen + PLANT_RIPE || tried.is_some_and(|f| w.frames < f + 3) { return None; }
+    *g = Some((nid, seen, Some(w.frames), w.msg_seq));
+    Some(nid)
+}
 
 /// Crafter's frame loop, before the essence-landing check's effects matter: settle a blind craft (desk_tick) on the first
 /// frame after it went out. xp without essence = the load landed and was crafted in one tick: land it (TT, RATE, the desk).
@@ -2203,7 +2238,7 @@ mod stage_tests {
     /// back-to-back 8-tick trades need 750 x 27 essence/h; the ferry cap must cover that with >= 10% headroom at ~640/h each
     #[test]
     fn ferry_cap_covers_the_trade_ceiling() {
-        let need = 750.0 * 27.0;
+        let need = 6000.0 / IDEAL_CYCLE as f64 * 27.0;
         assert!(SPARE_FERRY_CAP as f64 * 640.0 >= need * 1.1, "cap {SPARE_FERRY_CAP}");
         assert!(SPARE_FERRY_CAP <= MAX_BANK_FERRIES);
     }
@@ -2211,8 +2246,8 @@ mod stage_tests {
     /// ferry is demoted back (rcarmy: demote above the target); a small roster keeps 2 miners per 3 ferries
     #[test]
     fn body_ferries_reach_the_cap() {
-        assert_eq!(body_ferry_target(63), SPARE_FERRY_CAP);
-        assert_eq!(body_ferry_target(60), SPARE_FERRY_CAP);
+        assert_eq!(body_ferry_target(70), SPARE_FERRY_CAP);
+        assert_eq!(body_ferry_target(68), SPARE_FERRY_CAP);
         assert_eq!(body_ferry_target(30), 20);
         assert_eq!(body_ferry_target(0), 3);
     }
@@ -2566,6 +2601,25 @@ mod trade_tick_tests {
         w.frames = 13;
         assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
         let s = sh.lock(); assert_eq!(s.main.blind_fail, 1); assert!(s.main.blind_off.is_some()); assert!(s.main.blind.is_none());
+    }
+
+    /// the crafter's own plant beside him: picked once ripe (46 frames after first seen), retried 3 frames after a pick, never
+    /// once picked; a diagonal plant is left to the generic event plan
+    #[test]
+    fn crafter_plant_picked_once_ripe() {
+        let sh = shared();
+        let mut w = World::default();
+        w.me.pos = Some((2523, 4833, 0));
+        w.npcs.list.push(rs_proto::npc::Npc { nid: 77, ntype: crate::events::NPC_PLANT, x: 2523, z: 4834, anim: 0, anim_n: 0, face: 0xffff });
+        w.frames = 100; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None, "just sprung");
+        w.frames = 145; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None);
+        w.frames = 146; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), Some(77), "ripe");
+        w.frames = 147; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None, "one pick in flight");
+        w.frames = 149; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), Some(77), "not ready after all: again");
+        w.msg_seq += 1; w.recent.push_back((w.msg_seq, "You pick the fruit from the plant.".into()));
+        w.frames = 160; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None, "picked");
+        w.npcs.list[0].x = 2524; w.npcs.list[0].nid = 78;
+        w.frames = 300; assert_eq!(crafter_plant_due(&w, &sh, "Lord"), None, "diagonal: not ours to slot");
     }
 
     /// in the frame between the two trade screens the crafter never answers a request (it closed every mule hand-over)

@@ -98,6 +98,9 @@ pub fn maze_resume(x: i32, z: i32) -> Option<(&'static str, i32, i32)> {
 
 #[derive(Default)]
 pub struct EventCtl {
+    /// the crafter: a strange plant on a tile beside his own is picked in a free tick of his trade cycle
+    /// (army::crafter_plant_due), never by a plan that stands him beside it while it ripens (31 s idle, 2026-12-01)
+    pub defer_plants: bool,
     /// npc index we're answering, and when we last started talking to one
     talked: Vec<(u16, Instant)>,
     /// event npcs that called our name (nid, type, when): kept 60 s until the talk is ordered and not cancelled (a desk trade opening cancelled Talc's talk and the dwarf turned angry, 2026-11-24)
@@ -320,7 +323,8 @@ impl EventCtl {
             }
         }
         if !trading {
-            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.iter().any(|(p, _)| *p == n.nid) && !others(n.nid) && plant_turn.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
+            let defer = self.defer_plants;
+            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !(defer && crate::army::plant_beside(w, n.x, n.z)) && !self.plant_not_ours.iter().any(|(p, _)| *p == n.nid) && !others(n.nid) && plant_turn.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
             if let Some(nid) = plant {
                 if self.plant_try.is_none_or(|(_, t)| t.elapsed() > Duration::from_secs(if self.plant_wait.is_some() { 2 } else { 4 })) {
                     if self.plant_try.is_none_or(|(n, _)| n != nid) { let pp = w.npcs.list.iter().find(|n| n.nid == nid).map(|n| (n.x, n.z, n.face)); self.log.push(format!("triffid event: strange plant #{nid} next to us; picking (me {:?}, plant {:?}, busy {busy}, hurt {})", w.pos(), pp, w.hurt_recently(10))); }
