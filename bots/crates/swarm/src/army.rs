@@ -1955,6 +1955,9 @@ pub fn blind_craft_frame(w: &World, ess: u32, ess_prev: u32, sh: &Arc<Mutex<Shar
         desk_trade_done(sh, n, Desk::Crafter);
         return Some(n);
     }
+    // (that tick's PLAYER_INFO can be read before its stat and inventory updates: judge a miss only a frame later, live
+    // 2026-12-01: a blind craft that had landed was called a miss, and the desk waited 12 s on the partner)
+    if w.frames <= f0 + 1 && ess <= ess_prev { return None; }
     let mut s = sh.lock();
     s.main.blind = None;
     if ess <= ess_prev {
@@ -2625,6 +2628,9 @@ mod trade_tick_tests {
         sh.lock().trade.current = Some("Gia".into());
         sh.lock().main.blind = Some((12, "Gia".into(), 1000 + gain));
         w.frames = 13;
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
+        assert!(sh.lock().main.blind.is_some(), "the next frame's updates may still be on their way");
+        w.frames = 14;
         assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
         let s = sh.lock(); assert_eq!(s.main.blind_fail, 1); assert!(s.main.blind_off.is_some()); assert!(s.main.blind.is_none());
     }
