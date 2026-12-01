@@ -53,6 +53,34 @@ pub fn keystone_due(load: &[(u16, u32)], held: &dyn Fn(u16) -> u32) -> bool {
 /// other drops worth a slot here (farm::is_loot): the dragons' hides (Crafting)
 pub fn hunt_loot(o: u16) -> bool { o == GREEN_DRAGONHIDE }
 
+/// The house whose open Duelist orders (control "orders", fleet::order_bots_for) size the hunts: the Iron Oath's keystones
+pub const HOUSE: &str = "iron-oath";
+/// An order that closed (its item landed, or the gap closed) keeps its hunt this long, and an order that reopens inside it
+/// finds the Steels still there: no flip-flop (the same dwell as fleet's order moves)
+pub const DWELL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+pub fn is_hunt(p: &Pen) -> bool { p.name == DRAGONS.name || p.name == FIRE_GIANTS.name }
+/// the hunt's Steels now: the open order's bots (never over the pen's cap), else the last order's while inside the dwell, else 0.
+/// `last`: the last open order's bots and how long ago it was seen. Pure, for the tests.
+pub fn cap_with(p: &Pen, order: Option<usize>, last: Option<(usize, std::time::Duration)>) -> usize {
+    match (order, last) {
+        (Some(n), _) => n.min(p.cap),
+        (None, Some((n, ago))) if ago < DWELL => n.min(p.cap),
+        _ => 0,
+    }
+}
+static SEEN: parking_lot::Mutex<Vec<(&'static str, usize, std::time::Instant)>> = parking_lot::Mutex::new(Vec::new());
+/// the open order's size for a hunt now (fleet orders); remembers it for the dwell
+pub fn order_cap(p: &Pen) -> usize {
+    let order = crate::fleet::order_bots_for(HOUSE, p.name);
+    let mut seen = SEEN.lock();
+    if let Some(n) = order {
+        match seen.iter_mut().find(|e| e.0 == p.name) { Some(e) => { e.1 = n; e.2 = std::time::Instant::now(); } None => seen.push((p.name, n, std::time::Instant::now())) }
+    }
+    cap_with(p, order, seen.iter().find(|e| e.0 == p.name).map(|e| (e.1, e.2.elapsed())))
+}
+/// a pen's cap in the deal: a hunt follows its order, every other pen its own cap
+pub fn cap(p: &Pen) -> usize { if is_hunt(p) { order_cap(p) } else { p.cap } }
+
 /// a pen in the Wilderness (its zone, or the surface it lies under): fed and retreating at the Edgeville bank
 pub fn wild(p: &Pen) -> bool {
     let z = if p.zone.1 >= 6400 { p.zone.1 - 6400 } else { p.zone.1 };
@@ -121,6 +149,25 @@ mod tests {
         assert_eq!(npc_attack(FIRE_GIANT).map(|a| (a.style, a.rate)), Some((Style::Melee, 5)));
         assert_ne!(crate::duel::protect_for(Style::Magic, PROTECT_MAGIC_PRAYER), 0);
         assert_eq!(crate::duel::protect_for(Style::Magic, PROTECT_MAGIC_PRAYER - 1), 0);
+    }
+
+    /// the order sizes the hunt, with a dwell after it closes (no flip-flop), and the deal follows the caps
+    #[test]
+    fn orders_size_the_hunts() {
+        use std::time::Duration as D;
+        assert_eq!(cap_with(&DRAGONS, Some(2), None), 2);
+        assert_eq!(cap_with(&DRAGONS, Some(9), None), DRAGONS.cap, "never over the pen's cap");
+        assert_eq!(cap_with(&DRAGONS, None, None), 0, "no order, none seen: closed");
+        assert_eq!(cap_with(&DRAGONS, None, Some((3, D::from_secs(600)))), 3, "closed 10 min ago: held");
+        assert_eq!(cap_with(&DRAGONS, None, Some((3, DWELL))), 0, "past the dwell: released");
+        assert_eq!(cap_with(&DRAGONS, Some(3), Some((3, D::from_secs(5000)))), 3, "reopened");
+        let names: Vec<String> = (0..12).map(|i| format!("H{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let ok = |_: &str, p: &Pen| fits(p, 62, 65, 50, 0) && farm::recruit_ok(p, 65);
+        let caps = |p: &Pen| if p.name == DRAGONS.name { 2 } else if p.name == FIRE_GIANTS.name { 0 } else { p.cap };
+        let a = farm::assign_capped(&refs, &PENS, &ok, &|_| 0, &caps);
+        assert_eq!(a.values().filter(|p| p.name == DRAGONS.name).count(), 2, "the order's 2");
+        assert_eq!(a.values().filter(|p| p.name == FIRE_GIANTS.name).count(), 0, "no order, no hunt");
     }
 
     /// keystone drops are loot in their pens, never buried and never kept on the Steel; hides are loot too

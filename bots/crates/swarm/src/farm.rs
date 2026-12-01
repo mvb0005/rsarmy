@@ -175,14 +175,16 @@ pub fn refresh(s: &Shared) {
     let stats = |n: &str| s.duel.stats.get(n).map(|v| (v.0, v.1, v.2, v.3));
     let prayer = |n: &str| s.duel.prayer.get(n).map(|e| crate::duel::base_level(e.0 as u32)).unwrap_or(1);
     let rank = |n: &str| if prayer(n) >= PROTECT_PRAYER { 0 } else if old.get(n).is_some_and(|o| o.name == GIANTS.name) { 1 } else { 2 };
-    *a = assign_ranked(&names, &PENS, &|n, p| {
+    // (a Steel on a quest holds no hunt slot: the hunt's order wants it hunting, and the quest in progress is not cut short)
+    *a = assign_capped(&names, &PENS, &|n, p| {
+        if crate::hunts::is_hunt(p) && crate::quest::role::active(n) { return false; }
         // no levels published yet (duel::tick is skipped while a trip runs, so a reload leaves every Steel stat-less): never a recruit
         // pen, which sent Steels of attack 47-63 on the long walk to the cows after each deploy (2026-11-25)
         // (one that lost its levels mid-run keeps its pen: dropping it from a gated pen shifts every later name)
         let Some((att, str_, _, hp)) = stats(n) else { return old.get(n).map_or(p.min_hp == 0 && p.max_att == 0, |o| o.name == p.name) };
         let slack = if old.get(n).is_some_and(|o| o.name == p.name) { 5 } else { 0 };
         crate::hunts::fits(p, hp, att.max(str_), prayer(n), slack) && recruit_ok(p, att.max(str_).saturating_sub(slack))
-    }, &rank);
+    }, &rank, &crate::hunts::cap);
     // combat-shift fighters (Fishers on shift) share the pens' caps and claims, dealt after the Steels so the Steels never move
     let mut shift: Vec<String> = ON.lock().keys().cloned().collect();
     shift.sort();
@@ -230,6 +232,10 @@ pub fn assign_by(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) 
 /// refresh ranks Prayer 43+ Steels 0 (they take no melee damage at the giants), current holders of the pen 1 (hysteresis: only a
 /// 43+ Steel displaces one, a lower Steel never swaps with another), the rest 2. The round-robin over the open pens keeps name order.
 pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8) -> HashMap<String, &'static Pen> {
+    assign_capped(names, pens, ok, rank, &|p| p.cap)
+}
+/// `assign_ranked` with the pens' caps given (the Oath hunts' follow their orders, hunts::cap)
+pub fn assign_capped(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8, cap: &dyn Fn(&Pen) -> usize) -> HashMap<String, &'static Pen> {
     let mut n = vec![0usize; pens.len()];
     let mut out: HashMap<String, &'static Pen> = HashMap::new();
     let mut first: Vec<&&str> = names.iter().filter(|nm| rank(nm) < 2).collect();
@@ -238,11 +244,11 @@ pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &P
     // a Protect from Melee pen (the fire giants, hunts.rs) before the giants, so the giants' 8 don't take every 43+ Steel
     let flick: Vec<usize> = (0..pens.len()).filter(|&i| pens[i].min_prayer >= PROTECT_PRAYER).chain(pens.iter().position(|p| p.name == GIANTS.name)).collect();
     for name in first {
-        if let Some(g) = flick.iter().copied().find(|&g| n[g] < pens[g].cap && ok(name, pens[g])) { n[g] += 1; out.insert(name.to_string(), pens[g]); }
+        if let Some(g) = flick.iter().copied().find(|&g| n[g] < cap(pens[g]) && ok(name, pens[g])) { n[g] += 1; out.insert(name.to_string(), pens[g]); }
     }
     for name in names {
         if out.contains_key(*name) { continue; }
-        if let Some(i) = (0..pens.len()).find(|&i| pens[i].min_hp > 0 && n[i] < pens[i].cap && ok(name, pens[i])) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
+        if let Some(i) = (0..pens.len()).find(|&i| pens[i].min_hp > 0 && n[i] < cap(pens[i]) && ok(name, pens[i])) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
     }
     let open: Vec<usize> = (0..pens.len()).filter(|&i| pens[i].min_hp == 0).collect();
     let mut at = 0;
@@ -252,7 +258,7 @@ pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &P
         let fits: Vec<usize> = open.iter().copied().filter(|&i| ok(name, pens[i])).collect();
         let fits = if fits.is_empty() { open.clone() } else { fits };
         let rot = |k: usize| open[(at + k) % open.len()];
-        let pick = (0..open.len()).map(rot).filter(|i| fits.contains(i)).find(|&i| n[i] < pens[i].cap)
+        let pick = (0..open.len()).map(rot).filter(|i| fits.contains(i)).find(|&i| n[i] < cap(pens[i]))
             .unwrap_or_else(|| (0..open.len()).map(rot).find(|i| fits.contains(i)).unwrap());
         n[pick] += 1; at = open.iter().position(|&i| i == pick).unwrap() + 1;
         out.insert(name.to_string(), pens[pick]);

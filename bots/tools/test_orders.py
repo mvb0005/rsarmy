@@ -31,7 +31,7 @@ STATES = {"swarm": state(entry("D1", "Digger", "mithril_lumbridge_swamp", [1, 1,
                          entry("D4", "Digger", "mithril_lumbridge_swamp", [1, 1, 50, 1, 1, 1]),   # under the gate: not serving
                          entry("W1", "Woodcutter", "trees_willow", [80, 1, 1, 1, 1, 1])),
           "swarm-wood": state(entry("D1", "Digger", None, [9, 9, 9, 9, 9, 9], online=False)),    # another pod's offline copy never wins
-          "swarm-rc": state(duel=[{"name": "S1", "att": 69, "pray": 60000}, {"name": "S2", "att": 40, "pray": 100}])}
+          "swarm-rc": state(duel=[{"name": "S1", "att": 69, "pray": 60000, "pen": "firegiants"}, {"name": "S2", "att": 40, "pray": 100}])}
 
 
 def rec(*reqs): return {"requests": list(reqs), "now": 1000}
@@ -55,10 +55,14 @@ class Coverage(unittest.TestCase):
         self.assertEqual((x["serving"], x["reasons"]), (0, {"no-site": 6}))
         self.assertIn("site/behaviour on branch wood-bows", x["detail"]); self.assertEqual(t["coverage"], 0)
 
-    def test_other_systems_are_not_dealt(self):
+    def test_duelists_on_a_hunt_serve_its_order(self):
         x, _ = self.one(OATH, {"type": "job", "item": "rune_scimitar", "job": "Duelist", "bots": 3, "site": "the fire giants", "skill": "attack", "level": 60})
-        self.assertEqual((x["qualified"], x["serving"], x["reasons"]), (1, 0, {"other-system": 3}))   # S1 has attack 69 (keys from GAPS)
-        self.assertEqual(x["keys_from"], "GAPS"); self.assertIn("branch oath-hunts", " ".join(x["detail"]))
+        self.assertEqual((x["qualified"], x["serving"], x["reasons"]), (1, 1, {"no-bot": 2}))   # S1 (attack 69) hunts the fire giants; S2 is too weak
+        self.assertEqual(x["keys_from"], "GAPS"); self.assertNotIn("other-system", x["reasons"])
+
+    def test_other_systems_are_not_dealt(self):
+        x, _ = self.one(CH, {"type": "job", "item": "runite_bar", "job": "Smith", "bots": 1, "site": "the furnace", "skill": "smith", "level": 85})
+        self.assertEqual(list(x["reasons"]), ["other-system"])
 
     def test_training_is_a_gap(self):
         x, _ = self.one(CH, {"type": "training", "item": "runite_ore", "skill": "mine", "level": 85, "best": 77, "bots": 1, "job": "Digger", "site_key": None})

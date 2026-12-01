@@ -64,7 +64,9 @@ impl DuelBoard {
     pub fn json(&self) -> serde_json::Value {
         let mut bots: Vec<_> = self.stats.iter().map(|(k, v)| serde_json::json!({"name": k, "att": v.0, "str": v.1, "def": v.2, "hp": v.3, "xp": v.4,
             "hp_now": self.hp_now.get(k).copied().unwrap_or(v.3), "gained": v.4.saturating_sub(self.base.get(k).copied().unwrap_or(v.4)),
-            "pray": self.prayer.get(k).map(|p| p.0).unwrap_or(0), "pray_gained": self.prayer.get(k).map(|p| p.0.saturating_sub(p.1)).unwrap_or(0)})).collect();
+            "pray": self.prayer.get(k).map(|p| p.0).unwrap_or(0), "pray_gained": self.prayer.get(k).map(|p| p.0.saturating_sub(p.1)).unwrap_or(0),
+            // the pen it is dealt (a hunt's name serves its order: bots/tools/orders.py), and whether it is on a quest instead
+            "pen": crate::farm::pen_of(k).map(|p| p.name), "quest": crate::quest::role::active(k)})).collect();
         bots.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
         // fleet combat xp per minute, last 30 minutes (from the 10 s samples)
         let at = |t: u64| self.samples.iter().rev().find(|(ts, _)| *ts <= t).map(|s| s.1);
