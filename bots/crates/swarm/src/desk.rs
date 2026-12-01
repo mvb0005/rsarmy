@@ -100,6 +100,8 @@ pub struct DeskState {
     req: Option<(String, Instant, u64)>,
     // the owner's frames at each step of the current trade (RATE line)
     f_pick: u64, f_req: Option<u64>, f_open: Option<u64>, f_confirm: Option<u64>,
+    /// partners still waiting when this one was picked (None: adopted from an open window)
+    q_pick: Option<usize>,
     /// every main_if change the owner saw during the trade: (frames since the pick, main_if), for the RATE line
     trace: Vec<(u64, Option<u16>)>,
     peek: String,
@@ -271,7 +273,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                         let d = state(&mut s, sp);
                         d.queue.retain(|q| !is(q));
                         d.current = Some(n.clone()); d.load = load; d.before = before; d.before_inv = before_inv; d.picked = Some(Instant::now()); d.progress = d.picked;
-                        d.was_open = true; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = Some(w.frames); d.f_confirm = None;
+                        d.was_open = true; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = Some(w.frames); d.f_confirm = None; d.q_pick = None;
                         d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)]; d.msg_pick = w.msg_seq.saturating_sub(1);
                         *ctl = DeskCtl { seen: Some(Instant::now()), ..Default::default() };
                         s.event(format!("desk {}: the open window is with {n}, not {was:?}; following the window", sp.name));
@@ -306,11 +308,12 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                     for (o, c) in load.iter_mut() { if *c > 0 { *c = (*c).min(w.inv.count(*o)); } }
                     if load.iter().any(|(o, c)| *c == 0 && w.inv.count(*o) == 0) { continue; }
                 }
+                let q_pick = state(&mut s, spec).queue.len();
                 let before = counts(w, &load);
                 let before_inv = inv_totals(w);
                 let d = state(&mut s, spec);
                 d.current = Some(n); d.load = load; d.before = before; d.before_inv = before_inv; d.picked = Some(Instant::now()); d.progress = d.picked;
-                d.was_open = false; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = None; d.f_confirm = None;
+                d.was_open = false; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = None; d.f_confirm = None; d.q_pick = Some(q_pick);
                 // a request heard before this pick is not this turn's (answering it would be a second op)
                 d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)]; d.msg_pick = w.msg_seq;
                 *ctl = DeskCtl::default();
@@ -344,6 +347,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         let line = format!("RATE desk {} {owner} ↔ {partner}: {moved} items · answer {} · open {} · confirm {} · done {} · trade {}t [{}]",
             spec.name, step(d.f_req, d.f_pick), step(d.f_open, d.f_req.unwrap_or(d.f_pick)), step(d.f_confirm, d.f_open.unwrap_or(d.f_pick)),
             step(Some(f), d.f_confirm.unwrap_or(d.f_pick)), f.saturating_sub(d.f_pick), trace.join(" "));
+        append_trade(&trade_record(spec.name, owner, &partner, "ok", moved as u64, (d.f_pick, d.f_req, d.f_open, d.f_confirm), f, d.q_pick, ""));
         d.done += 1; d.moved += moved as u64; d.fails_row = 0; d.partner_fails.remove(&partner);
         d.rates.push_back((partner.clone(), moved, f.saturating_sub(d.f_pick))); if d.rates.len() > 100 { d.rates.pop_front(); }
         if any {
@@ -366,6 +370,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             let desk_fails = d.fails_row;
             let why = format!("owner held {:?} at the pick, {:?} now; last window {}; trace [{}]", d.before, now_c, d.peek,
                 d.trace.iter().map(|(f, m)| format!("{f}:{}", m.map(|m| m.to_string()).unwrap_or_else(|| "-".into()))).collect::<Vec<_>>().join(" "));
+            append_trade(&trade_record(spec.name, owner, &partner, "declined", 0, (d.f_pick, d.f_req, d.f_open, d.f_confirm), w.frames, d.q_pick, &format!("trade with {partner} closed without the load ({pf} in a row; {why})")));
             d.current = None;
             if pf >= 3 { d.partner_fails.remove(&partner); d.benched.insert(partner.clone(), Instant::now()); d.queue.retain(|n| n != &partner); }
             else if spec.flow != Flow::ToOwner || holds { d.queue.push_back(partner.clone()); }
@@ -383,6 +388,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         let holding = s.live.get(&partner).is_some_and(|l| d_holds(l, &s.desks[spec.name].load));
         let back = match spec.requeue { Requeue::Always => true, Requeue::IfHolding => holding, Requeue::Never => false };
         let d = state(&mut s, spec);
+        append_trade(&trade_record(spec.name, owner, &partner, "timeout", 0, (d.f_pick, d.f_req, d.f_open, d.f_confirm), w.frames, d.q_pick, &format!("{partner} timed out ({} s)", spec.timeout.as_secs())));
         d.current = None; if back { d.queue.push_back(partner.clone()); }
         s.event(format!("desk {}: {partner} timed out ({} s){}", spec.name, spec.timeout.as_secs(), if back { "; back in line" } else { "" }));
         drop(s);
@@ -400,7 +406,8 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         let ago = s.desks.get(spec.name).and_then(|d| d.asked.iter().find(|(k, _)| k.eq_ignore_ascii_case(&partner)).map(|(_, (t, p))| format!("asked {} ms ago pick {p}", t.elapsed().as_millis()))).unwrap_or_default();
         let pick_id = s.desks.get(spec.name).map_or(0, |d| d.pick_id);
         s.event(format!("desk {}: {partner} left the desk, turn over ({lv}; {ago}; pick_id {pick_id})", spec.name));
-        state(&mut s, spec).current = None; return false;
+        { let d = state(&mut s, spec); append_trade(&trade_record(spec.name, owner, &partner, "partner_gone", 0, (d.f_pick, d.f_req, d.f_open, d.f_confirm), w.frames, d.q_pick, &format!("{partner} left the desk, turn over ({lv})"))); d.current = None; }
+        return false;
     }
     let pid = s.live.get(&partner).and_then(|l| l.pid);
     let d = state(&mut s, spec);
@@ -501,6 +508,24 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
     true
 }
 
+/// where finished desk trades are appended, one JSON line each (`RSARMY_DESK_TRADES`)
+fn trades_path() -> String { std::env::var("RSARMY_DESK_TRADES").unwrap_or_else(|_| ".tui/desk-trades.jsonl".into()) }
+fn append_trade(v: &serde_json::Value) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(trades_path()) { let _ = writeln!(f, "{v}"); }
+}
+/// one record per finished attempt; `fr` = owner frames (f_pick, f_req, f_open, f_confirm), `now` the frame it ended.
+/// Phase ticks match the RATE line; a phase that never happened is null (`done` only on "ok").
+fn trade_record(desk: &str, operator: &str, partner: &str, outcome: &str, items: u64, fr: (u64, Option<u64>, Option<u64>, Option<u64>), now: u64, queue: Option<usize>, reason: &str) -> serde_json::Value {
+    let (pick, req, open, conf) = fr;
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|x| x.as_secs_f64()).unwrap_or(0.0);
+    let d = |x: Option<u64>, from: u64| x.map(|v| v.saturating_sub(from));
+    let done = if outcome == "ok" { Some(now.saturating_sub(conf.unwrap_or(pick))) } else { None };
+    serde_json::json!({"t": t, "desk": desk, "operator": operator, "partner": partner, "outcome": outcome, "items": items,
+        "ticks": {"answer": d(req, pick), "open": d(open, req.unwrap_or(pick)), "confirm": d(conf, open.unwrap_or(pick)), "done": done, "total": now.saturating_sub(pick)},
+        "queue": queue, "reason": reason})
+}
+
 /// status JSON for one desk (fleet status → the TUI and scripts/q)
 pub fn status(s: &Shared, spec: &DeskSpec) -> serde_json::Value {
     match s.desks.get(spec.name) {
@@ -516,6 +541,16 @@ pub fn status(s: &Shared, spec: &DeskSpec) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trade_record_schema() {
+        let ok = trade_record("d", "Own", "Par", "ok", 5, (100, Some(102), Some(104), Some(106)), 108, Some(3), "");
+        assert_eq!(ok["outcome"], "ok"); assert_eq!(ok["items"], 5); assert_eq!(ok["queue"], 3); assert_eq!(ok["reason"], "");
+        assert_eq!(ok["ticks"], serde_json::json!({"answer": 2, "open": 2, "confirm": 2, "done": 2, "total": 8}));
+        let bad = trade_record("d", "Own", "Par", "timeout", 0, (100, None, None, None), 120, None, "timed out");
+        assert_eq!(bad["ticks"], serde_json::json!({"answer": null, "open": null, "confirm": null, "done": null, "total": 20}));
+        assert!(bad["queue"].is_null() && bad["t"].as_f64().unwrap() > 0.0);
+    }
     fn spec(flow: Flow) -> DeskSpec { DeskSpec { level: 0, name: "test", flow, at: (3200, 3200), radius: 6, timeout: Duration::from_secs(12), requeue: Requeue::Always } }
     fn shared(partner_at: (i32, i32)) -> Arc<Mutex<Shared>> {
         let mut s = Shared::default();
