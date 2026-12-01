@@ -101,3 +101,14 @@ training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafte
 - 2026-12-01 cause of "train mine 77 -> 85 trainable x1, serving 0": the mining pin only took a *free* slot (`pin_site_with`), and every
   Digger band was full (adamantite 3/3, mithril 10/10, coal 35/35 of 36 Diggers at 70+), so no gap existed and nobody moved, silently.
   Fix: the pin takes the highest band over its cap (best_site `og`, rebalance cap check) and rebalance moves another worker off it.
+
+## Iteration 3: serve the Duelist orders (2026-12-01)
+- Landed: `oath-hunts` (green dragons, fire giants pens; hunts.rs) merged with main, and the Iron Oath's open Duelist orders now size the
+  hunts: `farm::refresh` deals with `hunts::cap` (the order's bots from `fleet::order_bots_for("iron-oath", pen)`, never over the pen's cap;
+  30 min dwell after an order closes, then 0). A Steel on a quest holds no hunt slot, so quests in progress are never cut. GAPS `site_key`
+  `dragons` / `firegiants` (farm pens, not fleet sites). `duel` state carries `pen` and `quest`; `orders.py` counts Duelists on the hunt.
+- Safety: Wilderness pens go through the existing gates (hp 55, Prayer 37 / 43 flicked, food 8-10, Edgeville retreat, the keystone
+  load goes to the runner as soon as it is whole). No new death policy.
+- Coverage before 6/18 = 33% (job 1/11), after (steward run 03:47Z, 1 min after deploy 84c4c243): **11/18 = 61%** (job 6/11 = 55%);
+  fire giants 3/3, dragons 2/3 (1 actionable, still walking). Deaths in the last 30 min: 2, both Troll Stronghold quest (before the deploy), none at the hunts.
+  Left: other-system 4 (Crafters 3, Smith 1), no-capability 2 (magic, craft 46).
