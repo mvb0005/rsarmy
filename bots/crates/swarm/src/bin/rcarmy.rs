@@ -1106,8 +1106,10 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     }
     // the Magic trainer the `train magic` order opens (mage.rs): the same kind of Miner, never the potter
     if s.roster.iter().any(|m| m.name == "Runelord" && m.job == Job::Crafter) {
-        let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired && m.name != "Runelord" && !swarm::toll::is_steward(&m.name) && !swarm::potter::is(&m.name) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect(); c.sort(); c };
-        let valid = |a: &str| s.roster.iter().any(|m| m.name == a && !m.retired && matches!(m.job, Job::Miner | Job::Altar)) && swarm::altar::site_of(a).is_none() && !swarm::potter::is(a);
+        let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired && m.name != "Runelord" && !swarm::toll::is_steward(&m.name) && !swarm::potter::is(&m.name) && !swarm::handover::pending(&m.name) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect(); c.sort(); c };
+        // (a trainer that never started and is held in a hand-over (a giver waiting for its receiver) is replaced: Ada Slate, 2026-12-01)
+        let valid = |a: &str| s.roster.iter().any(|m| m.name == a && !m.retired && matches!(m.job, Job::Miner | Job::Altar)) && swarm::altar::site_of(a).is_none() && !swarm::potter::is(a)
+            && (swarm::mage::started(a) || !swarm::handover::pending(a));
         let dealt = swarm::potter::deal(swarm::mage::wanted().is_some(), &swarm::mage::trainers(), &cands, &valid);
         if let Some(l) = swarm::mage::set_trainers(dealt) { s.event(l); }
     }
