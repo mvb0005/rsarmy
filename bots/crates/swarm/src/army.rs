@@ -232,6 +232,16 @@ pub struct MainStats {
     pub f_xp: Option<u64>,
     #[serde(skip)]
     pub f_open: Option<u64>,
+    /// blind craft in flight (desk_tick): (frame we sent confirm + altar click on, the partner, our xp then). The frame
+    /// loop (rcarmy.rs) lands the trade on the next frame's xp: the essence never shows, it is crafted in the tick it lands
+    #[serde(skip)]
+    pub blind: Option<(u64, String, u32)>,
+    /// blind crafts that landed and crafted in one tick / that did not (the trade died or the click was dropped)
+    pub blind_ok: u64,
+    pub blind_fail: u64,
+    /// after a failed blind craft: the safe 8-tick path until then
+    #[serde(skip)]
+    pub blind_off: Option<Instant>,
     /// per-trade ratings, newest last: (partner, essence, craft ticks, ticks to open, ticks to close, cycle ticks)
     #[serde(skip)]
     pub rates: VecDeque<(String, u32, u32, u32, u32, u32)>,
@@ -244,10 +254,15 @@ pub struct MainStats {
     pub best_at: u64,
 }
 
-const STREAK_FILE: &str = ".tui/rcarmy-best-streak.json";
+/// (the 8-tick ideal's best, 955, is in .tui/rcarmy-best-streak.json; streaks against the 7-tick ideal start over here)
+const STREAK_FILE: &str = ".tui/rcarmy-best-streak7.json";
 
-/// ideal ticks per crafter cycle: land → craft 1, craft → window open 5 (p_delay(3) + ops read the tick after), open → land 2
-pub const IDEAL_CYCLE: u32 = 8;
+/// ideal ticks per crafter cycle: land + craft in one tick (the blind altar click rides the crafter's confirm, desk_tick),
+/// craft → window open 5 (p_delay(3) + ops read the tick after), open → land 2. With the crafter read before his giver
+/// (a relog flipped the login order) the blind click can't be sent and the cycle is 8 (land → craft 1).
+pub const IDEAL_CYCLE: u32 = 7;
+/// how long a failed blind craft turns blind crafts off (the safe path costs a tick a cycle; a dead trade ~10)
+const BLIND_OFF: Duration = Duration::from_secs(600);
 
 impl MainStats {
     /// a load landed (crafter's frame `f`): rate the trade that brought it against the previous landing
@@ -259,7 +274,7 @@ impl MainStats {
             }
         }
         let line = match (self.f_land, self.f_xp, self.f_open) {
-            (Some(l), Some(x), Some(o)) if l < x && x < o && o < f => {
+            (Some(l), Some(x), Some(o)) if l <= x && x < o && o < f => {
                 let (craft, open, close, cycle) = ((x - l) as u32, (o - x) as u32, (f - o) as u32, (f - l) as u32);
                 self.rates.push_back((partner.to_string(), ess, craft, open, close, cycle));
                 if self.rates.len() > 200 { self.rates.pop_front(); }
@@ -298,7 +313,7 @@ mod streak_tests {
     #[test]
     fn longest_tick_perfect_streak() {
         let mut m = MainStats::default();
-        let cycles = [8, 8, 8, 9, 8, 8, 8, 8, 8, 10, 8];
+        let cycles = [7, 7, 7, 9, 7, 7, 7, 7, 7, 10, 7];
         for c in cycles { m.tally(c == IDEAL_CYCLE); }
         assert_eq!(m.best_streak, 5);
         assert_eq!(m.streak, 1);
@@ -605,7 +620,7 @@ impl Shared {
             let n = v.len().max(1) as f32;
             let avg = |f: fn(&(String, u32, u32, u32, u32, u32)) -> u32| v.iter().map(|x| f(x) as f32).sum::<f32>() / n;
             serde_json::json!({
-                "ideal_cycle": IDEAL_CYCLE,
+                "ideal_cycle": IDEAL_CYCLE, "blind_ok": self.main.blind_ok, "blind_fail": self.main.blind_fail,
                 "streak": self.main.streak, "best_streak": self.main.best_streak, "best_streak_at": self.main.best_at,
                 "last": r.iter().rev().take(20).map(|x| serde_json::json!({"from": x.0, "ess": x.1, "craft": x.2, "open": x.3, "close": x.4, "cycle": x.5})).collect::<Vec<_>>(),
                 "avg50": {"n": v.len(), "ess": avg(|x| x.1), "craft": avg(|x| x.2), "open": avg(|x| x.3), "close": avg(|x| x.4), "cycle": avg(|x| x.5)},
@@ -1811,7 +1826,27 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                 tc.accepted_main = true; tc.offer_acc = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.accept"); } }
             // (the trade script resets both accepts whenever an offer changes, so re-accepting every 4 s is harmless)
         }
-        Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.confirm"); } } }
+        Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) {
+            let first = !tc.accepted_confirm;
+            out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now());
+            if desk == Desk::Crafter {
+                tt(sh, "c.confirm");
+                // blind craft: the altar click in the confirm's batch. Read after the confirm that completes the trade, it
+                // sets the interaction and the craft runs in that tick's player loop: land and craft in one tick (cycle 7).
+                // Only when the giver is read before us: our blind accept from window open survived its offer (else the
+                // offer had reset it and we'd have re-accepted, offer_acc), so its confirm, sent on this same frame, is read
+                // ahead of ours. The click's closeModal would decline a trade not yet complete (trade.rs2 if_close).
+                let n = w.trade_other.count(ESSENCE);
+                let mut s = sh.lock();
+                if first && tc.accepted_main && !tc.offer_acc && give.is_empty() && !mule && w.trade_mine.slots.iter().flatten().next().is_none()
+                    && n >= 1 && w.inv.count(ESSENCE) == 0 && w.free_slots() >= n as usize && s.main.blind.is_none() && s.main.blind_off.is_none_or(|t| t.elapsed() > BLIND_OFF) {
+                    let a = site().altar;
+                    out.op_loc_here(1, a.0, a.1, a.2);
+                    s.main.blind = Some((w.frames, partner.clone(), w.xp(STAT_RUNECRAFT)));
+                    drop(s); tt(sh, "c.blindcraft");
+                }
+            }
+        } }
         _ => {
             tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None; tc.offer_acc = false; tc.other_sig = 0;
             // answer the partner's own request exactly once: a second op landing after the window opened would restart
@@ -1852,6 +1887,32 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
     }
 }
 
+
+/// Crafter's frame loop, before the essence-landing check's effects matter: settle a blind craft (desk_tick) on the first
+/// frame after it went out. xp without essence = the load landed and was crafted in one tick: land it (TT, RATE, the desk).
+/// Essence instead = the trade completed but the click was dropped: the instant craft takes it (an 8-tick cycle). Neither =
+/// the click closed a trade that wasn't complete (the giver's confirm came late): turn blind crafts off for BLIND_OFF.
+/// Returns the essence landed by a blind craft.
+pub fn blind_craft_frame(w: &World, ess: u32, ess_prev: u32, sh: &Arc<Mutex<Shared>>) -> Option<u32> {
+    let (f0, partner, xp0) = sh.lock().main.blind.clone()?;
+    if w.frames <= f0 { return None; }
+    let xp = w.xp(STAT_RUNECRAFT);
+    if xp > xp0 && ess == 0 {
+        let n = site().ess_for_xp(xp - xp0);
+        tt_land(sh, &partner);
+        { let mut s = sh.lock(); s.main.blind = None; s.main.blind_ok += 1; if let Some(line) = s.main.rate_landing(&partner, n, w.frames) { s.event(line); } }
+        desk_trade_done(sh, n, Desk::Crafter);
+        return Some(n);
+    }
+    let mut s = sh.lock();
+    s.main.blind = None;
+    if ess <= ess_prev {
+        s.main.blind_fail += 1; s.main.blind_off = Some(Instant::now());
+        let (ok, fail) = (s.main.blind_ok, s.main.blind_fail);
+        s.event(format!("BLIND craft with {partner} did not land (main_if {:?}, xp {xp0} → {xp}); the 8-tick path for {} min (ok {ok}, failed {fail})", w.main_if, BLIND_OFF.as_secs() / 60));
+    }
+    None
+}
 
 /// Called by a desk owner's session when its essence count rises (trade completed): closes the trade slot.
 pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
@@ -2448,6 +2509,63 @@ mod trade_tick_tests {
         w.trade_other = ess(27);
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
         assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT, COM_TRADECONFIRM_ACCEPT]), "accept + confirm");
+    }
+
+    /// giver read first (our blind accept survived): the confirm screen's first frame carries the confirm and the altar
+    /// click in one batch; after a re-accept on the offer (order unknown) only the confirm
+    #[test]
+    fn crafter_blind_craft_only_in_the_known_order() {
+        let sh = shared();
+        let mut tc = TradeCtl::default();
+        let mut w = World::default();
+        w.main_if = Some(IF_TRADEMAIN); w.frames = 10;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "blind accept at open");
+        w.main_if = Some(IF_TRADECONFIRM); w.trade_other = ess(27); w.frames = 11;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        let a = site().altar;
+        let mut want = out(); want.if_button(COM_TRADECONFIRM_ACCEPT); want.op_loc_here(1, a.0, a.1, a.2);
+        assert_eq!(o.buf, want.buf, "confirm + altar click");
+        assert_eq!(sh.lock().main.blind.as_ref().map(|b| b.0), Some(11));
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert!(o.buf.is_empty(), "once");
+        // order unknown: the offer reset our accept and we accepted again on it
+        sh.lock().main.blind = None;
+        let mut tc = TradeCtl::default();
+        w.main_if = Some(IF_TRADEMAIN); w.trade_other = ess(0);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        w.trade_other = ess(27);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        w.main_if = Some(IF_TRADECONFIRM);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADECONFIRM_ACCEPT]), "no click when the order is unknown");
+        assert!(sh.lock().main.blind.is_none());
+        // after a failed blind craft: off for a while
+        sh.lock().main.blind_off = Some(Instant::now());
+        let mut tc = TradeCtl::default();
+        w.main_if = Some(IF_TRADEMAIN); w.trade_other = ess(0);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        w.main_if = Some(IF_TRADECONFIRM); w.trade_other = ess(27);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADECONFIRM_ACCEPT]), "blind crafts off after a failure");
+    }
+
+    /// the frame after a blind craft: xp without essence lands the trade (rated with a 0-tick craft); nothing is a failure
+    #[test]
+    fn blind_craft_lands_on_the_xp() {
+        let sh = shared();
+        let mut w = World::default();
+        w.frames = 12;
+        sh.lock().main.blind = Some((11, "Gia".into(), 1000));
+        { let mut s = sh.lock(); s.main.f_land = Some(4); s.main.f_xp = Some(4); s.main.f_open = Some(10); }
+        let gain = 27 * site().xp10 / 10; w.stats.insert(STAT_RUNECRAFT, (1000 + gain, 99));
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), Some(27));
+        { let s = sh.lock(); assert!(s.main.blind.is_none()); assert_eq!(s.main.blind_ok, 1); assert_eq!(s.trade.current, None); assert_eq!(s.main.rates.back().map(|r| (r.2, r.5)), Some((0, 8))); }
+        sh.lock().trade.current = Some("Gia".into());
+        sh.lock().main.blind = Some((12, "Gia".into(), 1000 + gain));
+        w.frames = 13;
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
+        let s = sh.lock(); assert_eq!(s.main.blind_fail, 1); assert!(s.main.blind_off.is_some()); assert!(s.main.blind.is_none());
     }
 
     /// in the frame between the two trade screens the crafter never answers a request (it closed every mule hand-over)

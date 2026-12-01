@@ -231,6 +231,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     if let Err(e) = ss.flush().await { return format!("write error: {e}"); }
                 }
                 let ess = w.inv.count(ESSENCE);
+                // a blind craft (land + craft in one tick): settled on the frame after it went out
+                if job == Job::Crafter { army::blind_craft_frame(&w, ess, ess_prev, sh); }
                 let trading = sh.lock().trade.current.is_some();
                 if job == Job::Crafter && ess > ess_prev && trading {
                     army::tt_land(sh, name);
