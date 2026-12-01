@@ -1192,7 +1192,8 @@ fn bank_ferry_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
                 // just-in-time (swarm::dispatch, user 2026-11-17): a loaded ferry at the bank leaves only when the
                 // crafter will need its load; away from the bank it is already on its way
                 if near_bank && !crate::dispatch::may_go(name) { return vec![]; }
-                if !near_bank { crate::dispatch::on_the_way(name); }
+                // (the loaded walk is ~113 tiles; a ferry far off it, e.g. stranded by a random event, is no committed load)
+                if !near_bank && w.dist(bank.0, bank.1) <= 150 { crate::dispatch::on_the_way(name); }
                 // the whole loaded trip on one timeline, the talisman on the ruins included (webwalk ruins transports):
                 // the op goes out on the frame the walk ends, no stillness wait (user 2026-11-18)
                 if let Some(v) = travel_to(w, rt, s.crafter_spot, 10, "the altar") { return v; }
