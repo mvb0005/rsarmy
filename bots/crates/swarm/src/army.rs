@@ -242,6 +242,8 @@ pub struct MainStats {
     /// after a failed blind craft: the safe 8-tick path until then
     #[serde(skip)]
     pub blind_off: Option<Instant>,
+    #[serde(skip)]
+    pub blind_dbg: Option<Instant>,
     /// per-trade ratings, newest last: (partner, essence, craft ticks, ticks to open, ticks to close, cycle ticks)
     #[serde(skip)]
     pub rates: VecDeque<(String, u32, u32, u32, u32, u32)>,
@@ -1853,6 +1855,11 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                     out.op_loc_here(1, a.0, a.1, a.2);
                     s.main.blind = Some((w.frames, partner.clone(), w.xp(STAT_RUNECRAFT)));
                     drop(s); tt(sh, "c.blindcraft");
+                } else if first && s.main.blind_dbg.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) {
+                    s.main.blind_dbg = Some(Instant::now());
+                    let m = format!("BLIND gate closed: accepted_main {} offer_acc {} give {give:?} mule {mule} mine {:?} ess {} free {} pending {} off {:?}", tc.accepted_main, tc.offer_acc,
+                        w.trade_mine.slots.iter().flatten().collect::<Vec<_>>(), w.inv.count(ESSENCE), w.free_slots(), s.main.blind.is_some(), s.main.blind_off.map(|t| t.elapsed().as_secs()));
+                    s.event(m);
                 }
             }
         } }
