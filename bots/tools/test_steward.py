@@ -28,6 +28,15 @@ def state(bots=(), pantry=None, bars=None):
                                   "pantry": pantry or {}, "qm": {"bars": bars or {}}, "loot_runners": {}}}
 
 
+def lvl(s, name, fish, pos=None, coins=0):
+    """a fleet bot of the state with a Fishing level (fleet.bots[].levels = wc fish mine cook thieve smith), a position and coins"""
+    for b in s["fleet"]["bots"]:
+        if b["name"] == name:
+            b["levels"] = [1, fish, 1, 1, 1, 1]; b["pos"] = pos or [2586, 3418, 0]
+            if coins: b["inv"] = list(b["inv"]) + [(995, coins)]
+    return s
+
+
 def ctx(works, bots, states, now=10_000, steward="Edda Reeve"):
     facs = [{"metadata": {"name": CH}, "spec": {"title": "The Falador Charter", "steward": {"account": steward}}}]
     return {"works": works, "factions": facs, "bots": bots, "states": states, "now": now}
@@ -94,7 +103,7 @@ class Moves(unittest.TestCase):
 
     def test_the_steward_banks_what_it_receives_and_is_not_sent_it_again(self):
         ws = [work("farming", [asp(CH, "swordfish", 1900)])]
-        pan = lambda n: {"swarm": state(pantry={"owner": "Ned Smith", "cooked": {"swordfish": n}})}
+        pan = lambda n: {"swarm": lvl(state(bots=[("Edda Reeve", [])], pantry={"owner": "Ned Smith", "cooked": {"swordfish": n}}), "Edda Reeve", 70)}
         r1 = st.plan_house(CH, ctx(ws, BOTS, pan(28000), now=1000), {}, ITEMS, lv={})
         self.assertEqual([(e["from"], e["items"][0]["n"]) for e in r1["consolidate"]], [("Ned Smith", 1900)])
         # Ned's pantry fell by 1,900; the steward banked them (its pack reads 0): the book carries them, so it delivers
@@ -365,6 +374,7 @@ class Control(unittest.TestCase):
         s = state(bots=[("Ned Smith", []), ("Edda Reeve", [])])
         s["fleet"]["pantry"] = {"owner": "Ned Smith", "cooked": {"swordfish": 3_000}}
         for b in s["fleet"]["bots"]: b["pos"] = {"Ned Smith": [2586, 3418, 0], "Edda Reeve": [3093, 3491, 0]}[b["name"]]
+        lvl(s, "Edda Reeve", 70, [3093, 3491, 0], coins=100)
         r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s}), {}, ITEMS, lv={})
         self.assertEqual([(e["from"], e["bank"], e["items"][0]["n"]) for e in r["consolidate"]], [("Ned Smith", "fishing guild", 2_000)], "stock above KEEP counts")
         self.assertEqual(r["stationOwners"], ["Ned Smith"])
@@ -373,8 +383,43 @@ class Control(unittest.TestCase):
         s2 = state(bots=[("Ned Smith", []), ("Edda Reeve", [])])
         s2["fleet"]["pantry"] = {"owner": None, "cooked": {}}
         for b in s2["fleet"]["bots"]: b["pos"] = {"Ned Smith": [2652, 3282, 0], "Edda Reeve": [3093, 3491, 0]}[b["name"]]
+        lvl(s2, "Edda Reeve", 70, [3093, 3491, 0], coins=100)
         r2 = st.plan_house(CH, ctx(ws, BOTS, {"swarm": s2}, now=10_060), {"issued": [away], "nextSeq": 2, "stationOwners": ["Ned Smith"]}, ITEMS, lv={})
         self.assertEqual([e.get("bank") for e in r2["issued"] if e.get("to")], ["fishing guild"])
+
+    def test_a_gated_booth_needs_a_receiver_that_reaches_it(self):
+        """the guild booth is behind Fishing 68 and White Wolf Mountain: Edda Reeve (a Thief at Lumbridge) is no receiver. No
+        qualified house member: no entry, a note. A Fisher >= 68: it receives, and carries the goods on to the Architect"""
+        ws = [work("blast-furnace", [asp(CH, "swordfish", 5_000)])]
+        fisher = bot("Fay Fisher", CH, "Fisher")
+        def run(prev, fish, bots, now=10_000):
+            s = state(bots=[("Ned Smith", []), ("Edda Reeve", []), ("Fay Fisher", [])])
+            s["fleet"]["pantry"] = {"owner": "Ned Smith", "cooked": {"swordfish": 3_000}}
+            lvl(s, "Ned Smith", 80); lvl(s, "Edda Reeve", 40, [3226, 3222, 0]); lvl(s, "Fay Fisher", fish, [2590, 3420, 0])
+            return st.plan_house(CH, ctx(ws, bots, {"swarm": s}, now=now), prev, ITEMS, lv={})
+        r = run({}, 50, BOTS + [fisher])
+        self.assertEqual(r["consolidate"], [])
+        self.assertTrue(any("fishing guild" in n and "fish 40 < 68" in n for n in r["notes"]), r["notes"])
+        r = run({}, 70, BOTS + [fisher])
+        self.assertEqual([(e["from"], e["to"], e["bank"]) for e in r["consolidate"]], [("Ned Smith", "Fay Fisher", "fishing guild")])
+        # a REFUSED entry still in flight to Edda is dropped and re-planned to the Fisher
+        old = {**r["consolidate"][0], "to": "Edda Reeve"}
+        r2 = run({"issued": [old], "nextSeq": 2, "stationOwners": ["Ned Smith"]}, 70, BOTS + [fisher], now=10_060)
+        self.assertEqual([e["to"] for e in r2["consolidate"]], ["Fay Fisher"])
+        self.assertEqual(len(r2["dropped"]), 1)
+        # it landed: the Fisher carries the goods to the Architect
+        done = {**r["consolidate"][0]}
+        r3 = run({"issued": [done], "nextSeq": 2, "stationOwners": ["Ned Smith"]}, 70, BOTS + [fisher], now=10_600)
+        s = state(bots=[("Ned Smith", []), ("Edda Reeve", []), ("Fay Fisher", [])]); s["fleet"]["pantry"] = {"owner": "Ned Smith", "cooked": {"swordfish": 1_000}}
+        lvl(s, "Ned Smith", 80); lvl(s, "Edda Reeve", 40, [3226, 3222, 0]); lvl(s, "Fay Fisher", 70)
+        r4 = st.plan_house(CH, ctx(ws, BOTS + [fisher], {"swarm": s}, now=10_600), {"issued": [done], "nextSeq": 2, "stationOwners": ["Ned Smith"]}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["work"]) for e in r4["deliver"]], [("Fay Fisher", "blast-furnace")])
+
+    def test_a_west_bank_needs_the_boat_fares_from_the_mainland(self):
+        banks = dict(st.banks_table())
+        self.assertIn("boat fares", st.reaches("Edda Reeve", "ardougne", {"Edda Reeve": {"pos": [3226, 3222, 0], "levels": {}, "coins": 5}}, banks))
+        self.assertIsNone(st.reaches("Edda Reeve", "ardougne", {"Edda Reeve": {"pos": [3226, 3222, 0], "levels": {}, "coins": 80}}, banks))
+        self.assertIsNone(st.reaches("Edda Reeve", "edgeville", {"Edda Reeve": {"pos": [3226, 3222, 0], "levels": {}, "coins": 0}}, banks))
 
     def test_consolidation_goes_to_both_pods(self):
         rec = {"issued": [{"from": "Bo Chandl", "to": "Tuff", "items": [{"item": "big_bones", "n": 900}], "tag": "stw-iron-oath-00003",

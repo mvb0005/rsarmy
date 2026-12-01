@@ -227,6 +227,58 @@ def meeting_bank(pos, banks):
     return min(banks, key=lambda b: max(abs(b[1][0] - x), abs(b[1][1] - z)))[0]
 
 
+GUILD_BOOTH_XZ = (2585, 3419)    # chatmarket.rs GUILD_BOOTH
+GATES = {STATION_BANK: ("fish", 68)}   # a bank behind a level door: (FLEET_SKILLS key, level) the Fishing Guild's door asks
+FARES = 2 * 30 + 10             # fleet.rs 2*BOAT_FARE+10: what a bot needs to cross White Wolf Mountain
+COINS = 995
+
+
+def west_side(x): return x < 2850   # fleet.rs west_side
+
+
+def bot_facts(ctx):
+    """account -> {pos, levels: {skill: lv}, coins} from every pod's fleet bots"""
+    out = {}
+    for s in (ctx.get("states") or {}).values():
+        if not s: continue
+        for b in (s.get("fleet") or {}).get("bots") or []:
+            if not b.get("name"): continue
+            lv = {sk: b["levels"][i] for i, sk in enumerate(FLEET_SKILLS) if b.get("levels") and i < len(b["levels"])}
+            out[b["name"]] = {"pos": b.get("pos"), "levels": lv, "coins": sum(n for o, n in b.get("inv") or [] if o == COINS)}
+    return out
+
+
+def reaches(acct, bank, facts, booths):
+    """None when `acct` can reach the meeting bank `bank`, else why not. A bank behind a level door needs the level (unknown
+    reads as short); a bank west of White Wolf Mountain needs the boat fares from the mainland (unknown position: assumed
+    able, as every bank before 2026-12-01 was)."""
+    f = facts.get(acct) or {}
+    if bank in GATES:
+        sk, need = GATES[bank]
+        have = (f.get("levels") or {}).get(sk)
+        if have is None or have < need: return f"{sk} {have if have is not None else '?'} < {need} for the {bank}"
+    bx = booths.get(bank, GUILD_BOOTH_XZ if bank == STATION_BANK else None)
+    pos = f.get("pos")
+    if bx and pos and pos[1] < 6400 and west_side(bx[0]) != west_side(pos[0]) and f.get("coins", 0) < FARES:
+        return f"no boat fares ({f.get('coins', 0)} < {FARES} coins) from {pos[0]},{pos[1]} to the {bank}"
+    return None
+
+
+def pick_receiver(steward, giver, bank, house_accts, facts, booths):
+    """-> (receiver, None) or (None, reason). The steward when it reaches the bank; else the house member that does and stands
+    nearest the booth (a Fisher at the guild); a station owner never receives for its own hand-over."""
+    why = reaches(steward, bank, facts, booths)
+    if not why: return steward, None
+    bx = booths.get(bank, GUILD_BOOTH_XZ if bank == STATION_BANK else (0, 0))
+    ok = []
+    for a in house_accts:
+        if a in (steward, giver) or reaches(a, bank, facts, booths): continue
+        p = (facts.get(a) or {}).get("pos")
+        ok.append((max(abs(p[0] - bx[0]), abs(p[1] - bx[1])) if p else 10**6, a))
+    if ok: return min(ok)[1], None
+    return None, f"{steward} can't reach the {bank} ({why}) and no other house member can"
+
+
 def positions(ctx):
     """account -> [x, z, level] from every pod's state"""
     out = {}
@@ -408,6 +460,8 @@ def plan_house(house, ctx, prev, items, lv=None):
     def least(it): return MIN_MOVE["keystone"] if any(r["item"] == it and r.get("kind") == "keystone" for r in rows) else MIN_MOVE["bulk"]
     direct = {h["item"]: h for h in sorted(cand, key=lambda h: h["n"])
               if owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], least(h["item"]))}
+    banks = banks_table(); booths = dict(banks); facts = bot_facts(ctx)
+    house_accts = sorted(a for a, l in label.items() if l == house)
     live, settled, expired = settle(prev.get("issued") or [], ctx["works"], house, hold, now)
     # a consolidation still in flight from a giver that is working stock now (issued before it was, or before it took the job),
     # or of an item a direct giver now delivers itself: dropped, so the hand-over is cancelled on this run (it would hold the
@@ -416,11 +470,12 @@ def plan_house(house, ctx, prev, items, lv=None):
         it = e["items"][0]["item"]
         if e.get("to", ARCHITECT) == ARCHITECT:
             return not (it in direct and e["from"] == steward and direct[it]["account"] != steward)
+        if e.get("to", ARCHITECT) != ARCHITECT and e.get("bank") and reaches(e["to"], e["bank"], facts, booths): return False   # would be REFUSED: replan
         return (not held_as_stock(e["from"]) or set_aside(e["from"], it)) and it not in direct
     dropped = [e for e in live if not keep_live(e)]
     live = [e for e in live if keep_live(e)]
     # every consolidation meets at the giver's nearest bank (an entry issued before the field had none: it read as Edgeville)
-    banks, pos = banks_table(), positions(ctx)
+    pos = positions(ctx)
     owners = station_owners(ctx, [prev.get("stationOwners")])
     def meet(e):
         # a station owner stays at its booth and the receiver walks there
@@ -443,14 +498,20 @@ def plan_house(house, ctx, prev, items, lv=None):
     # the steward's book: what it received and hasn't passed on. It banks what it receives, and its bank isn't visible,
     # so its pack alone would read 0 and the next run would send the same stock again.
     book = dict(prev.get("book") or {})
+    # the same for a house member that received in the steward's place (a Fisher at the guild): account -> item -> n
+    rbook = {a: dict(v) for a, v in (prev.get("rbook") or {}).items()}
     # Only the steward's own entries move the book: a direct giver's delivery never passed through it.
     for e in settled:
         it = e["items"][0]
-        if e.get("to", ARCHITECT) != ARCHITECT: book[it["item"]] = book.get(it["item"], 0) + e["rise"]
+        if e.get("to", ARCHITECT) != ARCHITECT:
+            tgt = book if e["to"] == steward else rbook.setdefault(e["to"], {})
+            tgt[it["item"]] = tgt.get(it["item"], 0) + e["rise"]
         elif e["rise"] < it["n"] and e["from"] == steward: book[it["item"]] = 0          # it gave short: it had no more
+        elif e["rise"] < it["n"] and e["from"] in rbook: rbook[e["from"]][it["item"]] = 0
     for e in expired + dropped:
         it = e["items"][0]
         if e.get("to", ARCHITECT) == ARCHITECT and e["from"] == steward: book[it["item"]] = book.get(it["item"], 0) + it["n"]   # never given
+        elif e.get("to", ARCHITECT) == ARCHITECT and e["from"] in rbook: rbook[e["from"]][it["item"]] = rbook[e["from"]].get(it["item"], 0) + it["n"]
     cons_live = {(e["from"], e["items"][0]["item"]) for e in live if e.get("to", ARCHITECT) != ARCHITECT}
     issued = list(live); new = 0
     for item, need in owed.items():
@@ -487,7 +548,8 @@ def plan_house(house, ctx, prev, items, lv=None):
             continue
         # consolidation: bring the reserve (less what's in flight to the Architect) to the steward
         at_steward = max(hold.get((steward, item), 0), book.get(item, 0))
-        want = min(res, need - flight_arch.get(item, 0)) - at_steward - flight_cons.get(item, 0)
+        at_relay = {a: max(hold.get((a, item), 0), v.get(item, 0)) for a, v in rbook.items() if max(hold.get((a, item), 0), v.get(item, 0)) > 0}
+        want = min(res, need - flight_arch.get(item, 0)) - at_steward - sum(at_relay.values()) - flight_cons.get(item, 0)
         kind = "keystone" if "keystone" in kinds else ("stretch" if "stretch" in kinds else "bulk")
         # a move must be worth a trip: at least MIN_MOVE, and for bulk a twentieth of what is owed (a woodcutter's 3,000
         # shafts in its pack against 550,000 owed waits for its bank to be visible)
@@ -500,9 +562,15 @@ def plan_house(house, ctx, prev, items, lv=None):
             if g <= 0: continue
             n = min(g, want, cap_of(item))
             if n < min(least, want): small += 1; continue
-            e = entry(house, seq, h["account"], steward, item, n, None, now, h["n"], owner_pod.get(h["account"]) or h["pod"]); seq += 1; new += 1
-            # a consolidation is a hand-over (deliver.rs to_handovers): the steward's pod runs the receiving side, so it gets the entry too
-            if owner_pod.get(steward): e["rpod"] = owner_pod[steward]
+            bank = STATION_BANK if h["account"] in owners else meeting_bank(pos.get(h["account"]), banks)
+            # the receiver must reach that bank (a Thief at Lumbridge can't enter the Fishing Guild): else a house member that can
+            recv, why = (steward, None) if not bank else pick_receiver(steward, h["account"], bank, house_accts, facts, booths)
+            if not recv:
+                rec["notes"].append(f"{item}: {h['account']} meets at the {bank}: {why}; no hand-over planned")
+                continue
+            e = entry(house, seq, h["account"], recv, item, n, None, now, h["n"], owner_pod.get(h["account"]) or h["pod"]); seq += 1; new += 1
+            # a consolidation is a hand-over (deliver.rs to_handovers): the receiver's pod runs the receiving side, so it gets the entry too
+            if owner_pod.get(recv): e["rpod"] = owner_pod[recv]
             meet(e)
             rec["consolidate"].append(e); issued.append(e); want -= n
         if want > 0 and small:
@@ -523,7 +591,16 @@ def plan_house(house, ctx, prev, items, lv=None):
             e = entry(house, seq, steward, ARCHITECT, item, n, r["work"], now, delivered_total(ctx["works"], house, item), owner_pod.get(steward)); seq += 1; new += 1
             rec["deliver"].append(e); issued.append(e)
             book[item] = max(0, book.get(item, 0) - n)
+        elif at_relay and new < MAX_NEW and r:
+            # a receiver that stood in for the steward carries the goods on to the Architect itself
+            a, held = max(at_relay.items(), key=lambda kv: kv[1])
+            n = min(held, need, r["owed"], cap_of(item))
+            if n > 0:
+                e = entry(house, seq, a, ARCHITECT, item, n, r["work"], now, delivered_total(ctx["works"], house, item), owner_pod.get(a)); seq += 1; new += 1
+                rec["deliver"].append(e); issued.append(e)
+                if a in rbook: rbook[a][item] = max(0, rbook[a].get(item, 0) - n)
     rec["book"] = {k: v for k, v in book.items() if v}
+    rec["rbook"] = {a: {k: n for k, n in v.items() if n} for a, v in rbook.items() if any(v.values())}
     rec["requests"] = merge_requests(rec["requests"])
     rec["issued"] = issued
     rec["nextSeq"] = seq
