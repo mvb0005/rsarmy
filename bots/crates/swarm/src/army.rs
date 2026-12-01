@@ -239,9 +239,14 @@ pub struct MainStats {
     /// blind crafts that landed and crafted in one tick / that did not (the trade died or the click was dropped)
     pub blind_ok: u64,
     pub blind_fail: u64,
-    /// after a failed blind craft: the safe 8-tick path until then
+    /// after a failed blind craft: the safe 8-tick path for this many more cycles (blind_skip_cycles); the streak counts failures
+    /// within BLIND_STREAK_WINDOW of the previous one
     #[serde(skip)]
-    pub blind_off: Option<Instant>,
+    pub blind_skip: u32,
+    #[serde(skip)]
+    pub blind_streak: u32,
+    #[serde(skip)]
+    pub blind_fail_at: Option<Instant>,
     #[serde(skip)]
     pub blind_dbg: Option<Instant>,
     /// frame of the crafter's last strange-plant pick (his op closes an open trade window), and blind crafts it killed
@@ -271,8 +276,15 @@ const STREAK_FILE: &str = ".tui/rcarmy-best-streak7.json";
 /// craft → window open 5 (p_delay(3) + ops read the tick after), open → land 2. With the crafter read before his giver
 /// (a relog flipped the login order) the blind click can't be sent and the cycle is 8 (land → craft 1).
 pub const IDEAL_CYCLE: u32 = 7;
-/// how long a failed blind craft turns blind crafts off (the safe path costs a tick a cycle; a dead trade ~10)
-const BLIND_OFF: Duration = Duration::from_secs(600);
+/// Backoff after a failed blind craft. The safe path costs ~1 tick a cycle; a dead trade ~10 ticks, and a probe fails ~1-2 in 700
+/// (~0.2%, an expected 0.02 tick per probe), so a long ban is far dearer than the failure (10 min = ~85 cycles = ~85 ticks).
+/// Take the 8-tick path for BLIND_SKIP_BASE cycles, doubling for every further failure within BLIND_STREAK_WINDOW of the last
+/// (3, 6, 12, 24, 48, then BLIND_SKIP_MAX = the old 10 min at 7 ticks). A failure after a quiet window starts over at 3.
+const BLIND_SKIP_BASE: u32 = 3;
+const BLIND_SKIP_MAX: u32 = 85;
+const BLIND_STREAK_WINDOW: Duration = Duration::from_secs(600);
+/// cycles to skip for the `streak`th failure in a row (1 = first)
+pub fn blind_skip_cycles(streak: u32) -> u32 { BLIND_SKIP_BASE.saturating_mul(1u32 << streak.saturating_sub(1).min(8)).min(BLIND_SKIP_MAX) }
 
 impl MainStats {
     /// a load landed (crafter's frame `f`): rate the trade that brought it against the previous landing
@@ -1868,7 +1880,17 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                 // it in that tick; a re-accept needs a main-screen frame in between). (accepted_main can't say it: a think
                 // between the main screen's close and the confirm's open resets it, live 2026-12-01)
                 if first && tc.blind_at.is_some_and(|f| w.frames == f + 1) && !tc.offer_acc && give.is_empty() && !mule && w.trade_mine.slots.iter().flatten().next().is_none()
-                    && w.inv.count(ESSENCE) == 0 && w.free_slots() >= 26 && s.main.blind.is_none() && s.main.blind_off.is_none_or(|t| t.elapsed() > BLIND_OFF)
+                    && w.inv.count(ESSENCE) == 0 && w.free_slots() >= 26 && s.main.blind.is_none()
+                    && !s.main.event_pending && w.chat.is_none() && s.main.blind_skip > 0 {
+                    // every proven-safe cycle taken on the 8-tick path after a failure counts down the backoff
+                    s.main.blind_skip -= 1;
+                    if s.main.blind_dbg.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) {
+                        s.main.blind_dbg = Some(Instant::now());
+                        let m = format!("BLIND off (off after a failed blind craft): {} more 8-tick cycles (streak {}), accepted_main {} offer_acc {}", s.main.blind_skip, s.main.blind_streak, tc.accepted_main, tc.offer_acc);
+                        s.event(m);
+                    }
+                } else if first && tc.blind_at.is_some_and(|f| w.frames == f + 1) && !tc.offer_acc && give.is_empty() && !mule && w.trade_mine.slots.iter().flatten().next().is_none()
+                    && w.inv.count(ESSENCE) == 0 && w.free_slots() >= 26 && s.main.blind.is_none()
                     && !s.main.event_pending && w.chat.is_none() {
                     let a = site().altar;
                     out.op_loc_here(1, a.0, a.1, a.2);
@@ -1876,9 +1898,9 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                     drop(s); tt(sh, "c.blindcraft");
                 } else if first && s.main.blind_dbg.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) {
                     s.main.blind_dbg = Some(Instant::now());
-                    let why = if s.main.event_pending || w.chat.is_some() { "random event pending: safe 8-tick path this cycle" } else if s.main.blind_off.is_some_and(|t| t.elapsed() <= BLIND_OFF) { "off after a failed blind craft" } else if tc.blind_at.is_none_or(|f| w.frames != f + 1) { "ORDER: giver read after the crafter (no confirm on the frame after our accept)" } else { "gate" };
-                    let m = format!("BLIND off ({why}): blind_at {:?} frame {} accepted_main {} offer_acc {} give {give:?} mule {mule} mine {:?} ess {} free {} pending {} off {:?}", tc.blind_at, w.frames, tc.accepted_main, tc.offer_acc,
-                        w.trade_mine.slots.iter().flatten().collect::<Vec<_>>(), w.inv.count(ESSENCE), w.free_slots(), s.main.blind.is_some(), s.main.blind_off.map(|t| t.elapsed().as_secs()));
+                    let why = if s.main.event_pending || w.chat.is_some() { "random event pending: safe 8-tick path this cycle" } else if tc.blind_at.is_none_or(|f| w.frames != f + 1) { "ORDER: giver read after the crafter (no confirm on the frame after our accept)" } else { "gate" };
+                    let m = format!("BLIND off ({why}): blind_at {:?} frame {} accepted_main {} offer_acc {} give {give:?} mule {mule} mine {:?} ess {} free {} pending {} skip {}", tc.blind_at, w.frames, tc.accepted_main, tc.offer_acc,
+                        w.trade_mine.slots.iter().flatten().collect::<Vec<_>>(), w.inv.count(ESSENCE), w.free_slots(), s.main.blind.is_some(), s.main.blind_skip);
                     s.event(m);
                 }
             }
@@ -1994,9 +2016,12 @@ pub fn blind_craft_frame(w: &World, ess: u32, ess_prev: u32, sh: &Arc<Mutex<Shar
         let (n, ef) = (s.main.blind_event, s.main.event_op_f);
         s.event(format!("BLIND craft with {partner} lost to a random event (main_if {:?}, chat {}, event frame {ef:?}, blind frame {f0}); blind stays on (event losses {n})", w.main_if, w.chat.is_some()));
     } else if ess <= ess_prev {
-        s.main.blind_fail += 1; s.main.blind_off = Some(Instant::now());
-        let (ok, fail) = (s.main.blind_ok, s.main.blind_fail);
-        s.event(format!("BLIND craft with {partner} did not land (main_if {:?}, xp {xp0} → {xp}); the 8-tick path for {} min (ok {ok}, failed {fail})", w.main_if, BLIND_OFF.as_secs() / 60));
+        s.main.blind_fail += 1;
+        s.main.blind_streak = if s.main.blind_fail_at.is_some_and(|t| t.elapsed() <= BLIND_STREAK_WINDOW) { s.main.blind_streak + 1 } else { 1 };
+        s.main.blind_fail_at = Some(Instant::now());
+        let skip = blind_skip_cycles(s.main.blind_streak); s.main.blind_skip = skip;
+        let (ok, fail, streak) = (s.main.blind_ok, s.main.blind_fail, s.main.blind_streak);
+        s.event(format!("BLIND craft with {partner} did not land (main_if {:?}, xp {xp0} → {xp}); the 8-tick path for {skip} cycles (streak {streak}; ok {ok}, failed {fail})", w.main_if));
     }
     None
 }
@@ -2606,7 +2631,7 @@ mod trade_tick_tests {
         w.frames = 14; w.main_if = Some(6554);
         { let mut s = sh.lock(); s.main.blind = Some((11, "Gia".into(), 1000)); }
         assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
-        let s = sh.lock(); assert_eq!(s.main.blind_event, 1); assert_eq!(s.main.blind_fail, 0); assert!(s.main.blind_off.is_none());
+        let s = sh.lock(); assert_eq!(s.main.blind_event, 1); assert_eq!(s.main.blind_fail, 0); assert_eq!(s.main.blind_skip, 0);
     }
 
     #[test]
@@ -2621,7 +2646,7 @@ mod trade_tick_tests {
         w.frames = 14;
         { let mut s = sh.lock(); s.main.blind = Some((11, "Gia".into(), 1000)); s.main.plant_pick_f = Some(5); }
         assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
-        let s = sh.lock(); assert_eq!(s.main.blind_plant, 1); assert_eq!(s.main.blind_fail, 0); assert!(s.main.blind_off.is_none());
+        let s = sh.lock(); assert_eq!(s.main.blind_plant, 1); assert_eq!(s.main.blind_fail, 0); assert_eq!(s.main.blind_skip, 0);
     }
 
     /// the crafter seeing the offer after its blind accept (it was read first) accepts and confirms in one batch
@@ -2678,13 +2703,34 @@ mod trade_tick_tests {
         assert_eq!(o.buf, buttons(&[COM_TRADECONFIRM_ACCEPT]), "no click when the order is unknown");
         assert!(sh.lock().main.blind.is_none());
         // after a failed blind craft: off for a while
-        sh.lock().main.blind_off = Some(Instant::now());
+        sh.lock().main.blind_skip = 1;
         let mut tc = TradeCtl::default();
         w.main_if = Some(IF_TRADEMAIN); w.trade_other = ess(0); w.frames = 20;
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
         w.main_if = Some(IF_TRADECONFIRM); w.frames = 21;
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
         assert_eq!(o.buf, buttons(&[COM_TRADECONFIRM_ACCEPT]), "blind crafts off after a failure");
+        assert_eq!(sh.lock().main.blind_skip, 0, "the skipped cycle counted down");
+    }
+
+    #[test]
+    fn blind_backoff_doubles_to_the_old_ten_minutes() {
+        let v: Vec<u32> = (1..=8).map(blind_skip_cycles).collect();
+        assert_eq!(v, vec![3, 6, 12, 24, 48, 85, 85, 85]);
+        assert_eq!(blind_skip_cycles(0), 3);
+        assert_eq!(blind_skip_cycles(u32::MAX), 85);
+    }
+
+    #[test]
+    fn blind_failures_in_a_window_double_and_a_quiet_one_resets() {
+        let sh = shared();
+        let mut w = World::default();
+        let fail = |w: &mut World, f: u64| { sh.lock().main.blind = Some((f, "Gia".into(), 1000)); w.frames = f + 2; blind_craft_frame(w, 0, 0, &sh); };
+        fail(&mut w, 10); assert_eq!(sh.lock().main.blind_skip, 3);
+        fail(&mut w, 20); assert_eq!(sh.lock().main.blind_skip, 6);
+        fail(&mut w, 30); assert_eq!(sh.lock().main.blind_skip, 12);
+        sh.lock().main.blind_fail_at = Some(Instant::now() - BLIND_STREAK_WINDOW - Duration::from_secs(1));
+        fail(&mut w, 40); assert_eq!(sh.lock().main.blind_skip, 3, "a failure after a quiet window starts over");
     }
 
     /// the frame after a blind craft: xp without essence lands the trade (rated with a 0-tick craft); nothing is a failure
@@ -2705,7 +2751,7 @@ mod trade_tick_tests {
         assert!(sh.lock().main.blind.is_some(), "the next frame's updates may still be on their way");
         w.frames = 14;
         assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
-        let s = sh.lock(); assert_eq!(s.main.blind_fail, 1); assert!(s.main.blind_off.is_some()); assert!(s.main.blind.is_none());
+        let s = sh.lock(); assert_eq!(s.main.blind_fail, 1); assert_eq!(s.main.blind_skip, 3); assert!(s.main.blind.is_none());
     }
 
     /// the crafter's own plant beside him: picked once ripe (46 frames after first seen), retried 3 frames after a pick, never
