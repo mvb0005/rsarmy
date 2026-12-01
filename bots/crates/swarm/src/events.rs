@@ -528,7 +528,8 @@ impl EventCtl {
             self.claims.push((*nid, "called us"));
             self.log.push(format!("random event: npc {ntype} called us; talking to it (trading {trading})"));
             return Some(vec![
-                Action::OpNpcId { op: 1, nid: *nid, until: Cond::ChatOpen, timeout: 15 },
+                // the caller may be gone before we reach it (event ended, box given, another bot answered): that is done, not a FAIL (157 bots, 2026-11-30)
+                Action::OpNpcId { op: 1, nid: *nid, until: Cond::Any(vec![Cond::ChatOpen, Cond::NpcIdGone(*nid)]), timeout: 15 },
                 Action::Dialog { choices: vec![], until: Cond::All(vec![]), timeout: 20 },
             ]);
         }
