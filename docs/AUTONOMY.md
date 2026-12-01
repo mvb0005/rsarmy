@@ -84,3 +84,15 @@ both halves together, in this order:
    filters site kinds, so the wood pod deals `wc` and the others the rest.
 Re-measure with `orders.py`: coverage should reach 9/23 (39%) from wood alone. Then `charter-smithing` (runite site, mining
 training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafter): iteration 2, by what `orders.py` shows.
+
+### Iteration 1 result (2026-12-01 03:19Z, measured 8 min after deploy 368f517d)
+- Landed: wood-bows (W2) plus the order dealer (steward control "orders" → `fleet::set_orders`, `best_site` order priority,
+  `rebalance` `order_move` with a 30 min dwell; crewed wood tiers take their target from the order).
+- Live: 6 Woodcutters moved willow/oak → trees_maple (crew 6/6, the order closed); trees_magic 2/2 served; trees_yew
+  1 still `actionable` (its crew was trimmed 2 → 1 as "over target" while orders.py counts 0 serving: a qualification
+  mismatch, fletch 70). 0 LOGOUTs.
+- Of the 9 wood bots ordered at baseline, 8 are placed with no agent in the loop. The tool reports 2/18 = 11% because a
+  filled order leaves the open set. **Metric fix:** count orders closed by being served.
+- Left: other-system 10 (Duelists 6 oath-hunts, Crafters 3 rune-line, Smith 1 charter-smithing); no-bot 5 (training:
+  fletch 85, mine 85, magic 56, craft 46, craft 10). Three of those training orders gate keystones (magic longbow,
+  runite ore, water orb), so **iteration 2 = deal training orders.**
