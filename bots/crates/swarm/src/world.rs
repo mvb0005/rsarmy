@@ -416,6 +416,12 @@ impl World {
                 else if (2500..2550).contains(&x) && (4810..4860).contains(&z) { Region::BodyAltar }
                 // nature temple: arrival (2400,4835), altar (2399,4840) 3x3, exit portal (2400,4834) (runecraft.dbrow)
                 else if (2370..2430).contains(&x) && (4810..4870).contains(&z) { Region::NatureAltar }
+                // fire temple: arrival (2576,4848), altar (2584,4837) 3x3, exit portal (2574,4850); earth: arrival (2657,4830),
+                // altar (2657,4840), portal (2655,4829); water: arrival (2725,4832), altar (2715,4835), portal (2727,4832)
+                // (webwalk ruins/portal transports, locs.json). Level 0 like the others: without these they read as Surface
+                else if (2560..2600).contains(&x) && (4820..4870).contains(&z) { Region::FireAltar }
+                else if (2630..2680).contains(&x) && (4810..4860).contains(&z) { Region::EarthAltar }
+                else if (2700..2750).contains(&x) && (4810..4860).contains(&z) { Region::WaterAltar }
                 else if (3080..3140).contains(&x) && (9540..9600).contains(&z) { Region::Basement }
                 else if l == 1 && (3195..3225).contains(&x) && (3200..3230).contains(&z) { Region::CastleUpstairs }
                 else if (3050..3160).contains(&x) && (3050..3125).contains(&z) { Region::TutorialIsland }
@@ -454,7 +460,7 @@ impl World {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub enum Region { Unknown, TutorialIsland, Surface, CastleUpstairs, Basement, Mine, AirAltar, BodyAltar, NatureAltar, /** random events */ Maze, MimeStage,
+pub enum Region { Unknown, TutorialIsland, Surface, CastleUpstairs, Basement, Mine, AirAltar, BodyAltar, NatureAltar, FireAltar, EarthAltar, WaterAltar, /** random events */ Maze, MimeStage,
     /** off the map we work on: upstairs (not the Duke's floor) or an unknown cellar; recovery.rs gets us down */ Elsewhere }
 
 /// the level an amount of xp gives (the standard table: level L needs ⌊Σ_{l<L} ⌊l + 300·2^(l/7)⌋ / 4⌋ xp)

@@ -60,6 +60,20 @@ class Coverage(unittest.TestCase):
         self.assertEqual((x["qualified"], x["serving"], x["reasons"]), (1, 1, {"no-bot": 2}))   # S1 (attack 69) hunts the fire giants; S2 is too weak
         self.assertEqual(x["keys_from"], "GAPS"); self.assertNotIn("other-system", x["reasons"])
 
+    def test_altar_lines_serve_crafter_orders_and_name_the_talisman_gap(self):
+        NINTH = "ninth-altar"
+        req = {"type": "job", "item": "earthrune", "job": "Crafter", "bots": 1, "site": "the earth altar", "skill": "rc", "level": 9}
+        bots = [bot("A1", NINTH, "Altar")]
+        states = {"swarm-rc": {"altars": {"A1": {"site": "earth", "talisman": False}}}}
+        x, _ = self.one(NINTH, req, bots, states)       # on the line, whatever the talisman: the crafter is serving
+        self.assertEqual((x["serving"], x["reasons"], x["keys_from"]), (1, {}, "GAPS"))
+        fire = {**req, "item": "firerune", "level": 14, "site": "the fire altar"}
+        x, _ = self.one(NINTH, fire, [bot("M1", NINTH, "Miner")], {"swarm-rc": {}})   # no crafter, no fire talisman anywhere
+        self.assertEqual((x["serving"], x["reasons"]), (0, {"no-talisman": 1}))
+        held = bot("S9", OATH, "Duelist"); held["status"]["bank"] = {"fire_talisman": 1}
+        x, _ = self.one(NINTH, fire, [held], {"swarm-rc": {}})                          # held by a Steel: the line could start
+        self.assertEqual(x["reasons"], {"actionable": 1})
+
     def test_other_systems_are_not_dealt(self):
         x, _ = self.one(CH, {"type": "job", "item": "runite_bar", "job": "Smith", "bots": 1, "site": "the furnace", "skill": "smith", "level": 85})
         self.assertEqual(list(x["reasons"]), ["other-system"])

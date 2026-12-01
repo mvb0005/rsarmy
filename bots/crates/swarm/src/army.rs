@@ -38,7 +38,8 @@ pub enum Job { Crafter, /** a new RC account: does Rune Mysteries, then rcarmy m
     /** the knife collector (fleet.rs, user 2026-11-20): stands on the Varrock knife spawn, takes each knife, hands them to woodcutters at its desk */ Cutler,
     /** the second runecrafter (crafter2.rs, user 2026-11-26): crafts what its own ferry line (Feeder) trades it */ Crafter2,
     /** crafter 2's ferry (crafter2.rs): a new account's air talisman, its own bank → the crafter-2 desk in the altar; never Runelord's */ Feeder,
-    /** the Architect's delivery desk (architect.rs, Season 1): stands at the Edgeville bank, takes any trade, banks it, tallies it; belongs to no faction */ Architect }
+    /** the Architect's delivery desk (architect.rs, Season 1): stands at the Edgeville bank, takes any trade, banks it, tallies it; belongs to no faction */ Architect,
+    /** an altar crafter (altar.rs, the N-altar rune line): crafts its control "altars" site solo from its own bank */ Altar }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
@@ -47,7 +48,7 @@ impl Job {
     pub fn flees_attackers(self) -> bool {
         matches!(self, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Smith | Job::Cook | Job::Thief | Job::Miner | Job::BankFerry
             | Job::Courier | Job::Carrier | Job::Mule | Job::HideRunner | Job::Cutler | Job::Crafter2 | Job::Feeder
-            | Job::Runner)
+            | Job::Runner | Job::Altar)
     }
     pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler) }
 }
@@ -417,7 +418,7 @@ impl Shared {
         // Job::Buyer (and Job::Crafter2: control "crafter2") is written as "Miner": a binary from before it (a peer's older branch) would fail to parse the whole
         // roster and start over with an empty one. The control file's "buyer" re-applies it within a poll (supply.rs).
         // Job::Cutler likewise, as a Woodcutter at site "cutler" (no such site): fleet.rs think turns it back into the Cutler.
-        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer || m.job == Job::Crafter2 { m.job = Job::Miner; } if m.job == Job::Feeder { m.job = Job::Miner; m.site = Some(crate::crafter2::FEEDER_SITE.into()); } if m.job == Job::Cutler { m.job = Job::Woodcutter; m.site = Some("cutler".into()); } m }).collect();
+        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer || m.job == Job::Crafter2 || m.job == Job::Altar { m.job = Job::Miner; } if m.job == Job::Feeder { m.job = Job::Miner; m.site = Some(crate::crafter2::FEEDER_SITE.into()); } if m.job == Job::Cutler { m.job = Job::Woodcutter; m.site = Some("cutler".into()); } m }).collect();
         if let Ok(j) = serde_json::to_string_pretty(&disk) {
             let tmp = format!("{}.tmp", self.roster_path);
             if std::fs::write(&tmp, j).is_ok() { let _ = std::fs::rename(&tmp, &self.roster_path); }
@@ -628,6 +629,7 @@ impl Shared {
                       "craft_latency_ms": craft_lat,
                       "trades": trades_json },
             "split": crate::crafter2::split_json(self),
+            "altars": crate::altar::status(),
             "ess_flow": {
                 // last 30 minutes, oldest first (a minute with no activity is 0)
                 "mined": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.1).unwrap_or(0) }).collect::<Vec<_>>(),
@@ -804,6 +806,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     if m.job == Job::Architect { return vec![]; }
     // ahead of the wrong-altar exit: crafter 2 crafts air while the army's site is body
     if m.job == Job::Crafter2 { return crate::crafter2::plan(w, rt); }
+    // the altar crafters (altar.rs) work any site: ahead of the wrong-altar exit too
+    if m.job == Job::Altar { return crate::altar::plan(&m.name, w, rt); }
     if m.job == Job::Feeder { return crate::crafter2::feeder_plan(&m.name, w, rt); }
     let duke = |from_upstairs: bool| {
         let mut v = vec![];
@@ -889,7 +893,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN)
             || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(&m.name, w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
-        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer | Job::Crafter2 | Job::Feeder | Job::Architect => vec![], // planned above (duel::tick drives it in the arena)
+        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer | Job::Crafter2 | Job::Feeder | Job::Architect | Job::Altar => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
         Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler => vec![],
         Job::Runner | Job::Miner | Job::BankFerry | Job::Courier => {
@@ -1534,7 +1538,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
     let Some(main_pid) = s.live.get(&owner).and_then(|l| l.pid) else { return };
     // the crafter's free slots: 28 minus its talisman and rune stack (offer-all, then take back the surplus in the same tick)
     let chunk = desk == Desk::Bank && s.roster.iter().any(|m| m.name == name && m.job == Job::Courier);
-    let chunk_n = if s.roster.iter().any(|m| m.name == owner && matches!(m.job, Job::Crafter2 | Job::Feeder)) { crate::crafter2::CHUNK } else { COURIER_CHUNK };
+    let chunk_n = if s.roster.iter().any(|m| m.name == owner && matches!(m.job, Job::Crafter2 | Job::Feeder | Job::Altar)) { crate::altar::CHUNK } else { COURIER_CHUNK };
     let fits = if desk == Desk::Crafter { s.live.get(&owner).map(|l| 28u32.saturating_sub(l.inv.len() as u32)).unwrap_or(27) } else { u32::MAX };
     drop(s);
     let dbg = |s: &str| sh.lock().event(format!("{name}: {s} (main_if {:?} side {:?} chat {:?} mine_ess {} other_ess {})", w.main_if, w.side_if, w.chat, w.trade_mine.count(ESSENCE), w.trade_other.count(ESSENCE)));
@@ -1639,7 +1643,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 if let Some(t) = s.help_since.take() { let m = format!("{name}: crafting again after {} s; help call over", t.elapsed().as_secs() + 60); s.event(m.clone()); }
                 if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != "c.xp") { s.tt.push(("c.xp", Instant::now())); }
                 if s.main.f_xp.is_none() { s.main.f_xp = Some(w.frames); }
-                s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let d = xp - s.main.xp; let n = if std::ptr::eq(site(), &site::BODY) { (d * 2 + 7) / 15 } else { d / 5 }; /* 5 / 7.5 xp per essence */ s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
+                s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let d = xp - s.main.xp; let n = site().ess_for_xp(d); /* the site's xp per essence (site.rs xp10) */ s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
             s.main.xp = xp;
             s.main.level = w.level(STAT_RUNECRAFT);
             let quiet = s.last_xp_at.get_or_insert_with(Instant::now).elapsed();

@@ -221,6 +221,14 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
   (`{"trees_maple": 6, "trees_yew": 2, "trees_magic": 2}`, the site's own `crew` when absent); `bows` is how many strung bows
   the Bowyer keeps banked (`{"yew_longbow": 1, "magic_longbow": 1}` when absent). The planner doesn't write them yet: its
   job requests ("6 Woodcutter to the maples") are the same numbers.
+- **`"altars"`** (altar.rs, the N-altar rune line; skill rc-army "Altar crafters"): `"altars": {"<account>": "fire" | "earth" |
+  "water" | …}` in the crafter's pod (swarm-rc). Each account becomes an altar crafter (status job "Altar") working that site
+  solo from its own bank; `{}` sends them back to mining. "Altar" is in steward.py `DIRECT_JOBS`: a crafter delivers its own
+  runes to the Architect. Its status `altars` ({account: {site, working, level, talisman, want, bank_ess, runes_banked}}) is
+  what `talisman_moves` reads: a crafter whose `want` is its site's talisman is handed one, from the account whose Bot
+  status.bank shows most of it (`fire_talisman`, `earth_talisman`, `water_talisman`: toll.rs VIEW_EXTRA), as a raw
+  `handover` entry tagged `stw-tal-…` in the giver's and the crafter's pods (only those entries are replaced; hand-written
+  ones stay). It settles when the crafter reports the talisman and is re-issued under a new tag after 30 min.
 - **A raw `"handover"`** (handover.rs), for a hand-written move (the planner uses `deliver` + `to`):
   `"handover": [{"from": "<holder>", "to": "<steward>", "obj": <base obj id>, "n": N, "bank": "<bank name>", "noted": true, "tag": "<unique>"}]`
   - `obj` is the numeric base id (steel_bar 2353, mithril_ore 447, big_bones 532, swordfish 373, yew_logs 1515, maple_logs

@@ -95,7 +95,9 @@ def house_of(account, item, label, holders):
 # Architect's stand. It delivers to the Architect itself instead of consolidating to the steward. The Mule (Talc, 14.4M body
 # runes) is the one: the Altar's steward, Ned Sunstone, mines essence, so every Talc -> Ned hand-over waited 20 min for a
 # receiver in the essence mine ("not now: region Mine") and was abandoned, 16 times by 2026-11-29.
-DIRECT_JOBS = {"Mule"}
+# The altar crafters (altar.rs, Bot status.job "Altar") are direct too: each banks its own runes at its site's bank, and
+# deliver.rs withdraws them as one stack at the Edgeville booth (one bank per account) for the Architect beside it.
+DIRECT_JOBS = {"Mule", "Altar"}
 # The wood tolls (W2 wood & bows, 2026-11-28; swarm wood.rs): a Woodcutter's banked maple or magic logs and the Bowyer's strung
 # keystone bows go direct too. The maples and magic trees bank at Seers', two boats from the east; a hand-over there needs the
 # steward (Lena Reeve, a Woodcutter at Falador) on the same booth, and none had completed by 2026-11-29. A keystone is worth a
@@ -147,9 +149,9 @@ GAPS = {
     "bow_string": {"skill": "craft", "level": 10, "job": "Woodcutter", "bots": 1, "site": "the Taverley flax (the Bowyer)"},
     "dragon_bones": {"skill": "prayer", "level": 37, "job": "Duelist", "bots": 3, "site": "the green dragons in the north", "site_key": ["dragons"]},   # swarm hunts.rs DRAGONS (farm pen)
     "rune_scimitar": {"skill": "attack", "level": 60, "job": "Duelist", "bots": 3, "site": "the fire giants in the deep dungeon", "site_key": ["firegiants"]},   # swarm hunts.rs FIRE_GIANTS (farm pen)
-    "firerune": {"skill": "rc", "level": 14, "job": "Crafter", "bots": 1, "site": "the fire altar", "needs": [("fire_talisman", 1, "iron-oath")]},
-    "earthrune": {"skill": "rc", "level": 9, "job": "Crafter", "bots": 1, "site": "the earth altar", "needs": [("earth_talisman", 1, "iron-oath")]},
-    "waterrune": {"skill": "rc", "level": 5, "job": "Crafter", "bots": 1, "site": "the water altar", "needs": [("water_talisman", 1, "iron-oath")]},
+    "firerune": {"skill": "rc", "level": 14, "job": "Crafter", "bots": 1, "site": "the fire altar", "site_key": ["fire"], "needs": [("fire_talisman", 1, "iron-oath")]},
+    "earthrune": {"skill": "rc", "level": 9, "job": "Crafter", "bots": 1, "site": "the earth altar", "site_key": ["earth"], "needs": [("earth_talisman", 1, "iron-oath")]},
+    "waterrune": {"skill": "rc", "level": 5, "job": "Crafter", "bots": 1, "site": "the water altar", "site_key": ["water"], "needs": [("water_talisman", 1, "iron-oath")]},
     "lawrune": {"skill": "rc", "level": 54, "job": "Crafter", "bots": 1, "site": "the law altar", "needs": [("law_talisman", 1, "iron-oath")]},
     "cosmicrune": {"skill": "rc", "level": 27, "job": "Crafter", "bots": 1, "site": "the cosmic altar", "needs": [("cosmic_talisman", 1, "iron-oath")]},
     "chaosrune": {"skill": "rc", "level": 35, "job": "Crafter", "bots": 1, "site": "the chaos altar in the north", "needs": [("chaos_talisman", 1, "iron-oath")]},
@@ -630,6 +632,70 @@ def closed_orders(prev, rec):
     return out
 
 
+# ---------------------------------------------------------------- the altar talismans (altar.rs; REQUIREMENTS.md W1)
+# One talisman a crafter, never used up. An altar crafter reports in its pod's status `altars` {account: {site, talisman,
+# want, ...}}; one that wants its site's talisman ("a fire talisman") gets it by a raw hand-over (handover.rs) from whoever
+# banks most of it (Bot status.bank: toll.rs VIEW_EXTRA), at the giver's nearest bank. Cross-house is fine: the Steels' loot
+# is the Oath's, and the Altar asks for it (GAPS "needs"). A Steel gives between fights (rcarmy's safe point).
+ALTAR_TALISMANS = {"fire": ("fire_talisman", 1442), "earth": ("earth_talisman", 1440), "water": ("water_talisman", 1444)}
+TAL_TAG = f"{TAG}-tal-"
+TAL_SETTLE_S = 30 * 60   # handover.rs MAX_TIME is 20 min: an entry not settled by then is re-issued under a new tag
+
+
+def altar_crafters(ctx):
+    """account -> (pod, view) for every altar crafter a pod reports"""
+    out = {}
+    for pod, s in (ctx.get("states") or {}).items():
+        for a, v in ((s or {}).get("altars") or {}).items(): out[a] = (pod, v)
+    return out
+
+
+# a giver that can't trade now: handover.rs skips an entry whose side is retired (re-tried every 10 min), so an offline
+# holder of the biggest bank would be picked again at every re-issue
+TAL_AWAY = {"Offline", "Paused"}
+
+
+def altar_ready(ctx):
+    """site -> True when its talisman exists to hand over: a bank view shows one, or a crafter of the site already reports it. An
+    ordered altar line (swarm altar.rs `line_cap`) starts only then: without a talisman a crafter would only train air."""
+    held = {site for b in ctx["bots"] for k in ((b.get("status") or {}).get("bank") or {}) for site, (item, _) in ALTAR_TALISMANS.items() if k == item}
+    held |= {v.get("site") for _, v in altar_crafters(ctx).values() if v.get("talisman")}
+    return {site: site in held for site in ALTAR_TALISMANS}
+
+
+def talisman_moves(ctx, prev, now):
+    """-> (live + new raw handover entries, notes). An entry settles when its crafter reports the talisman, expires after
+    TAL_SETTLE_S. Each giver gives at most what it banks, across every live entry."""
+    crafters = altar_crafters(ctx)
+    owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
+    banks, pos = banks_table(), positions(ctx)
+    def wants(a, site):
+        c = crafters.get(a)
+        return bool(c) and c[1].get("site") == site and not c[1].get("talisman") and str(c[1].get("want") or "").endswith(f"{site} talisman")
+    live = [e for e in prev or [] if now - e["at"] < TAL_SETTLE_S and wants(e["to"], e["site"])]
+    out, notes = list(live), []
+    used = {}
+    for e in live: used[(e["from"], e["obj"])] = used.get((e["from"], e["obj"]), 0) + e["n"]
+    for a, (pod, v) in sorted(crafters.items()):
+        site = v.get("site")
+        if site not in ALTAR_TALISMANS or not wants(a, site) or any(e["to"] == a for e in live): continue
+        item, obj = ALTAR_TALISMANS[site]
+        held = sorted(((n - used.get((b["spec"]["account"], obj), 0), b["spec"]["account"]) for b in ctx["bots"]
+                       for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a
+                       and (b.get("status") or {}).get("phase") not in TAL_AWAY), reverse=True)
+        held = [h for h in held if h[0] > 0]
+        if not held:
+            notes.append(f"{a} wants a {site} talisman: no bank shows one ({item} has no holder in Bot status.bank)"); continue
+        n, giver = held[0]
+        e = {"from": giver, "to": a, "obj": obj, "n": 1, "noted": False, "tag": f"{TAL_TAG}{now}-{len(out)}", "at": now, "site": site,
+             "pod": owner_pod.get(giver), "rpod": pod}
+        b = meeting_bank(pos.get(giver), banks)
+        if b: e["bank"] = b
+        used[(giver, obj)] = used.get((giver, obj), 0) + 1
+        out.append(e)
+    return out, notes
+
+
 def entry(house, seq, frm, to, item, n, work, now, base, pod):
     """one deliver entry. `base`: the house's delivered total (to the Architect) or the giver's holding (to the steward)
     when issued, to see it land; `pod`: the giver's pod (its control file runs it)"""
@@ -718,6 +784,10 @@ def open_orders(rec):
     out = [{"house": rec["house"], "job": r["job"], "site_key": list(r["site_key"]), "bots": r["bots"], "level": r["level"], "item": r["item"]}
            for r in rec.get("requests") or []
            if r.get("type") == "job" and r.get("site_key") and r.get("job") and r.get("bots", 0) > 0]
+    # an altar line (Crafter orders, swarm altar.rs): ready only while its talisman exists (`altarReady`, from the bank views)
+    ready = rec.get("altarReady") or {}
+    for o in out:
+        if o["job"] == "Crafter": o["ready"] = any(ready.get(k) for k in o["site_key"])
     # training orders a fleet job on main can serve: the dealer PINS the house's best bot below `level` (fleet.rs pin_bot_with, wood::want);
     # `skill`/`level`/`train` are the key, `site_key` only names the crew a fletch/craft pin keeps. The rest are `no-capability`.
     for r in rec.get("requests") or []:
@@ -731,7 +801,8 @@ def control_patches(recs, current, stewards, houses):
     """pod -> the JSON to merge into its control file. `recs`: every house's record this run (only `houses` are being
     written; the others' entries already in the control files are kept as they are). `current`: pod -> control file."""
     out = {}
-    pods = set(current) | {p for r in recs.values() for p in r["reservePods"]} | {p for r in recs.values() for e in r.get("issued") or [] for p in (e.get("pod"), e.get("rpod")) if p}
+    pods = set(current) | {p for r in recs.values() for p in r["reservePods"]} | {p for r in recs.values() for e in r.get("issued") or [] for p in (e.get("pod"), e.get("rpod")) if p} \
+        | {p for h in houses for e in (recs.get(h) or {}).get("talismans") or [] for p in (e.get("pod"), e.get("rpod")) if p}
     mine_pfx = tuple(f"{TAG}-{h}-" for h in houses)
     for pod in sorted(pods):
         cur = current.get(pod) or {}
@@ -755,6 +826,12 @@ def control_patches(recs, current, stewards, houses):
         for h in houses:
             if recs.get(h): orders += open_orders(recs[h])
         out[pod] = {"deliver": keep + ours, "reserve": res, "steward": stewards, "orders": orders}
+        # the altar talisman hand-overs (talisman_moves): ours replaced, every other entry (hand-written ones) kept
+        tal = [e for h in houses for e in (recs.get(h) or {}).get("talismans") or [] if pod in (e.get("pod"), e.get("rpod"))]
+        cur_h = cur.get("handover") or []
+        if tal or any(str(e.get("tag", "")).startswith(TAL_TAG) for e in cur_h):
+            out[pod]["handover"] = [e for e in cur_h if not str(e.get("tag", "")).startswith(TAL_TAG)] + \
+                [{k: e[k] for k in ("from", "to", "obj", "n", "noted", "bank", "tag") if k in e} for e in tal]
     return out
 
 
@@ -942,6 +1019,12 @@ def plan_all(ctx, prevs=None):
         recs[h] = plan_house(h, ctx, prev, items, lv)
         recs[h]["prevReserveItems"] = {p: list(v) for p, v in (prev.get("reservePods") or {}).items()}
         recs[h]["posted"] = prev.get("posted", [])
+    # the altar talismans ride on the Altar's record (its pods' control keys, its notes)
+    if "ninth-altar" in recs:
+        r = recs["ninth-altar"]
+        r["talismans"], tn = talisman_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
+        r["altarReady"] = altar_ready(ctx)
+        r["notes"] += tn
     # an ask is a demand row on the house asked (STEWARDS.md "Inter-house asks"): it sees it in its own record
     for h, r in recs.items():
         r["asked"] = [{"by": o, **{k: q[k] for k in ("item", "n", "for")}} for o, ro in recs.items() if o != h
@@ -957,6 +1040,7 @@ def summary(r):
         out.append(f"  stock {i:14} {s['total']:>9,}  reserve {r['reserve'].get(i, 0):>8,}  keep {r['keep'].get(i, 0):>5,}  surplus {r['surplus'].get(i, 0):>9,}  top {s['holders'][:2]}")
     for e in r["consolidate"]: out.append(f"  consolidate {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e['to']} at {e.get('bank', 'edgeville')} [{e['tag']}]")
     for e in r["deliver"]: out.append(f"  deliver     {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> Architect for {e['work']} [{e['tag']}]")
+    for e in r.get("talismans") or []: out.append(f"  talisman    {e['site']:>8} {e['from']} -> {e['to']} at {e.get('bank', 'edgeville')} [{e['tag']}]")
     for e in r.get("dropped") or []: out.append(f"  cancelled   {e['items'][0]['n']:>8,} {e['items'][0]['item']} {e['from']} -> {e.get('to', ARCHITECT)} [{e['tag']}]")
     for q in r["requests"]: out.append(f"  request {json.dumps(q)}")
     for q in r.get("asked") or []: out.append(f"  asked of us {json.dumps(q)}")

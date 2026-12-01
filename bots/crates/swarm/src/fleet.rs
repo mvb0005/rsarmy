@@ -504,7 +504,9 @@ fn ore_shares(need: &HashMap<u16, u32>, stock_of_ore: &dyn Fn(u16) -> u32) -> Ha
 /// An open job order of a house (steward.py `control_patches`, control key "orders"): `bots` of the house's `job` at one of
 /// `sites` (the order's `site_key`), qualified at `level` of the site's skill.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Order { pub house: String, pub job: String, pub sites: Vec<String>, pub bots: usize, pub level: u8, pub skill: String, pub train: bool }
+pub struct Order { pub house: String, pub job: String, pub sites: Vec<String>, pub bots: usize, pub level: u8, pub skill: String, pub train: bool,
+    /// the steward says the order can be served now (an altar line: its talisman exists); absent = true
+    pub ready: bool }
 static ORDERS: Mutex<Vec<Order>> = Mutex::new(Vec::new());
 /// Parse control "orders": `[{house, job, site_key: [site names], bots, level}]`; an entry without a house, a site or bots is dropped.
 /// A training order (`"train": true`, `skill`, `level` = the target) needs no site: the dealer picks one (pin_site, wood::want).
@@ -514,7 +516,7 @@ pub fn parse_orders(v: &serde_json::Value) -> Vec<Order> {
         let (house, bots) = (o["house"].as_str()?.to_string(), o["bots"].as_u64()? as usize);
         let train = o["train"].as_bool().unwrap_or(false);
         ((train || !sites.is_empty()) && bots > 0).then(|| Order { house, job: o["job"].as_str().unwrap_or("").to_string(), sites, bots, level: o["level"].as_u64().unwrap_or(0).min(99) as u8,
-            skill: o["skill"].as_str().unwrap_or("").to_string(), train })
+            skill: o["skill"].as_str().unwrap_or("").to_string(), train, ready: o["ready"].as_bool().unwrap_or(true) })
     }).collect()).unwrap_or_default()
 }
 /// Apply control "orders" (a list replaces; `[]` releases). Returns the event line when it changed.
@@ -527,6 +529,8 @@ pub fn orders() -> Vec<Order> { ORDERS.lock().clone() }
 fn house_of<'a>(s: &'a Shared, name: &str) -> Option<&'a str> { s.kube.as_ref().and_then(|k| k.faction.get(name)).map(|f| f.as_str()) }
 /// The house's open order bots for a crewed wood tier (wood::want): the largest order naming it, if any
 pub fn order_bots_for(house: &str, site: &str) -> Option<usize> { ORDERS.lock().iter().filter(|o| !o.train && o.house == house && o.sites.iter().any(|x| x == site)).map(|o| o.bots).max() }
+/// `order_bots_for`, only the orders the steward marked ready (an altar line needs its talisman in stock: altar.rs `line_cap`)
+pub fn order_bots_ready(house: &str, site: &str) -> Option<usize> { ORDERS.lock().iter().filter(|o| !o.train && o.ready && o.house == house && o.sites.iter().any(|x| x == site)).map(|o| o.bots).max() }
 /// A training order of the house for Fletching or Crafting (the Bowyer's: wood.rs crews the yews with the best fletcher, who strings
 /// bows from scratch, Crafting 1 -> 10): the yew crew keeps one bot for it. Orders are the control key's, `orders()` for a test.
 pub fn bowyer_trains(house: &str) -> bool { bowyer_trains_with(house, &ORDERS.lock()) }
@@ -4846,8 +4850,8 @@ mod order_tests {
         s.live.insert(n.into(), Live { online: true, ..Default::default() });
         s.kube.get_or_insert_with(Default::default).faction.insert(n.into(), house.into());
     }
-    fn order(house: &str, bots: usize, level: u8, sites: &[&str]) -> Order { Order { house: house.into(), job: "Digger".into(), sites: sites.iter().map(|x| x.to_string()).collect(), bots, level, skill: "mine".into(), train: false } }
-    fn train(house: &str, skill: &str, level: u8) -> Order { Order { house: house.into(), job: String::new(), sites: vec![], bots: 1, level, skill: skill.into(), train: true } }
+    fn order(house: &str, bots: usize, level: u8, sites: &[&str]) -> Order { Order { house: house.into(), job: "Digger".into(), sites: sites.iter().map(|x| x.to_string()).collect(), bots, level, skill: "mine".into(), train: false, ready: true } }
+    fn train(house: &str, skill: &str, level: u8) -> Order { Order { house: house.into(), job: String::new(), sites: vec![], bots: 1, level, skill: skill.into(), train: true, ready: true } }
 
     #[test]
     fn the_control_key_parses_and_a_list_replaces() {

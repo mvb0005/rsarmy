@@ -115,6 +115,14 @@ pub fn talisman(o: u16) -> Option<&'static str> { TALISMANS.iter().find(|(t, _)|
 /// every player in the Wilderness and hit ~3 hp a kill, hence food like the giants; route from Edgeville bank 79 s, risk 187.
 pub const HOBGOBLINS: Pen = Pen { name: "hobgoblins", npcs: &[122], zone: (3064, 3734, 3116, 3782), camp: (3088, 3758), loot: NATURE_TALISMAN, cap: 6,
     bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "hobgoblins", under: NO_UNDER };
+/// The fire and water talisman pen (the altar line, altar.rs): bearded dark wizards (npc 172, level 20, max hit 6) at the
+/// Varrock stone circle, content m50_52 spawns x 3223-3232, z 3363-3374 (two bearded among nine young, 174, whose table
+/// has no talisman). dark_wizard.rs2: fire 2/128 and water 2/128 a kill; no other pen's npc drops either (saves
+/// 2026-11-28: 0 fire and 0 water talismans held, 172 earth). A talisman is never used up, so one drop each opens an
+/// altar. Webwalk: Varrock east bank → the circle 48 ticks, risk 0 for a 70-hp Steel. Talismans are taken on any pen and
+/// banked (loot_bank_plan); the pen's own loot is none.
+pub const DARK_WIZARDS: Pen = Pen { name: "wizards", npcs: &[172], zone: (3216, 3356, 3240, 3382), camp: (3224, 3370), loot: 0, cap: 2,
+    bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
 /// the bank a food pen's fighter retreats to and fetches its food at: Edgeville (the RC group's site bank) for the
 /// Wilderness pens (the hobgoblins, and the Oath hunts: hunts.rs), Draynor for the giants (unchanged)
 pub fn food_bank(pen: &Pen) -> ((i32, i32), (u16, i32, i32)) {
@@ -132,7 +140,7 @@ pub const RECRUIT_MAX: u8 = 20;
 /// chickens (they keep their half of the old split)
 /// (the talisman pen first: its cap is the user's ask; the giants take the next strong fighters)
 /// (the Oath hunts before both, 2026-11-28: hunts.rs; their Prayer gates keep everyone else out, and their caps are 3)
-pub const PENS: [&Pen; 8] = [&crate::hunts::FIRE_GIANTS, &crate::hunts::DRAGONS, &HOBGOBLINS, &GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
+pub const PENS: [&Pen; 9] = [&crate::hunts::FIRE_GIANTS, &crate::hunts::DRAGONS, &HOBGOBLINS, &GIANTS, &DARK_WIZARDS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
 /// a pen's dungeon (the Edgeville dungeon around the giants, the deep Wilderness dungeon around the fire giants) and the way in
 /// (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
 pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && PENS.iter().any(|p| crate::hunts::under(p, x, z))) }
@@ -1881,6 +1889,23 @@ mod tests {
         assert!(weak.values().all(|p| p.name != GIANTS.name), "under 40 hp stays out");
         assert_eq!(weak.len(), 14);
         assert!(assign_by(&refs, &PENS, &stats_ok(55, 20)).values().all(|p| p.name != GIANTS.name));
+    }
+    /// the wizards pen (fire/water talismans, altar.rs) fills after the hobgoblins and the giants: live there are ~20 Steels
+    /// over its gate (2026-11-29), so Steels 15 and 16 take it; fewer than 15 strong fighters leave it empty
+    #[test]
+    fn wizards_pen_fills_after_hobgoblins_and_giants() {
+        let _t = SERIAL.lock();
+        let names: Vec<String> = (0..30).map(|i| format!("W{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let a = assign_by(&refs, &PENS, &stats_ok(60, 60));
+        assert_eq!(a.values().filter(|p| p.name == DARK_WIZARDS.name).count(), DARK_WIZARDS.cap);
+        let before: usize = PENS.iter().take_while(|p| p.name != DARK_WIZARDS.name).map(|p| p.cap).sum();
+        assert_eq!(a[&format!("W{before:02}")].name, DARK_WIZARDS.name, "the wizards take the fighters after every gated pen before them");
+        assert!(DARK_WIZARDS.loot == 0 && DARK_WIZARDS.food == 0);
+        let few = &refs[..HOBGOBLINS.cap + GIANTS.cap];
+        let few = &few[..few.len().min(before)];
+        assert!(assign_by(few, &PENS, &stats_ok(60, 60)).values().all(|p| p.name != DARK_WIZARDS.name));
+        assert!(assign_by(&refs, &PENS, &stats_ok(30, 60)).values().all(|p| p.name != DARK_WIZARDS.name), "under 40 hp stays out");
     }
     /// Steels (Attack/Strength above the recruit ceiling) never deal into the cows or chickens, even when the better pens
     /// are full: they overflow onto goblins and warriors; recruits still take the low pens
