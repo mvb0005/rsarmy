@@ -124,8 +124,12 @@ THREAD = {"blast-furnace": "build-blast", "farming": "build-farming", "slayer": 
 
 # what it takes to make each stretch/keystone item (verified 2026-11-28 in server/content; docs/factions/WORKS.md v2)
 # skill: the gate (fleet levels: wc fish mine cook thieve smith; fletch from the Cutler bands; rc; prayer; attack)
+# site_key: the fleet site name(s) (bots/data/fleet-sites.json `sites[].name`) that serve the order on main; absent = none exists
+# there (maples/yews/magic, the runite rocks, the Duelists' pens, the altars, the furnace are on unmerged branches or other
+# systems). A machine key for the dealer (fleet.rs best_site) and bots/tools/orders.py; the prose `site` is for the board only.
 GAPS = {
-    "mithril_ore": {"skill": "mine", "level": 55, "job": "Digger", "bots": 10, "site": "the mithril rocks, the north ones too"},
+    "mithril_ore": {"skill": "mine", "level": 55, "job": "Digger", "bots": 10, "site": "the mithril rocks, the north ones too",
+                    "site_key": ["mithril_falador_underground", "mithril_lumbridge_swamp"]},
     "runite_ore": {"skill": "mine", "level": 85, "job": "Digger", "bots": 1, "site": "the runite rocks past the ditch"},
     "runite_bar": {"skill": "smith", "level": 85, "job": "Smith", "bots": 1, "site": "the furnace", "needs": [("runite_ore", 1, None)]},
     "maple_logs": {"skill": "wc", "level": 45, "job": "Woodcutter", "bots": 6, "site": "the maples"},
@@ -526,10 +530,12 @@ def gap_requests(house, item, need, lv, mine, ctx):
         return [{"type": "ask", "item": sub, "n": n * need, "to": frm, "for": item} for sub, n, frm in g["needs"] if frm != house]
     if best_lv < g["level"]:
         out.append({"type": "training", "item": item, "skill": g["skill"], "level": g["level"], "best": best_lv,
-                    "who": best[1] if best else None, "bots": g["bots"], "n": need})
+                    "who": best[1] if best else None, "bots": g["bots"], "n": need,
+                    "job": g["job"], "site_key": g.get("site_key")})
     else:
+        # (the machine fields: job = the Rust Job name, site_key = fleet site name(s) or None; the prose ones feed the board)
         out.append({"type": "job", "item": item, "job": g["job"], "bots": g["bots"], "site": g["site"], "n": need,
-                    "skill": g["skill"], "level": g["level"], "best": best_lv})
+                    "skill": g["skill"], "level": g["level"], "best": best_lv, "site_key": g.get("site_key")})
     held = {h["item"] for h in mine}
     for sub, n, frm in g.get("needs", []):
         if sub in held: continue
@@ -785,11 +791,13 @@ def stewarded(ctx):
     return [f["metadata"]["name"] for f in ctx["factions"] if (f["spec"].get("steward") or {}).get("account")]
 
 
-def plan_all(ctx):
+def plan_all(ctx, prevs=None):
+    """`prevs`: house -> the last record, for a caller that read them somewhere else (requirements.py: the live ones off the
+    ops-state PVC). The default is this machine's copy, which is the real one only inside the cluster."""
     items = items_table()
     lv = levels(ctx)
     recs = {}
-    prevs = {h: load_rec(h) for h in stewarded(ctx)}
+    prevs = {h: (prevs.get(h) or {}) if prevs is not None else load_rec(h) for h in stewarded(ctx)}
     ctx["loot_holders"] = loot_holders(ctx, [p.get("lootHolders") for p in prevs.values()])
     for h in stewarded(ctx):
         prev = prevs[h]

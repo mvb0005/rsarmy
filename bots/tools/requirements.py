@@ -12,7 +12,7 @@ approved (docs/factions/RELEASE.md), so both halves are listed.
 Inputs:
 - the Works (repo infra/k8s/army/works.yaml for the aspects, the live Work status for delivered; a live spec that differs
   from the repo is flagged "not applied");
-- the stewards' view (steward.py: Bot status.bank, packs, the pantry, loot runners; the same attribution, so a pen's loot is
+- the stewards' view (steward.py, planning from their LIVE last records off the ops-state PVC via liverec.py; a record over 30 min old warns: Bot status.bank, packs, the pantry, loot runners; the same attribution, so a pen's loot is
   the Iron Oath's) and their plan this moment (dry, nothing written), for the delivery path;
 - infra/k8s/army/requirements.yaml: owners, blockers and next steps, hand-edited;
 - builds: each feature's sub-repo branches (git -C server/<repo>), whether each is merged into `release`, and its test
@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 import steward as stw   # noqa: E402
+import liverec          # noqa: E402
 import works as wk      # noqa: E402
 
 OWNERS = os.path.join(ROOT, "infra/k8s/army/requirements.yaml")
@@ -244,9 +245,12 @@ def exit_line(spec):
 def doc(ctx=None):
     owners = load_owners()
     repo_works = wk.load()[1]
+    # the last records are the stewards' LIVE ones (ops-state PVC, liverec.py), never this host's stale copies; a saved ctx
+    # (--ctx, tests) carries its own under "records" (none: a fresh plan)
+    prevs = ctx.get("records") or {} if ctx else liverec.read_live(strict=False)[0]
     ctx = ctx or stw.read_ctx()
     items = stw.items_table()
-    plan = stw.plan_all(ctx)          # pure: reads the last records, writes nothing
+    plan = stw.plan_all(ctx, prevs)   # pure: reads the last records, writes nothing
     tolls = toll_rows(repo_works, ctx["works"], ctx, plan, owners, items)
     facts = git_facts(owners["builds"])
     src = "git"

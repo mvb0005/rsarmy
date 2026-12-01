@@ -329,6 +329,39 @@ class Requests(unittest.TestCase):
                                   {"type": "ask", "item": "bow_string", "n": 1, "to": CH, "for": "yew_longbow"}])
         self.assertEqual(reqs, [{"type": "ask", "item": "bow_string", "n": 2, "to": CH, "for": ["magic_longbow", "yew_longbow"]}])
 
+    def test_orders_carry_machine_keys_beside_the_prose(self):
+        ws = [work("blast-furnace", [asp(CH, "runite_bar", 1, "keystone")]), work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")]),
+              work("w", [asp(CH, "mithril_ore", 5, "stretch")])]
+        lv = {CH: {"smith": (85, "Zed Cooper"), "mine": (77, "Bram Miller")}}
+        r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": state()}), {}, ITEMS, lv=lv)
+        by = {q["item"]: q for q in r["requests"]}
+        job, train = by["runite_bar"], by["runite_ore"]
+        self.assertEqual((job["job"], job["skill"], job["level"], job["bots"], job["site_key"]), ("Smith", "smith", 85, 1, None))
+        self.assertEqual(job["site"], "the furnace")            # the prose stays
+        self.assertEqual((train["job"], train["skill"], train["level"], train["bots"], train["site_key"]), ("Digger", "mine", 85, 1, None))
+        self.assertEqual(train["best"], 77)
+        # a site that exists on main is named by its fleet-sites.json name
+        mith = st.gap_requests(CH, "mithril_ore", 5, {CH: {"mine": (60, "x")}}, [], {})[0]
+        self.assertEqual((mith["type"], mith["job"], mith["site_key"]), ("job", "Digger", ["mithril_falador_underground", "mithril_lumbridge_swamp"]))
+        self.assertEqual(mith["site"], "the mithril rocks, the north ones too")
+
+    def test_every_site_key_is_a_fleet_site(self):
+        import json
+        names = {x["name"] for x in json.load(open(os.path.join(st.ROOT, "bots/data/fleet-sites.json")))["sites"]}
+        for item, g in st.GAPS.items():
+            for k in g.get("site_key") or []: self.assertIn(k, names, item)
+
+    def test_plan_all_takes_the_records_it_is_given(self):
+        ws = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")])]
+        c = ctx(ws, BOTS, {"swarm": state()})
+        c["factions"] = [{"metadata": {"name": CH}, "spec": {"steward": {"account": "Cy Chandl"}}}]
+        seen = []
+        orig = st.load_rec
+        st.load_rec = lambda h: seen.append(h) or {}
+        try: st.plan_all(c, prevs={CH: {"requests": [], "landed": []}})
+        finally: st.load_rec = orig
+        self.assertEqual(seen, [])                              # the host's copy is never read when records are passed
+
     def test_a_held_keystone_asks_for_nothing(self):
         ws = [work("castle-wars", [asp(CH, "runite_ore", 1, "keystone")])]
         r = st.plan_house(CH, ctx(ws, BOTS, {"swarm": state(bots=[("Cy Chandl", [(451, 1)])])}), {}, ITEMS, lv={})

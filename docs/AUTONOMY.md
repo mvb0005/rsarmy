@@ -38,11 +38,49 @@ Where it doesn't, the measurement names the missing capability, so agent work go
   - greenwardens: Woodcutter to the maples (45) ×6, magic trees (75) ×2, yews (70) ×1; train fletch 80 -> 85 ×1
   - iron-oath: Duelist to the green dragons (37) ×3, fire giants (60) ×3
   - ninth-altar: Crafter to the fire (14) / earth (9) / water (5) altar ×1 each; train magic 0 -> 56 ×1; train craft 0 -> 46 ×1
-- Coverage: not measured yet (iteration 0 builds the tool). Expected: mostly `no-site` (maples/yews/magic on `wood-bows`,
-  dragons/giants on `oath-hunts`, altars on `rune-line`, all unmerged) and `other-system`.
+- **Measured coverage (`bots/tools/orders.py`, 2026-12-01 ~03:00Z, records 7 min old): 0 of 23 bots ordered serve their order = 0%.**
+  Why the 23 aren't served: `other-system` 10, `no-site` 9, `no-bot` 4, `actionable` **0**.
+
+  | house | order (bots; qualified) | reason |
+  |---|---|---|
+  | greenwardens | Woodcutter: maples ×6, magic trees ×2, yews ×1 (104 wc >= 75 qualified) | no-site (branch `wood-bows`: trees_maple/yew/magic) |
+  | greenwardens | train fletch 80 -> 85 ×1 | no-bot (Bowyer on `wood-bows`) |
+  | iron-oath | Duelist: green dragons ×3 (20 qualified), fire giants ×3 (19) | other-system (Steels; pens on `oath-hunts`) |
+  | ninth-altar | Crafter: fire, earth, water altar ×1 each (Runelord rc 99) | other-system (RC Crafters; altars on `rune-line`) |
+  | ninth-altar | train magic 0 -> 56 ×1, train craft 0 -> 46 ×1 | no-bot (no branch trains them) |
+  | falador-charter | Smith to the furnace (85) ×1 (1 qualified) | other-system (Smith roles, set once; tollpile on `charter-smithing`) |
+  | falador-charter | train mine 77 -> 85 ×1 | no-bot (training sites on `charter-smithing`) |
+
+  Fleet-dealt job orders on main (the only kind `best_site` could serve): 9 (all wood), all `no-site`. Nothing the dealer
+  could serve exists on main today. `mithril_ore` (Digger, sites on main) is the one order that would be `actionable`, and
+  it is not open. Order keys (`job`, `site_key`) are in the records from the next steward run; `orders.py` keys older
+  records from `steward.GAPS`. The host copies of the records are stale; `liverec.py` reads the PVC (kubectl exec on the
+  recorder pod, or the mounted files in the cluster) and refuses a record over 30 min old.
 
 ## Iterations
 - **0, measure:** the coverage tool, structured order keys, `requirements.py` reading live steward records. Record coverage here.
 - **1, deal:** `rebalance`/`best_site` serve `actionable` job and training orders for the fleet's own job kinds. Re-measure.
 - **2+, by the tool's answer:** land the `no-site` capabilities the orders point at (site/behaviour definitions from the
   W branches), then extend dealing to the other job systems. Pick the next step by what moves coverage the most.
+
+### Iteration 0 result (2026-12-01)
+Built: order keys in `gap_requests` (`job`, `site_key`), `orders.py`, `liverec.py`, `requirements.py` on the live records.
+Recommendation for **iteration 1**: coverage is 0% and **no order is `actionable`**, so a dealer hook alone moves nothing. Ship
+both halves together, in this order:
+1. Land `wood-bows` (sites `trees_maple` cap 69 min 45, `trees_yew` 36 min 60, `trees_magic` 8 min 75, plus its `wood.rs`/`fleet.rs`
+   tier changes; the data-only commit 06896443 alone is probably not enough: main's `wc_tier` knows 3 tiers and the maple crews and banking are in `wood.rs`). That turns the 9 wood orders (6+2+1) from
+   `no-site` into `actionable`: 104 qualified Woodcutters, all `greenwardens`, job kind `Woodcutter` which `best_site` already deals.
+2. The dealer hook, three places in `fleet.rs`: (a) a new `order_gaps(s, name) -> HashMap<site name, i64>` beside `ore_gaps` (~492):
+   per `site_key` site, the house's ordered bots less its bots dealt there (house from `s.kube.faction`, qualified by `skill_level`);
+   (b) `best_site` (~446): put `Reverse(gap > 0)` first in the `min_by_key` tuple, before the band (the same slot `d` uses for ore);
+   (c) `rebalance` (~690, the `workers` loop): an `order_move` beside `ore_move`, so `shifted` is true when `b` has an order gap and `c`
+   has none; it spends the same 4-move budget, and never moves a bot off a site that has its own order gap. `assign_job` (~520)
+   needs no change: it calls `best_site`, so new and re-dealt bots follow the orders too. Smith, Duelist and Crafter stay out.
+3. Channel: `steward.py apply()` -> `control_patches()` merges per-pod JSON via `scripts/swarm.sh ctl` (kubectl exec writes the pod's
+   control file); `rcarmy.rs read_control` (~975) polls it every 2 s and hands `deliver` / `reserve` / `steward` to their modules.
+   Add an `"orders"` key the same way: `control_patches` puts the house's open fleet-job orders (`job`, `skill`, `level`, `bots`,
+   `site_key`, `house`) into every pod's patch (a list replaces, so `[]` releases), and `read_control` calls a new
+   `fleet::set_orders(&v["orders"])` that stores them in a static like `toll::set_control`. Each pod's `FleetMode::deals` already
+   filters site kinds, so the wood pod deals `wc` and the others the rest.
+Re-measure with `orders.py`: coverage should reach 9/23 (39%) from wood alone. Then `charter-smithing` (runite site, mining
+training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafter): iteration 2, by what `orders.py` shows.
