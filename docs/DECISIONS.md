@@ -605,3 +605,23 @@ region Mine".
   moves from opus to sonnet. checkpoint step 6 removes worktrees at merge and ends the session. The fleet and rc-army
   skills are split into a core plus references, and old ADRs are archived to docs/decisions/.
 - Reverse: revert the commits. The old loop is in git history (triage skill, 2026-11-26).
+
+## 2026-11-29: The N-altar rune line: one generic solo crafter per altar, talismans from a new pen and the steward (branch `rune-line`, W1)
+**Context:** the Abyss Work asks the Ninth Altar for 18,000 fire, 5,000 earth and 15,000 water runes (stretch). The RC
+army was a two-way air/body switch (`site::set(bool)`), crafter2.rs a second copy (audit F14).
+**Decision:**
+- `site::ALL` holds every altar (air, body, nature, fire, earth, water) with its level, xp and rune multiplier as data; the
+  three new temples get `Region` boxes (they read as Surface). Runelord's `"rune"` flag picks a routed site by name.
+- `altar.rs` (`Job::Altar`, control `"altars": {account: site}`): one crafter, solo from its own bank (audit M1), trains on
+  air below the level or without the talisman. Crafter 2 now uses its Stats, travel helpers and the Edgeville notes desk.
+- Talismans are one a crafter and never used up. Measured in the saves (1,588 accounts): **0 fire, 0 water, 172 earth**
+  (the Steels' banks). No Steel pen's npc drops fire or water, so a `wizards` pen (bearded dark wizards, 2/128 each, cap 2)
+  was added. steward.py `talisman_moves` hands one over by a raw handover; the talismans show in Bot status.bank.
+- "Altar" is a steward direct giver, like the Mule: the steward Ned Sunstone mines essence and never received a hand-over.
+**Small calls:** banks Al Kharid (fire), Varrock east (earth), Draynor (water), the nearest by webwalk with risk 0/0/120;
+crafter_spot for the new temples is the ruins' landing tile (live: 48/42/73 ticks bank → temple, +0, on tw-slayer);
+the wizards pen is gated like the giants (hp 40, attack 25).
+**Not done:** desks and ferries for the new altars (one crafter each is enough for the stretches); Runelord's other
+`ptr::eq(&BODY)` checks are its air↔body route legs and stay. Who crafts (Quartz off crafter 2's air line, or trainees)
+is the user's call.
+**Reverse:** clear `"altars"`; revert the branch.

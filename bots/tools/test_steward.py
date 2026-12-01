@@ -296,6 +296,57 @@ class SetAside(unittest.TestCase):
         self.assertNotIn("Zed Cooper", [e["from"] for e in r3["issued"]])
 
 
+class Altar(unittest.TestCase):
+    """the N-altar line (altar.rs): a crafter's runes go direct to the Architect, and a crafter without its talisman is
+    handed one from whoever banks it"""
+    ALT = "ninth-altar"
+
+    def actx(self, view, now=10_000, fire_bank=None):
+        bots = [bot("Ada Fire", self.ALT, "Altar", "swarm-rc-0"), bot("Ned Sunstone", self.ALT, "Miner", "swarm-rc-0"),
+                bot("Sol Steel", OATH, "Duelist", "swarm-0"), bot("Ula Steel", OATH, "Duelist", "swarm-0")]
+        bots[0]["status"]["bank"] = fire_bank or {}
+        bots[2]["status"]["bank"] = {"earth_talisman": 35}
+        bots[3]["status"]["bank"] = {"earth_talisman": 46}
+        ws = [work("abyss-essence-pouches", [asp(self.ALT, "firerune", 18_000, "stretch")])]
+        rc = state(); rc["altars"] = {"Ada Fire": view}
+        sw = state(bots=[("Ula Steel", [])]); sw["fleet"]["bots"][0]["pos"] = [3253, 3420, 0]
+        return {"works": ws, "factions": [{"metadata": {"name": self.ALT}, "spec": {"steward": {"account": "Ned Sunstone"}}}],
+                "bots": bots, "states": {"swarm-rc": rc, "swarm": sw}, "now": now}
+
+    def test_an_altar_crafter_delivers_its_runes_direct(self):
+        c = self.actx({"site": "fire", "talisman": True}, fire_bank={"firerune": 2_400})
+        r = st.plan_house(self.ALT, c, {}, ITEMS, lv={})
+        self.assertEqual(r["consolidate"], [], "never to the steward in the essence mine")
+        self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Ada Fire", None, 2_400)])
+
+    def test_a_crafter_wanting_its_talisman_gets_one_from_the_biggest_bank_once(self):
+        v = {"site": "earth", "talisman": False, "want": "a earth talisman"}
+        moves, notes = st.talisman_moves(self.actx(v), [], 10_000)
+        self.assertEqual([(e["from"], e["to"], e["obj"], e["n"], e["pod"], e["rpod"], e.get("bank")) for e in moves],
+                         [("Ula Steel", "Ada Fire", 1440, 1, "swarm", "swarm-rc", "varrock east")])
+        # in flight: not issued again; settled once the crafter reports it; re-issued after TAL_SETTLE_S
+        again, _ = st.talisman_moves(self.actx(v), moves, 10_060)
+        self.assertEqual([e["tag"] for e in again], [moves[0]["tag"]])
+        done, _ = st.talisman_moves(self.actx({**v, "talisman": True, "want": None}), moves, 10_120)
+        self.assertEqual(done, [])
+        late, _ = st.talisman_moves(self.actx(v, now=10_000 + st.TAL_SETTLE_S + 1), moves, 10_000 + st.TAL_SETTLE_S + 1)
+        self.assertEqual(len(late), 1); self.assertNotEqual(late[0]["tag"], moves[0]["tag"])
+        # waiting on a level, not a talisman: nothing moves; no holder: a note
+        self.assertEqual(st.talisman_moves(self.actx({"site": "earth", "talisman": False, "want": "Runecraft 3/9"}), [], 10_000)[0], [])
+        m, n = st.talisman_moves(self.actx({"site": "fire", "talisman": False, "want": "a fire talisman"}), [], 10_000)
+        self.assertEqual(m, []); self.assertIn("no bank shows one", n[0])
+        # the biggest holder offline (retired): the next bank gives
+        c = self.actx(v); c["bots"][3]["status"]["phase"] = "Offline"
+        self.assertEqual([e["from"] for e in st.talisman_moves(c, [], 10_000)[0]], ["Sol Steel"])
+        # into both pods' handover keys, hand-written entries kept
+        rec = {"issued": [], "works": [], "reservePods": {}, "prevReserveItems": {}, "talismans": moves}
+        ps = st.control_patches({self.ALT: rec}, {"swarm": {"handover": [{"from": "Fen Steel", "to": "Quartz", "obj": 1462, "n": 1}]}},
+                                {self.ALT: "Ned Sunstone"}, [self.ALT])
+        self.assertEqual([e.get("tag") for e in ps["swarm"]["handover"]], [None, moves[0]["tag"]])
+        self.assertEqual([e["tag"] for e in ps["swarm-rc"]["handover"]], [moves[0]["tag"]])
+        self.assertNotIn("at", ps["swarm-rc"]["handover"][0])
+
+
 class Control(unittest.TestCase):
     def test_merge_keeps_other_entries_and_releases_old_reserves(self):
         rec = {"issued": [{"from": "Edda Reeve", "items": [{"item": "steel_bar", "n": 5}], "tag": "stw-falador-charter-00009", "pod": "swarm", "at": 0, "base": 0}],

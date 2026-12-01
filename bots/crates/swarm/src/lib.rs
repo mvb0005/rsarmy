@@ -1,5 +1,6 @@
 //! Swarm library: networking, a per-bot world model, a generic step executor, and the RC army orchestration.
 //! Binaries: `rsbot` (single bot / simple swarm, src/main.rs) and `rcarmy` (src/bin/rcarmy.rs).
+pub mod altar;
 pub mod army;
 pub mod chatmarket;
 pub mod claims;

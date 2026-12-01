@@ -53,6 +53,29 @@ drift).
 cycle needs Runelord read after his givers (tick-perfect skill). Deploys keep the order, since no one relogs; a full
 relog (recreate) rebuilds it, because the crafter waits for the others. A giver that relogs alone lands after him.
 
+## Altar crafters: the N-altar rune line (2026-11-28; `swarm/src/altar.rs`, branch `rune-line`, audit F14)
+One generic crafter for any altar in `site::ALL` (air, body, nature, fire, earth, water; a new altar is a `Site` row in
+site.rs plus a `Region` box in world.rs). Each works **solo from its own bank** (audit M1: talismans, not essence, are the
+limit); desks and ferries for the new altars are not built (crafter 2's line keeps its own).
+- **Start one:** `SWARM=swarm-rc scripts/swarm.sh ctl '{"altars": {"<account>": "fire"}}'`. The account becomes
+  `Job::Altar` (status job "Altar"); drop it from the map (`{"altars": {}}` empties it) to send it back to mining. Never
+  Runelord, the Mule, the Architect, a Courier, a Steel or a fleet account. A name in `altars` beats `crafter2`.
+- **Levels:** fire 14, earth 9, water 5 (runecraft.dbrow). Under the level, or without the site's talisman, it crafts **air**
+  (the Rune Mysteries talisman) and switches by itself. Runes a essence = level / multiplier + 1 (fire 35, earth 26, water 19):
+  Quartz (RC 77) makes 3 fire, 3 earth, 5 water a essence. Only Runelord (99) and Quartz (77) are over RC 5 (saves, 2026-11-28).
+- **Banks:** fire Al Kharid (51 ticks to the ruins), earth Varrock east (39), water Draynor (70, risk 120 for a 10-hp bot).
+  Runes go in the bank every trip; one load is at risk at a time. Empty bank: one courier trade of 8,100 notes at Edgeville
+  (the notes desk, shared with crafter 2), banked there.
+- **Talismans:** one a crafter, never used up. Earth: 172 in the Steels' banks. Fire and water: **none existed** (saves
+  2026-11-28); the `wizards` pen (farm.rs, 2 Steels, bearded dark wizards at the Varrock stone circle, 2/128 each) drops
+  them and the Steels bank them. Bot status.bank shows `fire_talisman`/`earth_talisman`/`water_talisman` (toll.rs VIEW_EXTRA).
+  `steward.py` (`talisman_moves`) hands one from the biggest bank to a crafter whose status `altars` says `want: "a <site>
+  talisman"`, as a raw `handover` (tag `stw-tal-…`) in both pods, at the giver's nearest bank; re-issued after 30 min.
+- **Delivery:** "Altar" is a steward DIRECT_JOBS giver: its own `deliver` entry to the Architect, no hand-over to the steward.
+- **Watch:** `ALTAR <site> (crafting <site>), Runecraft …, essence used … (n/h, k <site> a essence), bank essence …, <site>
+  runes …, wants …` every 5 min per crafter; `control: altars: <name> Miner → Some(Altar)`; `ALTAR bank empty; holding the
+  miners' desk`; `HANDOVER …` for the talisman; status `altars` in `swarm.sh state`; farm `talismans.dropped` for fire/water.
+
 ## Watch it
 - Triage first: `bots/tools/triage.py --brief 3` runs in every swarm pod (triage skill).
 - Status: `SWARM=swarm-rc scripts/swarm.sh state | python3 -c 'import json,sys; m=json.load(sys.stdin)["main"]; print(m["xph_10m"], m["trades"]["avg50"])'`.
