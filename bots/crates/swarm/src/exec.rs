@@ -132,6 +132,9 @@ pub enum Action {
     /// the modal and clears it). No log used for 4 s (a level-up box, a stray click): use the knife again. Done when no
     /// `log` is left.
     Fletch { knife: u16, log: u16, menu: u16, button: u16, timeout: u64 },
+    /// the same Make X batch started by using the held `item` on a loc (soft clay on the potter's wheel, crafting.rs2 craft_pottery_interface:
+    /// a skill_multi3 menu): pick `button`, answer the count with every `item` held, then let the weak queue run. Done when no `item` is left.
+    MakeAtLoc { id: u16, x: i32, z: i32, item: u16, menu: u16, button: u16, timeout: u64 },
     /// op1 a held item (OPHELD1: read, dig); resent every 3 s until `until`
     OpHeld { obj: u16, until: Cond, timeout: u64 },
     /// wield/wear a held item (OPHELD2), e.g. ghostspeak amulet
@@ -169,7 +172,7 @@ impl Action {
             Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::CastOnNpc { .. } => "cast_on_npc", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj", Action::UseOnObj { .. } => "use_on_obj",
             Action::Dialog { .. } => "dialog", Action::Dice { .. } => "dice", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
-            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::Fletch { .. } => "fletch", Action::OpHeld { .. } => "op_held",
+            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::Fletch { .. } => "fletch", Action::MakeAtLoc { .. } => "make_at_loc", Action::OpHeld { .. } => "op_held",
             Action::Wield { .. } => "wield", Action::Unwield { .. } => "unwield",
         }
     }
@@ -201,6 +204,7 @@ impl Action {
             Action::Cheat { cmd, .. } => format!("::{cmd}"),
             Action::UseOnHeld { obj, onto, .. } => format!("use {obj} on {onto}"),
             Action::Fletch { log, button, .. } => format!("fletch {log} ({button})"),
+            Action::MakeAtLoc { id, item, button, .. } => format!("make from {item} at loc {id} ({button})"),
             Action::OpHeld { obj, .. } => format!("op1 held {obj}"),
             Action::Wield { obj, .. } => format!("wield {obj}"),
             Action::Unwield { obj, .. } => format!("unwield {obj}"),
@@ -424,7 +428,7 @@ impl Exec {
             Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::CastOnNpc { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::UseOnObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
-            | Action::UseOnHeld { timeout, .. } | Action::Fletch { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. }
+            | Action::UseOnHeld { timeout, .. } | Action::Fletch { timeout, .. } | Action::MakeAtLoc { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. }
             | Action::Dice { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
@@ -697,6 +701,34 @@ impl Exec {
                             out.op_held_u(*knife, a, *log, b); self.st.fl_chat = w.chat_seq; self.st.last_send = Some(now); self.st.prog = Some((n as usize, now));
                         }
                         _ => return self.fail(format!("fletch {log}: no knife")),
+                    }
+                }
+                Status::Running
+            }
+            Action::MakeAtLoc { id, x, z, item, menu, button, timeout } => {
+                let n = w.inv.count(*item);
+                if n == 0 { return Status::Done; }
+                if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("make from {item} at loc {id}: timed out with {n} left")); }
+                if self.st.prog.is_none_or(|(c, _)| c != n as usize) { self.st.prog = Some((n as usize, now)); }
+                let still = self.st.prog.map(|(_, t)| now.duration_since(t)).unwrap_or_default();
+                if let Some(seq) = self.st.fl_count {
+                    if w.count_dialog_seq > seq { out.resume_count(n as i32); self.st.fl_count = None; self.st.last_send = Some(now); self.st.prog = Some((n as usize, now)); }
+                    else if since_send >= Duration::from_secs(3) { self.st.fl_count = None; }
+                    return Status::Running;
+                }
+                if w.chat == Some(*menu) && w.chat_seq > self.st.fl_chat && self.st.last_send.is_some() {
+                    out.if_button(*button); self.st.fl_chat = w.chat_seq; self.st.fl_count = Some(w.count_dialog_seq); self.st.last_send = Some(now);
+                    return Status::Running;
+                }
+                // first use, or the batch stalled (a level-up box ends it): the soft clay on the wheel again
+                if self.st.last_send.is_none() || (still >= Duration::from_secs(4) && since_send >= Duration::from_secs(4)) {
+                    match w.inv.first_slot(*item) {
+                        Some(slot) => {
+                            if w.chat.is_some_and(|c| c != *menu) { out.resume(); }
+                            let a = self.appr(*id, *x, *z); out.op_loc_u(*id, *x, *z, a, *item, slot, run);
+                            self.st.fl_chat = w.chat_seq; self.st.last_send = Some(now); self.st.prog = Some((n as usize, now));
+                        }
+                        None => return self.fail(format!("make from {item}: not in inventory")),
                     }
                 }
                 Status::Running

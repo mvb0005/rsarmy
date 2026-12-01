@@ -630,6 +630,7 @@ impl Shared {
                       "trades": trades_json },
             "split": crate::crafter2::split_json(self),
             "altars": crate::altar::status(),
+            "potters": crate::potter::status(),
             "ess_flow": {
                 // last 30 minutes, oldest first (a minute with no activity is 0)
                 "mined": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.1).unwrap_or(0) }).collect::<Vec<_>>(),
@@ -807,7 +808,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     // ahead of the wrong-altar exit: crafter 2 crafts air while the army's site is body
     if m.job == Job::Crafter2 { return crate::crafter2::plan(w, rt); }
     // the altar crafters (altar.rs) work any site: ahead of the wrong-altar exit too
-    if m.job == Job::Altar { return crate::altar::plan(&m.name, w, rt); }
+    if m.job == Job::Altar { return if crate::potter::is(&m.name) { crate::potter::plan(&m.name, w, rt) } else { crate::altar::plan(&m.name, w, rt) }; }
     if m.job == Job::Feeder { return crate::crafter2::feeder_plan(&m.name, w, rt); }
     let duke = |from_upstairs: bool| {
         let mut v = vec![];

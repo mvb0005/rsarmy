@@ -51,7 +51,7 @@ BRANCH = {"maple_logs": "wood-bows", "magic_logs": "wood-bows", "yew_longbow": "
           "runite_ore": "charter-smithing", "runite_bar": "charter-smithing"}
 # training orders: where the skill would be trained, by skill (a hint for the reader, not a reason)
 TRAIN_HINT = {"mine": "charter-smithing has the Mining 85 training sites", "fletch": "wood-bows has the Bowyer",
-              "magic": "no branch trains Magic (altar-keystones records the water-orb blockers)", "craft": "no branch trains Crafting 46"}
+              "magic": "no branch trains Magic (altar-keystones records the water-orb blockers)", "craft": "the Bowyer to 10; potter.rs (ninth-altar RC Miner at the wheel) past it"}
 # a training order no behaviour on main trains (steward.TRAINABLE says which do): the missing capability, by skill
 MISSING = {"magic": "a Magic trainer: no bot casts for xp (a spell-casting role that gets the house's best bot to Magic 56 for the water orb)",
            "craft": "a Crafting trainer past 10: the Bowyer's spinning stops at 10 (wood.rs SPIN_FLAX_AT); glassblowing at the Falador furnace "
@@ -69,7 +69,8 @@ def pinned(r, mine, table_site_mins):
     """the house bots a trainable order's pin holds now. `mine`: account -> bot_table entry (the house's bots). Mining: Digger on the
     highest ore band its level allows (the best bot below the target is the pin); Fletching/Crafting: on the yew crew."""
     if r["skill"] in ("fletch", "craft"):
-        return [a for a, b in mine.items() if b["site"] in stw.FLETCH_CREW and b["job"] == "Woodcutter"]
+        crew = [a for a, b in mine.items() if b["site"] in stw.FLETCH_CREW and b["job"] == "Woodcutter"]
+        return crew + [a for a, b in mine.items() if r["skill"] == "craft" and b.get("potter") and a not in crew]   # (+ the house's Crafting trainer)
     below = [(b["lv"].get("mine", 0), a) for a, b in mine.items() if b["lv"].get("mine", 0) < r["level"]]
     if not below: return []
     lvl, a = max(below, key=lambda x: (x[0], [-ord(c) for c in x[1]]))
@@ -112,6 +113,8 @@ def bot_table(bots, states):
                 t["lv"]["prayer"] = max(t["lv"].get("prayer", 0), stw.level_of(e.get("pray", 0)) or 0)
         for a, v in (s.get("altars") or {}).items():
             if a in out: out[a]["altar"] = v.get("site"); out[a]["altar_talisman"] = bool(v.get("talisman"))
+        for a, v in (s.get("potters") or {}).items():   # the Crafting trainer (swarm potter.rs): the potter's wheel
+            if a in out: out[a]["potter"] = v; out[a]["lv"]["craft"] = max(out[a]["lv"].get("craft", 0), v.get("level") or 0)
         m = s.get("main") or {}
         if m.get("name") in out: out[m["name"]]["lv"]["rc"] = max(out[m["name"]]["lv"].get("rc", 0), m.get("level") or 0)
         fl = (s.get("fleet") or {}).get("fletching") or {}
