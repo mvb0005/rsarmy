@@ -88,7 +88,7 @@ Where the gap comes from, in order of size:
    10k vs 16.6k): walking, banking, 12 Diggers on one rock set, poison and food trips, level-up boxes. `docs/TOOLKIT.md` noted the same
    for oak (~23k counted at the tree, ~11k measured per bot).
 4. **No job at all** (zero today): Herblore (115k at 40 theoretical), Magic (106k superheat / alch ceilings), Ranged, Prayer beyond ~270 xp/h,
-   gem cutting, Fletching/Firemaking above willow, Cooking beyond shrimps. The RC army (body runes, 153k modelled) sits at its ceiling.
+   gem cutting, Fletching/Firemaking above willow, Cooking beyond shrimps. The RC army (body runes) sits at its ceiling: 173.6k modelled (27 essence / 7 ticks; it was 153.7k from 28 essence / 8.2 ticks), measured xph10 171.2k (98.6%, 174 of 180 cycles at 7 ticks) on 2026-12-01, up from xph60 ~122k (80% of the then 8-tick ceiling 151.9k) that morning (docs/DECISIONS.md 2026-12-01).
    Law runes would add 27% (195k) but the talisman/altar pipeline is not built.
 
 Not a gap: Smithing (Smith job runs bars and small items; plates are bar-supply-limited) and melee (the model gives 17k at 40, the
