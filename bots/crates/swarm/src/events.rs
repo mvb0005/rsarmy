@@ -135,6 +135,8 @@ pub struct EventCtl {
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
     cube_last: Option<Instant>,
+    cube_since: Option<Instant>,
+    cube_diag: Option<Instant>,
     /// strange plants that answered "It's not here for you." (someone else's event)
     /// + when: kept 5 min (a plant lives ~54 s, then turns hostile), not "while in view". Dropping it the moment the plant
     /// left our npc list re-picked it the next time it showed: Ivo Steel "It's not here for you." over and over (2026-11-19)
@@ -589,7 +591,7 @@ impl EventCtl {
     /// Strange box: open it and answer, one box at a time. Returns true while we hold one (the caller then skips
     /// planning: the box can't be dropped, and it replicates while we ignore it).
     pub fn cube_tick(&mut self, w: &World, out: &mut crate::net::Out) -> bool {
-        if !w.has(OBJ_STRANGE_BOX) { return false; }
+        if !w.has(OBJ_STRANGE_BOX) { self.cube_since = None; return false; }
         if self.cube_last.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) { return true; }
         if w.main_if == Some(IF_CUBE) {
             match cube_answer(w) {
@@ -599,6 +601,12 @@ impl EventCtl {
         } else if w.chat.is_some() { out.resume(); }
         else if w.main_if.is_none() { if let Some(slot) = w.inv.first_slot(OBJ_STRANGE_BOX) { out.op_held1(OBJ_STRANGE_BOX, slot); } }
         else { out.close_modal(); }
+        // diagnostic (Flint's box stall, 2026-11-30): every ~15 s while we hold a box, say what the handler sees
+        let since = *self.cube_since.get_or_insert_with(Instant::now);
+        if self.cube_diag.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
+            self.cube_diag = Some(Instant::now());
+            self.log.push(format!("random event: strange box held {} s: main_if {:?} chat {:?} in_trade {} q {:?}", since.elapsed().as_secs(), w.main_if, w.chat, crate::army::in_trade(w), w.texts.get(&COM_CUBE_QUESTION)));
+        }
         self.cube_last = Some(Instant::now());
         true
     }
