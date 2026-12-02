@@ -3201,7 +3201,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             return None;
         }
     }
-    w.messages.clear();
+    // (the trade requests stay again: the woodcutters' and food couriers' hand-over receivers below answer only one they see here, and this clear
+    // dropped them: Fen Weaver never answered Pip Steel's 4 s requests for 20+ min, 2026-12-02)
+    w.messages.retain(|m| m.ends_with(":tradereq:"));
     if m.job == Job::Cook { cook_book(name, w, sh); }
     let mut at_desk = wants_desk(&m, w);
     // a combat-shift pilot's kit (farm::kit_tick, supply.rs Orderer::Pilot): its orders on the book, and on its shift in its pen the
