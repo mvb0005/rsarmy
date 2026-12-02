@@ -88,6 +88,11 @@ pub struct World {
     pub messages: Vec<String>,
     pub msg_seq: u64,
     pub recent: std::collections::VecDeque<(u64, String)>,
+    /// the trade requests heard ("<name>:tradereq:"): (message seq, who, when). Unlike `messages` nothing drains them: a job's think
+    /// that clears or retains `messages` (fleet::think did, twice: 74b652e4, 7253ba90) can no longer hide a request from the
+    /// hand-over receiver. Short-lived, not in the snapshot.
+    #[serde(skip)]
+    pub trade_reqs: std::collections::VecDeque<(u64, String, std::time::Instant)>,
     /// Demon Slayer: bones handed to Traiborn this session ("You give Traiborn a set of bones.", one each; reset by
     /// "Traiborn hands you a key"). His count lives in a varp we don't see, and this build's journal has the
     /// "needs N more" line commented out, so quest::demon counts the messages (a relog starts from 0: the full 25)
@@ -260,6 +265,10 @@ impl World {
                 let m = b().gjstr();
                 self.msg_seq += 1;
                 self.recent.push_back((self.msg_seq, m.clone()));
+                if let Some(who) = m.strip_suffix(":tradereq:") {
+                    self.trade_reqs.push_back((self.msg_seq, who.to_string(), std::time::Instant::now()));
+                    if self.trade_reqs.len() > 16 { self.trade_reqs.pop_front(); }
+                }
                 if self.recent.len() > 64 { self.recent.pop_front(); }
                 if m == "You give Traiborn a set of bones." { self.traiborn_given += 1; }
                 if m.starts_with("Traiborn hands you a key") { self.traiborn_given = 0; }
@@ -400,6 +409,10 @@ impl World {
     /// The npc type that most likely killed us: an event npc within 3 tiles (genie, mime, swarm...) first, else the nearest within 3.
     pub fn killer_npc(&self) -> Option<u16> {
         self.npcs.list.iter().filter(|n| self.dist(n.x, n.z) <= 3).min_by_key(|n| (!crate::events::is_event_npc(n.ntype), self.dist(n.x, n.z))).map(|n| n.ntype)
+    }
+    /// the trade requests heard in the last `within` that are newer than message `after` (none drains: see `trade_reqs`)
+    pub fn trade_reqs_since(&self, after: Option<u64>, within: std::time::Duration) -> Vec<(u64, String)> {
+        self.trade_reqs.iter().filter(|(s, _, t)| after.is_none_or(|a| *s > a) && t.elapsed() <= within).map(|(s, n, _)| (*s, n.clone())).collect()
     }
     pub fn msg_since(&self, seq: u64, needle: &str) -> bool { self.recent.iter().any(|(s, m)| *s > seq && m.contains(needle)) }
 

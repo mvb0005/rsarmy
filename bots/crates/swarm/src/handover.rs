@@ -49,6 +49,9 @@ pub const RETRY: Duration = Duration::from_secs(10 * 60);
 /// the planner's next bank (or coins for the boats) will. Ned Smith logged the same refusal 23,665 times (2026-11-28).
 pub const REFUSED_RETRY: Duration = Duration::from_secs(60 * 60);
 const DONE_PATH: &str = ".tui/handover.json";
+/// every errand's outcome, one JSON line each, on the volume (survives deploys and the log's rotation): bots/tools/logistics.py reads it
+const LOG_PATH: &str = ".tui/handover-log.jsonl";
+const LOG_MAX: u64 = 2 * 1024 * 1024;
 
 static ENTRIES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static DONE: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| {
@@ -139,6 +142,22 @@ fn entries() -> Vec<Entry> {
 /// that ate up to FOOD_LOW, or one poll that missed it, must not cancel a trade in progress)
 fn from_auto(e: &Entry) -> bool { AUTO.lock().iter().any(|a| a.made(e)) }
 
+/// One outcome line: `ev` is start | done | dropped_done (the other side finished it: a success) | dropped_parked | cancelled |
+/// abandoned | refused | lost | retired. `ok` marks the ones that count as delivered. `secs`: the errand's age. `first`: when the entry
+/// first reached this pod's control file (epoch), the latency's start for entries with no steward-side time.
+pub fn outcome_line(name: &str, e: &Entry, giver: bool, ev: &str, secs: u64, why: &str, now_epoch: u64) -> String {
+    let ok = matches!(ev, "done" | "dropped_done");
+    serde_json::json!({"t": now_epoch, "who": name, "side": if giver { "giver" } else { "receiver" }, "ev": ev, "ok": ok, "key": e.key(), "tag": e.tag,
+        "from": e.from, "to": e.to, "obj": e.obj, "n": e.n, "bank": crate::chatmarket::BANK_NAMES[e.bank], "secs": secs, "why": why.chars().take(160).collect::<String>()}).to_string()
+}
+fn log_outcome(name: &str, h: &Hand, ev: &str, why: &str) {
+    use std::io::Write;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let line = outcome_line(name, &h.e, h.giver, ev, h.since.elapsed().as_secs(), why, now);
+    if std::fs::metadata(LOG_PATH).is_ok_and(|m| m.len() > LOG_MAX) { let _ = std::fs::rename(LOG_PATH, format!("{LOG_PATH}.1")); }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) { let _ = writeln!(f, "{line}"); }
+}
+
 fn done(key: &str) -> bool { DONE.lock().contains(key) }
 fn mark_done(key: &str) {
     let mut d = DONE.lock();
@@ -185,7 +204,9 @@ pub struct Hand {
     /// coins of its 200k and three coin hand-overs were marked done unrun, 2026-11-27)
     pub checked: bool,
 }
-const WHY_EVERY: Duration = Duration::from_secs(60);
+const WHY_EVERY: Duration = Duration::from_secs(300);
+/// a heard trade request is answered while it is this fresh (the giver repeats it every 4 s)
+const REQ_FRESH: Duration = Duration::from_secs(6);
 impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "", dumped: None, why_logged: None, checked: false } } }
 
 /// what one think does
@@ -341,6 +362,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         let retired = sh.lock().roster.iter().any(|m| m.retired && m.name.eq_ignore_ascii_case(&gone));
         if retired {
             ABANDONED.lock().insert(e.wait_key(), Instant::now() + REFUSED_RETRY);
+            log_outcome(name, &Hand::new(e.clone(), giver, Instant::now()), "retired", &gone);
             sh.lock().event(format!("{name}: HANDOVER {} → {}: skipped ({gone} is retired); again in {} min", e.from, e.to, REFUSED_RETRY.as_secs() / 60));
             return false;
         }
@@ -354,7 +376,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             return false;
         }
         let line = format!("HANDOVER {} → {} {} x{} at {}: {} starts", e.from, e.to, e.obj, e.n, crate::chatmarket::BANK_NAMES[e.bank], if giver { "giver" } else { "receiver" });
-        active.insert(name.to_string(), Hand::new(e, giver, Instant::now()));
+        let hand = Hand::new(e, giver, Instant::now());
+        log_outcome(name, &hand, "start", "");
+        active.insert(name.to_string(), hand);
         drop(active);
         exec.set(vec![]);
         sh.lock().event(format!("{name}: {line}"));
@@ -364,6 +388,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     // waited out MAX_TIME for it (Tuff 5 min after Gwen Miller's "nothing to give", 2026-11-30)
     if active.get(name).is_some_and(|h| done(&h.e.key()) && !crate::army::in_trade(w)) {
         let h = active.remove(name).unwrap(); drop(active);
+        log_outcome(name, &h, "dropped_done", "");
         exec.set(vec![]);
         sh.lock().event(format!("{name}: HANDOVER {} → {} {} x{}: dropped (the other side finished it)", h.e.from, h.e.to, h.e.obj, h.e.n));
         return false;
@@ -371,6 +396,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     // the entry left the control file (or changed, a new bank): drop the errand
     if active.get(name).is_some_and(|h| !from_auto(&h.e) && !entries().contains(&h.e)) {
         let h = active.remove(name).unwrap(); drop(active);
+        log_outcome(name, &h, "cancelled", "");
         exec.set(vec![]);
         sh.lock().event(format!("{name}: HANDOVER {} → {} {} x{}: cancelled (no longer in the control file as it was)", h.e.from, h.e.to, h.e.obj, h.e.n));
         return false;
@@ -379,14 +405,19 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     // and desk for MAX_TIME, then again every RETRY (Ned Smith, the pantry owner, went silent for Cooks 2026-11-30)
     if active.get(name).is_some_and(|h| ABANDONED.lock().get(&h.e.wait_key()).is_some_and(|t| Instant::now() < *t)) {
         let h = active.remove(name).unwrap(); drop(active);
+        log_outcome(name, &h, "dropped_parked", "");
         exec.set(vec![]);
         sh.lock().event(format!("{name}: HANDOVER {} → {} {} x{}: dropped (the other side parked it: refused or abandoned)", h.e.from, h.e.to, h.e.obj, h.e.n));
         return false;
     }
     let Some(h) = active.get_mut(name) else { return false };
-    let reqs: Vec<String> = w.messages.iter().filter_map(|m| m.strip_suffix(":tradereq:").map(|s| s.to_string())).collect();
+    // the requests come from `w.trade_reqs`, which no job's think drains (the receivers lost them twice to a messages.clear: 74b652e4,
+    // 7253ba90); a request is answered once (`answered`) and only while fresh (the giver asks every 4 s)
+    let heard = w.trade_reqs_since(h.answered, REQ_FRESH);
+    let reqs: Vec<String> = heard.iter().map(|(_, n)| n.clone()).collect();
     let busy_exec = exec.busy() && !exec.traveling() || exec.traveling() && !at_bank(w, crate::chatmarket::bank_booth(h.e.bank));
     let d = step(h, w, Instant::now(), &reqs, busy_exec);
+    if !h.giver && matches!(d, Do::Request(_)) { h.answered = heard.iter().map(|(s, _)| *s).max().or(h.answered); }
     // (fleet::ww takes only the webwalk service's own locks, never Shared)
     let d = match d { Do::Travel(x, z) if !exec.traveling() => refuse(d, crate::fleet::refused(w, &crate::webwalk::render::Goal::near(0, x, z, 3))), d => d };
     let tag = format!("HANDOVER {} → {} {} x{}", h.e.from, h.e.to, h.e.obj, h.e.n);
@@ -420,7 +451,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         Do::Done(why) => {
             let key = h.e.key();
             let (giver, obj, b) = (h.giver, h.e.give(), crate::chatmarket::bank_booth(h.e.bank));
-            active.remove(name); drop(active);
+            let hd = active.remove(name); drop(active);
+            if let Some(hd) = &hd { log_outcome(name, hd, "done", &why); }
             mark_done(&key);
             // what's left of a stack goes back after our last errand (bank non-essentials)
             if giver && w.has(obj) && at_bank(w, b) && next_for(name).is_none() { exec.set(vec![Action::BankOps { booth: b, ops: vec![BankOp::DepositAll(obj)], timeout: 30 }]); }
@@ -429,14 +461,16 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         }
         Do::Lost(why) => {
             let key = h.e.wait_key();
-            active.remove(name); drop(active);
+            let hd = active.remove(name); drop(active);
+            if let Some(hd) = &hd { log_outcome(name, hd, "lost", &why); }
             ABANDONED.lock().insert(key, Instant::now() + RETRY);
             sh.lock().event(format!("{name}: {tag}: LOST, not given to the receiver ({why}); not marked done"));
             return false;
         }
         Do::Abandon(why) => {
             let key = h.e.wait_key();
-            active.remove(name); drop(active);
+            let hd = active.remove(name); drop(active);
+            if let Some(hd) = &hd { log_outcome(name, hd, "abandoned", &why); }
             ABANDONED.lock().insert(key, Instant::now() + RETRY);
             exec.set(vec![]);
             sh.lock().event(format!("{name}: {tag}: abandoned ({why}); again in {} min", RETRY.as_secs() / 60));
@@ -444,7 +478,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         }
         Do::Refused(why) => {
             let (key, bank) = (h.e.wait_key(), crate::chatmarket::BANK_NAMES[h.e.bank]);
-            active.remove(name); drop(active);
+            let hd = active.remove(name); drop(active);
+            if let Some(hd) = &hd { log_outcome(name, hd, "refused", &why); }
             ABANDONED.lock().insert(key, Instant::now() + REFUSED_RETRY);
             exec.set(vec![]);
             sh.lock().event(format!("{name}: {tag}: REFUSED, no way to the {bank} bank ({why}); again in {} min or when the bank changes", REFUSED_RETRY.as_secs() / 60));
@@ -679,5 +714,40 @@ mod tests {
         let mut h = Hand::new(entry(), false, t);
         let w = world(true);
         assert!(matches!(step(&mut h, &w, t + MAX_TIME + Duration::from_secs(1), &[], false), Do::Abandon(_)));
+    }
+
+    fn heard(w: &mut World, who: &str) { let mut b = format!("{who}:tradereq:").into_bytes(); b.push(10); w.on_frame(rs_proto::prot::server::MESSAGE_GAME, &b); }
+
+    /// THE PIN of the drain class (74b652e4, 7253ba90): whatever a job's think does to `w.messages` (clear, drain, retain), the
+    /// request is still heard by the hand-over receiver, once, and only while fresh
+    #[test]
+    fn a_trade_request_survives_every_messages_drain() {
+        let mut w = world(true);
+        heard(&mut w, "Gus Steel");
+        w.messages.clear();
+        let got = w.trade_reqs_since(None, REQ_FRESH);
+        assert_eq!(got.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), vec!["Gus Steel"]);
+        // answered once: the same request is not heard again, a new one is
+        let seq = got[0].0;
+        assert!(w.trade_reqs_since(Some(seq), REQ_FRESH).is_empty());
+        heard(&mut w, "Gus Steel");
+        assert_eq!(w.trade_reqs_since(Some(seq), REQ_FRESH).len(), 1);
+        // a request older than the window is not answered
+        w.trade_reqs.iter_mut().for_each(|r| r.2 -= Duration::from_secs(30));
+        assert!(w.trade_reqs_since(None, REQ_FRESH).is_empty());
+        // the receiver answers the heard request (the step path): at the bank, the giver in view
+        let mut w = world(true);
+        w.others.names.insert(7, norm_name("Gus Steel"));
+        let mut h = Hand::new(Entry { from: "Gus Steel".into(), to: "Quartz".into(), ..entry() }, false, Instant::now());
+        assert_eq!(step(&mut h, &w, Instant::now(), &["Gus Steel".to_string()], false), Do::Request(7));
+    }
+
+    /// the receiver's tick reads the undrained list, never `w.messages` (the source says so: a regression to the drained list fails here)
+    #[test]
+    fn the_tick_reads_trade_reqs_not_messages() {
+        let src = include_str!("handover.rs");
+        let body = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(body.contains("w.trade_reqs_since("));
+        assert!(!body.contains("w.messages"), "handover.rs must not read the drained w.messages");
     }
 }

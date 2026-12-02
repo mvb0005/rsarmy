@@ -1278,6 +1278,41 @@ def summary(r):
     return "\n".join(out)
 
 
+LEDGER = "handover-ledger.jsonl"
+
+
+def ledger_events(rec):
+    """one house record -> the hand-over/delivery events of THIS run, for the durable ledger (logistics.py reads it): `issued` for the
+    entries first issued this run (at == now), `settled` / `expired` / `dropped` as the record names them. The record keeps only the
+    last run's, so this append is the only history."""
+    now = rec["now"]
+    out = []
+    def row(ev, e, **x):
+        it = e["items"][0]
+        out.append({"t": now, "ev": ev, "house": rec["house"], "tag": e["tag"], "from": e["from"], "to": e.get("to", ARCHITECT), "item": it["item"],
+                    "n": it["n"], "at": e.get("at"), "pod": e.get("pod"), **x})
+    for e in rec.get("issued") or []:
+        if e.get("at") == now: row("issued", e)
+    for e in rec.get("settled") or []: row("settled", e, rise=e.get("rise"))
+    for e in rec.get("expired") or []: row("expired", e)
+    for e in rec.get("dropped") or []: row("dropped", e)
+    for e in rec.get("talismans") or []:
+        if e.get("at") == now: out.append({"t": now, "ev": "issued", "house": rec["house"], "tag": e["tag"], "from": e["from"], "to": e["to"], "item": e.get("obj"), "n": e.get("n"),
+                                         "at": e.get("at"), "pod": e.get("pod"), "kind": "handover"})
+    return out
+
+
+def append_ledger(recs, houses):
+    """a failure to write never stops the steward"""
+    try:
+        evs = [x for h in houses if h in recs for x in ledger_events(recs[h])]
+        if evs:
+            with open(os.path.join(STATE, LEDGER), "a") as f:
+                for x in evs: f.write(json.dumps(x, sort_keys=True) + "\n")
+    except OSError as e:
+        print(f"steward: ledger write failed ({e})", file=sys.stderr)
+
+
 def apply(recs, ctx, houses):
     stewards = {h: recs[h]["steward"] for h in recs}
     patches = control_patches(recs, {p: c for p, c in ctx["control"].items() if c is not None}, stewards, houses)
@@ -1292,6 +1327,7 @@ def apply(recs, ctx, houses):
         subprocess.run(K + ["label", "bot", re.sub(r"[^a-z0-9]+", "-", st.lower()).strip("-"), "rsarmy.dev/role=steward", "--overwrite"],
                        capture_output=True, text=True)
         json.dump(recs[h], open(rec_path(h), "w"), indent=1)
+    append_ledger(recs, houses)
     push_site([h for h in houses if h in recs])
 
 
