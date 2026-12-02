@@ -151,9 +151,12 @@ pub fn outcome_line(name: &str, e: &Entry, giver: bool, ev: &str, secs: u64, why
         "from": e.from, "to": e.to, "obj": e.obj, "n": e.n, "bank": crate::chatmarket::BANK_NAMES[e.bank], "secs": secs, "why": why.chars().take(160).collect::<String>()}).to_string()
 }
 fn log_outcome(name: &str, h: &Hand, ev: &str, why: &str) {
-    use std::io::Write;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let line = outcome_line(name, &h.e, h.giver, ev, h.since.elapsed().as_secs(), why, now);
+    append_log(&outcome_line(name, &h.e, h.giver, ev, h.since.elapsed().as_secs(), why, now));
+}
+/// one line onto the durable outcome log (deliver.rs writes its own lines here too)
+pub fn append_log(line: &str) {
+    use std::io::Write;
     if std::fs::metadata(LOG_PATH).is_ok_and(|m| m.len() > LOG_MAX) { let _ = std::fs::rename(LOG_PATH, format!("{LOG_PATH}.1")); }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) { let _ = writeln!(f, "{line}"); }
 }

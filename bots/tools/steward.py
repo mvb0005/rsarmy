@@ -541,7 +541,11 @@ def plan_house(house, ctx, prev, items, lv=None):
         elif e["rise"] < it["n"] and e["from"] in rbook: rbook[e["from"]][it["item"]] = 0
     for e in expired + dropped:
         it = e["items"][0]
-        if e.get("to", ARCHITECT) == ARCHITECT and e["from"] == steward: book[it["item"]] = book.get(it["item"], 0) + it["n"]   # never given
+        # never given: the steward still holds it, as far as its own bank view shows. An EXPIRED delivery is restored only up to that view
+        # (Tuff's "nothing to give" expired at 45 min, the 300 came back into `book`, and it was re-issued from stock the bank no longer had)
+        if e.get("to", ARCHITECT) == ARCHITECT and e["from"] == steward:
+            back = it["n"] if e in dropped else min(it["n"], hold.get((steward, it["item"]), 0))
+            book[it["item"]] = book.get(it["item"], 0) + back
         elif e.get("to", ARCHITECT) == ARCHITECT and e["from"] in rbook: rbook[e["from"]][it["item"]] = rbook[e["from"]].get(it["item"], 0) + it["n"]
     cons_live = {(e["from"], e["items"][0]["item"]) for e in live if e.get("to", ARCHITECT) != ARCHITECT}
     issued = list(live); new = 0

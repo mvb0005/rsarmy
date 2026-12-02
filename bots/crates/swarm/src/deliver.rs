@@ -126,6 +126,14 @@ pub enum Do { Travel(i32, i32), Bank(Vec<BankOp>), Pm(String), Request(u16), Off
     /// web walking refused the trip (tick, from a Travel): ended now, once, for handover::REFUSED_RETRY
     Refused(String) }
 
+/// the delivery's outcome onto the durable log (handover.rs LOG_PATH; bots/tools/logistics.py): start | done | abandoned | refused | cancelled
+fn log_outcome(name: &str, h: &Hand, ev: &str, why: &str) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let items = h.d.items.iter().map(|(i, n)| format!("{i}:{n}")).collect::<Vec<_>>().join(",");
+    crate::handover::append_log(&serde_json::json!({"t": now, "who": name, "side": "deliver", "ev": ev, "ok": ev == "done" && !why.starts_with("nothing to give"), "tag": h.d.tag,
+        "from": h.d.from, "to": "Architect", "obj": items, "n": h.d.items.iter().map(|(_, n)| *n).sum::<u32>(), "secs": h.since.elapsed().as_secs(),
+        "why": why.chars().take(160).collect::<String>()}).to_string());
+}
 fn pid_of(w: &World, who: &str) -> Option<u16> {
     let n = norm_name(who);
     w.others.names.iter().find(|(p, v)| **v == n && (w.others.order.is_empty() || w.others.order.contains(p))).map(|(p, _)| *p)
@@ -255,14 +263,16 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         let Some(d) = next_for(name) else { return false };
         if !safe || w.region() != Region::Surface || crate::army::in_trade(w) { return false; }
         let line = format!("DELIVER {} → Architect {:?} work {:?} starts", d.from, d.items, d.work);
-        active.insert(name.to_string(), Hand::new(d, Instant::now()));
+        let hand = Hand::new(d, Instant::now());
+        log_outcome(name, &hand, "start", "");
+        active.insert(name.to_string(), hand);
         drop(active);
         exec.set(vec![]);
         sh.lock().event(format!("{name}: {line}"));
         active = ACTIVE.lock();
     }
     if active.get(name).is_some_and(|h| h.phase != Phase::Return && !all().contains(&h.d)) {
-        active.remove(name);
+        if let Some(h) = active.remove(name) { log_outcome(name, &h, "cancelled", ""); }
         drop(active);
         exec.set(vec![]);
         sh.lock().event(format!("{name}: DELIVER cancelled (no longer requested)")); return false;
@@ -295,12 +305,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
                 sh.lock().event(format!("{name}: DELIVER done")); return false;
             }
             if h.phase == Phase::Return {
+                log_outcome(name, h, "done", &why);
                 drop(active);
                 sh.lock().event(format!("{name}: DELIVER {why}"));
                 return true;
             }
             // nothing to give from the fetch
             let key = h.d.key();
+            log_outcome(name, h, "done", &why);
             active.remove(name);
             drop(active);
             mark_done(&key);
@@ -309,6 +321,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         }
         Do::Abandon(why) => {
             let key = h.d.key();
+            log_outcome(name, h, "abandoned", &why);
             active.remove(name);
             drop(active);
             ABANDONED.lock().insert(key, Instant::now() + RETRY); exec.set(vec![]);
@@ -316,6 +329,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         }
         Do::Refused(why) => {
             let key = h.d.key();
+            log_outcome(name, h, "refused", &why);
             active.remove(name);
             drop(active);
             ABANDONED.lock().insert(key, Instant::now() + crate::handover::REFUSED_RETRY); exec.set(vec![]);

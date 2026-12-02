@@ -157,6 +157,15 @@ fn key(s: &BotStatus) -> Key {
 pub fn status_patch(st: &BotStatus) -> serde_json::Value {
     let mut patch = serde_json::json!({ "status": st });
     if st.bank.is_none() { if let Some(o) = patch["status"].as_object_mut() { o.remove("bank"); } }
+    // a MERGE patch keeps every key it does not name: an item that fell to zero (so left the view) stayed in the stored bank for ever, and the
+    // steward planned from stock that was gone (Tuff's 300 big bones, Ada Slate's 405 earth runes, Gwen Miller's dragon bone: 73 empty errands,
+    // 2026-12-02). Every item the view can show and this one lacks is nulled, which deletes it.
+    if let Some(b) = &st.bank {
+        let mut m: serde_json::Map<String, serde_json::Value> = crate::architect::ITEMS.iter().map(|(n, _, _)| *n).chain(crate::toll::VIEW_EXTRA.iter().map(|(n, _, _)| *n))
+            .map(|n| (n.to_string(), serde_json::Value::Null)).collect();
+        for (k, n) in b { m.insert(k.clone(), (*n).into()); }
+        patch["status"]["bank"] = serde_json::Value::Object(m);
+    }
     patch
 }
 
@@ -375,6 +384,7 @@ mod tests {
         l.bank = Some([("steel_bar".to_string(), 12_345u32)].into_iter().collect());
         let a = summary(&l, Job::Smith, false, None, "swarm-0");
         assert_eq!(status_patch(&a)["status"]["bank"]["steel_bar"], 12_345);
+        assert!(status_patch(&a)["status"]["bank"]["big_bones"].is_null() && status_patch(&a)["status"]["bank"].as_object().unwrap().contains_key("big_bones"), "a vanished item is nulled: the merge patch deletes it");
         assert_eq!((coarse(12_345), coarse(99), coarse(1_049)), (12_000, 99, 1_000));
         l.bank = Some([("steel_bar".to_string(), 12_399u32)].into_iter().collect());
         assert_eq!(key(&a), key(&summary(&l, Job::Smith, false, None, "swarm-0")), "a deposit of 54 bars: no new write");
