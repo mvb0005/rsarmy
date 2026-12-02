@@ -34,5 +34,16 @@ class Idle(unittest.TestCase):
         self.assertEqual((b["min"], b["pod"], b["site"]), (95, "p", "x"))
 
 
+    def test_dedupe_counts_each_bot_once_and_parks_the_unowned(self):
+        a = idle.census("swarm-0", [r("f", idle_s=2 * T), r("p", paused=True), r("q", paused=True)], STANDING, T)
+        b = idle.census("swarm-rc-0", [r("f", paused=True), r("p", idle_s=0), r("q", paused=True)], STANDING, T)
+        for x in a: x["pod"] = "swarm-0"
+        for x in b: x["pod"] = "swarm-rc-0"
+        d = idle.dedupe({"swarm-0": a, "swarm-rc-0": b})
+        got = {x["name"]: (x["pod"], x["status"]) for bs in d.values() for x in bs}
+        self.assertEqual(got, {"f": ("swarm-0", "idle-online"), "p": ("swarm-rc-0", "producing"), "q": ("swarm-0", "parked")})
+        self.assertEqual(sorted(x["name"] for x in idle.unproductive(d)), ["f", "q"])
+
+
 if __name__ == "__main__":
     unittest.main()

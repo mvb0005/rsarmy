@@ -71,8 +71,8 @@ def changes(pods, prev, min_bots):
 def idle_lines(pods, prev, min_min=60):
     """The idle.py census against the last run. prev = {"total": n, "bots": ["pod|name", ...]} or None (first run: the
     whole census is NEW once). Fires when the unproductive total rose by max(3, 10% of the last total), or when any
-    offline / idle-online bot is new since the last run."""
-    bad = [b for bs in pods.values() for b in bs if b["status"] in ("idle-online", "offline")]
+    offline / idle-online / parked bot is new since the last run."""
+    bad = [b for bs in pods.values() for b in bs if b["status"] in idle.UNPRODUCTIVE]
     now = {f"{b['pod']}|{b['name']}": b for b in bad}
     lines, n = [], len(bad)
     if prev is None:

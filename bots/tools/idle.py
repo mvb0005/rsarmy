@@ -7,10 +7,12 @@ triage.py shows clusters of one failure; this shows the whole army. Every roster
   producing    xp or inventory changed within --min minutes (or went offline only briefly)
   idle-online  online, not paused, no xp and no inventory change for --min minutes
   offline      not online (relog loop, dead login), for --min minutes or more
-  paused       paused through rcarmy-control (deliberate; counted, not unproductive)
+  paused       paused in this pod (another pod runs it; dropped by the dedupe below)
   standing     desk/station jobs (triage.STANDING: Crafter, Courier, Quartermaster, ...): exempt, but counted
-Unproductive = idle-online + offline. Minutes come from the roster's `idle_s` (seconds since the last xp/inventory
-change; it keeps growing while a bot is offline) and, for an offline bot that never progressed, `for_s`.
+  parked       paused in EVERY pod: no pod runs it at all (unproductive: nobody owns it)
+Every pod lists the whole roster and pauses the bots another pod runs, so a bot is counted ONCE, in the pod that runs it
+(dedupe), and a bot paused everywhere is "parked". Unproductive = idle-online + offline + parked. Minutes come from the
+roster's `idle_s` (seconds since the last xp/inventory change; it keeps growing while a bot is offline) and, for an offline bot that never progressed, `for_s`.
 The roster is read inside each pod (podrun streams this file, like triage.py), so no new Rust or kubectl code.
 
 The last run's snapshot is kept in ~/.local/state/rsarmy/idle.json and the output says how the total moved. The gate
@@ -25,7 +27,7 @@ import argparse, collections, json, pathlib, subprocess, sys, time
 
 STATE = pathlib.Path(_os.path.expanduser("~/.local/state/rsarmy/idle.json"))
 HERE = pathlib.Path(__file__).resolve().parent
-UNPRODUCTIVE = ("idle-online", "offline")
+UNPRODUCTIVE = ("idle-online", "offline", "parked")
 
 
 def classify(r, standing, min_s):
@@ -70,7 +72,21 @@ def collect(min_min=60):
             try: d = json.loads(line)
             except ValueError: continue
             if "bots" in d: pods[pod] = [dict(b, pod=pod) for b in d["bots"]]
-    return pods
+    return dedupe(pods)
+
+
+def dedupe(pods):
+    """{pod: [bot]} with each bot once: in the pod that runs it (not paused there); a bot paused in every pod is kept once,
+    in its first pod, as "parked". (Every pod's roster lists the whole army: 1517 rows for ~516 bots, 2026-12-01.)"""
+    seen = {}
+    for p in sorted(pods):
+        for b in pods[p]:
+            cur = seen.get(b["name"])
+            if cur is None or (cur["status"] == "paused" and b["status"] != "paused"): seen[b["name"]] = b
+    out = {p: [] for p in pods}
+    for b in seen.values():
+        out[b["pod"]].append(dict(b, status="parked") if b["status"] == "paused" else b)
+    return out
 
 
 def unproductive(pods):
@@ -87,13 +103,13 @@ def report(pods, top, prev):
     bad = unproductive(pods)
     pct = lambda n, d: f"{100 * n / d:.0f}%" if d else "-"
     print(f"idle census: {len(bad)} of {len(allb)} bots unproductive ({pct(len(bad), len(allb))}); "
-          + ", ".join(f"{s} {sum(b['status'] == s for b in allb)}" for s in ("producing", "idle-online", "offline", "paused", "standing")))
+          + ", ".join(f"{s} {sum(b['status'] == s for b in allb)}" for s in ("producing", "idle-online", "offline", "parked", "standing")))
     if prev is not None: print(f"last run: {prev['total']} unproductive ({time.strftime('%m-%d %H:%M', time.localtime(prev['t']))}) -> {len(bad)}")
-    print(f"\n{'job':14}{'bots':>5}{'idle':>6}{'off':>5}{'paused':>7}{'stand':>6}{'unprod%':>8}")
+    print(f"\n{'job':14}{'bots':>5}{'idle':>6}{'off':>5}{'parked':>7}{'stand':>6}{'unprod%':>8}")
     for j in sorted({b["job"] for b in allb}, key=lambda j: -sum(b["job"] == j for b in bad)):
         g = [b for b in allb if b["job"] == j]; u = [b for b in g if b["status"] in UNPRODUCTIVE]
         print(f"{j:14}{len(g):5}{sum(b['status'] == 'idle-online' for b in g):6}{sum(b['status'] == 'offline' for b in g):5}"
-              f"{sum(b['status'] == 'paused' for b in g):7}{sum(b['status'] == 'standing' for b in g):6}{pct(len(u), len(g)):>8}")
+              f"{sum(b['status'] == 'parked' for b in g):7}{sum(b['status'] == 'standing' for b in g):6}{pct(len(u), len(g)):>8}")
     print(f"\n{'pod':16}{'bots':>5}{'unprod':>7}{'%':>6}")
     for p, bs in sorted(pods.items()):
         u = [b for b in bs if b["status"] in UNPRODUCTIVE]
