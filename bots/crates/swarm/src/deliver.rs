@@ -109,13 +109,15 @@ pub struct Hand {
     pub x: Option<(u64, u32)>,
     pub last_partner: Option<String>,
     pub why: &'static str,
+    /// the bank was opened in this errand: only then is "nothing to give" believed (a resumed or old view can read 0 or the old stock)
+    pub opened: bool,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row { pub item: String, pub base: u16, pub give: u16, pub n: u32, pub before: Option<u32> }
 impl Hand {
     pub fn new(d: Delivery, now: Instant) -> Self {
         let rows = d.items.iter().filter_map(|(i, n)| { let base = obj_of(i)?; Some(Row { item: i.clone(), base, give: give_obj(i, true)?, n: *n, before: None }) }).collect();
-        Hand { d, phase: Phase::Fetch, since: now, rows, requested: None, told: false, req_seq: 0, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "" }
+        Hand { d, phase: Phase::Fetch, since: now, rows, requested: None, told: false, req_seq: 0, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "", opened: false }
     }
 }
 
@@ -171,7 +173,7 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, busy_exec: bool) -> Do {
             if busy_exec { h.why = "exec busy"; return Do::Wait; }
             if !at_bank { return Do::Travel(BOOTH.1, BOOTH.2); }
             // the bank view is fresh once opened this errand; before that: open it (a deposit of nothing opens it)
-            if !w.bank_seen { return Do::Bank(vec![]); }
+            if !w.bank_seen || !h.opened { h.opened = true; return Do::Bank(vec![]); }
             // what we can give: capped by the stock; nothing at all ends it
             for r in h.rows.iter_mut() { r.n = r.n.min(stock(w, r)); }
             if h.rows.iter().all(|r| r.n == 0) { return Do::Done("nothing to give: no stock in the bank or pack".into()); }
@@ -302,6 +304,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
             active.remove(name);
             drop(active);
             mark_done(&key);
+            crate::toll::publish_bank(name, w, sh);
             sh.lock().event(format!("{name}: DELIVER {why}")); return false;
         }
         Do::Abandon(why) => {
@@ -326,7 +329,16 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn hand(items: Vec<(&str, u32)>) -> Hand { Hand::new(Delivery { from: "G".into(), items: items.into_iter().map(|(i, n)| (i.to_string(), n)).collect(), work: Some("slayer".into()), tag: "".into() }, Instant::now()) }
+    fn hand(items: Vec<(&str, u32)>) -> Hand { let mut h = Hand::new(Delivery { from: "G".into(), items: items.into_iter().map(|(i, n)| (i.to_string(), n)).collect(), work: Some("slayer".into()), tag: "".into() }, Instant::now()); h.opened = true; h }
+    /// a view older than this errand's bank visit (a resumed session, or the last errand's) is not believed: the bank is opened first
+    #[test]
+    fn a_stale_bank_view_is_not_believed_before_the_bank_opens() {
+        let mut h = hand(vec![("big_bones", 300)]); h.opened = false;
+        let mut w = at_bank_world(); w.bank_seen = true; w.bank.slots = vec![];
+        assert_eq!(step(&mut h, &w, Instant::now(), false), Do::Bank(vec![]));
+        assert!(h.opened);
+        assert!(matches!(step(&mut h, &w, Instant::now(), false), Do::Done(s) if s.contains("nothing to give")));
+    }
     fn at_bank_world() -> World { let mut w = World::default(); w.me.pos = Some((BOOTH.1, BOOTH.2 + 1, 0)); w }
     /// `to` entries (the planner's consolidation to a steward) become hand-overs, one per item; the Architect's stay here
     #[test]

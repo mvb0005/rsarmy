@@ -58,11 +58,24 @@ pub fn is_steward(name: &str) -> bool { STEWARD.lock().values().any(|a| a.eq_ign
 pub const VIEW_EXTRA: &[(&str, u16, bool)] = &[("earth_talisman", 1440, true), ("fire_talisman", 1442, true), ("water_talisman", 1444, true),
     ("shortbow", 841, false), ("iron_arrow", 884, false), ("bronze_arrow", 882, false)];
 pub fn bank_view(w: &crate::world::World) -> Option<std::collections::BTreeMap<String, u32>> {
-    if w.main_if != Some(crate::ids::IF_BANK) || !w.bank_seen { return None; }
+    if w.main_if != Some(crate::ids::IF_BANK) { return None; }
+    bank_snapshot(w)
+}
+/// The same view without the open-window gate, for an errand that just looked in its bank and closed it (handover.rs, deliver.rs). The status
+/// only changed while a bank was open at the publish, so an errand's own visit never showed: Tuff's status kept 300 big bones its bank had
+/// not held for hours and the steward re-issued the same empty delivery every 50 min; Gwen Miller's dragon bone, Ada Slate's 405 earth runes
+/// and Wyn Weaver's chaos runes were the same phantoms (73 "nothing to give" errands, 2026-12-02).
+pub fn bank_snapshot(w: &crate::world::World) -> Option<std::collections::BTreeMap<String, u32>> {
+    if !w.bank_seen { return None; }
     Some(crate::architect::ITEMS.iter().chain(VIEW_EXTRA).filter_map(|(name, o, notable)| {
         let n = w.bank.count(*o) + w.inv.count(*o) + if *notable { w.bank.count(o + 1) + w.inv.count(o + 1) } else { 0 };
         (n > 0).then(|| (name.to_string(), n))
     }).collect())
+}
+
+/// an errand that looked in the bank: the status shows what is there now (`Shared::live`, published with the bot's next status)
+pub fn publish_bank(name: &str, w: &crate::world::World, sh: &std::sync::Arc<parking_lot::Mutex<crate::army::Shared>>) {
+    if let Some(b) = bank_snapshot(w) { sh.lock().live.entry(name.to_string()).or_default().bank = Some(b); }
 }
 
 /// what a consumer may spend of `have` under reserve `keep` (pure)

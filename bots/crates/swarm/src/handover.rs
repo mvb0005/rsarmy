@@ -146,7 +146,7 @@ fn from_auto(e: &Entry) -> bool { AUTO.lock().iter().any(|a| a.made(e)) }
 /// abandoned | refused | lost | retired. `ok` marks the ones that count as delivered. `secs`: the errand's age. `first`: when the entry
 /// first reached this pod's control file (epoch), the latency's start for entries with no steward-side time.
 pub fn outcome_line(name: &str, e: &Entry, giver: bool, ev: &str, secs: u64, why: &str, now_epoch: u64) -> String {
-    let ok = matches!(ev, "done" | "dropped_done");
+    let ok = matches!(ev, "done" | "dropped_done") && !why.starts_with("nothing to give");
     serde_json::json!({"t": now_epoch, "who": name, "side": if giver { "giver" } else { "receiver" }, "ev": ev, "ok": ok, "key": e.key(), "tag": e.tag,
         "from": e.from, "to": e.to, "obj": e.obj, "n": e.n, "bank": crate::chatmarket::BANK_NAMES[e.bank], "secs": secs, "why": why.chars().take(160).collect::<String>()}).to_string()
 }
@@ -454,6 +454,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             let hd = active.remove(name); drop(active);
             if let Some(hd) = &hd { log_outcome(name, hd, "done", &why); }
             mark_done(&key);
+            // the giver looked in its bank: the status shows it now (a stale stock made the steward re-issue what was not there)
+            if giver { crate::toll::publish_bank(name, w, sh); }
             // what's left of a stack goes back after our last errand (bank non-essentials)
             if giver && w.has(obj) && at_bank(w, b) && next_for(name).is_none() { exec.set(vec![Action::BankOps { booth: b, ops: vec![BankOp::DepositAll(obj)], timeout: 30 }]); }
             sh.lock().event(format!("{name}: {tag}: done, {why}"));
