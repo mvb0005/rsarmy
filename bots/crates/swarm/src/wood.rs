@@ -109,11 +109,23 @@ fn pick_with(s: &Shared, site: &Site, steward: &dyn Fn(&str) -> bool) -> Option<
     }
 }
 
-/// The Bowyer: the fletching crew's member with the best Fletching (at least the yew longbow's 70)
+/// The Bowyer: the fletching crew's member with the best Fletching (at least the yew longbow's 70), **and it stays the same one**:
+/// a second yew crew member with a higher Fletching (Zed Delver 84 over Rhea Hewer 83, 2026-12-03, right after her yew keystone)
+/// took the role while Rhea held the funnel's 2,000 log notes, her bowstrings and her Crafting 10. The name is kept on the volume
+/// (`.tui/bowyer.json`) while it is still on the crew and fletches 70+; in a test (no kube view) nothing is kept.
+const BOWYER_PATH: &str = ".tui/bowyer.json";
+static BOWYER: Mutex<Option<String>> = Mutex::new(None);
 pub fn bowyer(s: &Shared) -> Option<String> {
     let site = fleet::try_sites()?.sites.iter().find(|x| x.crew.is_some() && x.fletch)?;
-    s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && m.site.as_deref() == Some(site.name.as_str()) && fletch_of(s, &m.name) >= STRING_YEW_AT)
-        .max_by_key(|m| (fletch_of(s, &m.name), std::cmp::Reverse(m.name.clone()))).map(|m| m.name.clone())
+    let crew: Vec<&Member> = s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && m.site.as_deref() == Some(site.name.as_str()) && fletch_of(s, &m.name) >= STRING_YEW_AT).collect();
+    let best = crew.iter().max_by_key(|m| (fletch_of(s, &m.name), std::cmp::Reverse(m.name.clone()))).map(|m| m.name.clone());
+    if s.kube.is_none() { return best; }
+    let mut kept = BOWYER.lock();
+    if kept.is_none() { *kept = std::fs::read_to_string(BOWYER_PATH).ok().and_then(|t| serde_json::from_str::<String>(&t).ok()); }
+    if let Some(k) = kept.as_ref().filter(|k| crew.iter().any(|m| &m.name == *k)) { return Some(k.clone()); }
+    if let Some(b) = &best { let _ = std::fs::write(BOWYER_PATH, serde_json::to_string(b).unwrap_or_default()); }
+    *kept = best.clone();
+    best
 }
 
 /// The strung bows the Bowyer keeps in its bank (control fleet.bows: {"yew_longbow": n, "magic_longbow": n}; the keystones'
