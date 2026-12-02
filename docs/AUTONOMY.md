@@ -307,3 +307,23 @@ lines are `altar.rs`.
 - **Ranged trainer**: Fen Weaver shoots: Ranged 45, 61,636 xp, 3.8k xp/h, quiver 1,236 iron arrows, food 8 (hand-overs Pia Baker 616 + Wyn Weaver 590 arrows, Ivo Steel 1,500 arrows, Finn Scoria 8 swordfish landed; Pip Steel/Bram Forger's entries were superseded by these).
 - **Re-measure**: the durable log starts at the deploy, so the window is minutes, not hours: **not measured**. Run `bots/tools/logistics.py --hours 24` after a few steward cycles; target >= 90% of non-refused entries ok within 15 min.
 - **Left**: the 90% target unverified; Ula's dragon bone (needs a Duelist-loot exception in `giveable`); the hot-reload view desync of 9a (hand-overs after a reload); desk readers still on `w.messages`.
+
+### Iteration 10 result (2026-12-02, merged e92d5e6d, a steward fix + strong crafter + mage fix; swarm-rc deployed twice (e4a1efe1, ab3bad00), ops image rebuilt twice)
+- **Root cause**: `steward.plan_house` called `gap_requests` only at `total == 0`. The first runes banked (191 of 17,973 fire, 405 earth, 54 water) made it false, the Crafter orders closed (12-01), the `altar.rs` dwell sent
+  the crafters back to mining, and `closed_rows` keyed holders on job `Crafter` (never "Altar"), so the closed orders read `vanished` and never entered the coverage denominator: the blind spot. Fix: order while `total < owed`
+  (n = the shortfall); held >= owed is delivery-pending (iteration 11's dragon_bones 2/2, rune_scimitar 1/1 stay order-free). Regression test `test_a_stretch_row_that_banked_a_few_keeps_its_production_order`.
+- **Check**: `orders.blind_rows` (orders.py output `BLIND:` lines, requirements.py `BLIND:` lines, `delivery pending` list). Live before the fix it named exactly firerune, earthrune, waterrune. An open ask covers a row (law/cosmic talismans).
+  Also: no ask to the Oath for an altar talisman that exists (talisman_moves hands it over).
+- **Who crafts**: control `crafter2` (Quartz, RC 89) is dealt one open altar site at a time, fire first, then water, then earth (`altar::strong_site`, rcarmy.rs deal); order-dealt Miners (Barite RC 21 earth, Bram Iolite RC 6 water) fill the other
+  open sites. Reason: only Runelord (99) and Quartz (89) are over RC 21; multiples are fire 3x, water 5x, earth 4x at 89 against 1-2x for a trainee. Quartz returns to air (crafter 2) when no order stands (+30 min dwell). Crafts solo from its own
+  bank (56k essence): 27 essence a trip, ~106 ticks a trip at fire (webwalk: bank to ruins 44 ticks, risk 0) = ~1.5k essence/h = ~4.5k fire/h modelled (**measured: only the first trip, 105/h, not steady state**). His 14 Feeders park in the air temple
+  holding 25 essence (no Crafter2 owner) until he returns. No food on the altar line (risk 0 fire/earth, water 120).
+- **ETA (model, not measured)**: fire 17.8k at 4.5k/h ~4 h; water after (3k essence, ~2.8 h); earth by the trainee, ~3 h. Delivery is the Altar job's direct giver path.
+- **Bug found and fixed**: a deploy re-dealt the Magic trainer (Finn Scoria, Magic 39) to Cinnabar because `mage::started` is in memory and Finn was fed by a hand-over; now `.tui/mage-started.json`. Finn restored by hand in `.tui/mage.json`.
+- **Stalls (iteration 11's)**: the fire talisman hand-over Sol Steel -> Quartz stalled twice ("giver is not in view" after a reload; relogging Quartz healed it; the steward then re-issued it).
+- **Water orb route** (content): unpowered orb = Crafting 46 (glass interface, skill_multi3) from molten glass + glassblowing pipe; molten glass = bucket of sand + soda ash on a furnace (smelting.rs2); sand = empty bucket on a sandpit loc (maps: 2542,3103 Yanille side;
+  2816,3341); soda ash = cooked or burnt seaweed (range/fire, level 1), seaweed from the big-net spot (fishing 16, ~4%/roll) or ground spawns; ground spawns of soda ash, bucket of sand and a pipe exist (m41_52, m38_49, m41_53/m44_52). No shop sells them.
+  One orb needs one of each, so a one-shot gather trip, not a producer. **Not built**: the orb is gated by Magic 56 (Finn 39, 1.4k xp/h, ~150k xp to go ~ 100 h) and Crafting 46 (Bloodstn ~25k of 68k xp, ~2.4k clay), so the ETA is >4 days either way.
+- **Clay** (not fixed): no Digger site on main mines clay (rocks 2108/2109; the Doric Gatherers that fed the Quartermaster were killed 2026-11-21, QM `ore_in clay 0`). Needs a `clay_*` fleet site (generator `ore_sites('clay')` in gen-fleet-sites.py) and a Charter Digger order
+  (steward request with its own `house`). A regeneration of fleet-sites.json on this tree was not reproducible (590 changed lines), so nothing shipped.
+- **3 cosmic runes ask**: not answered by any mechanism (asks are posts). 3,588 cosmic runes exist in the Steels' banks; a hand-over to the orb caster is a job for when Magic 56 nears.
