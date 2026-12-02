@@ -421,6 +421,36 @@ class MageSupply(unittest.TestCase):
         self.assertEqual(m, []); self.assertIn("mindrune", n[0])
 
 
+class FletchFunnel(unittest.TestCase):
+    def test_the_bowyer_is_fed_noted_logs_best_xp_first_one_chunk_at_a_time(self):
+        def bot(a, job, bank, phase="Busy"):
+            return {"spec": {"account": a, "job": job}, "metadata": {"labels": {}}, "status": {"owner": "swarm-wood-0", "phase": phase, "job": job, "bank": bank}}
+        bots = [bot("Kai", "Woodcutter", {"magic_logs": 1692}), bot("Lia", "Woodcutter", {"magic_logs": 2279, "maple_logs": 6000}), bot("Eli", "Woodcutter", {"maple_logs": 6551}),
+                bot("Far", "Woodcutter", {"magic_logs": 9000}), bot("Rhea", "Woodcutter", {"magic_logs": 5})]
+        view = {"who": "Rhea", "fletch": 83, "bank_magic": 5, "bank_maple": 0}
+        ctx = {"bots": bots, "states": {"swarm-wood": {"fleet": {"wood": {"funnel": view}, "bots": [
+            {"name": "Kai", "pos": [2724, 3494, 0]}, {"name": "Lia", "pos": [2700, 3490, 0]}, {"name": "Eli", "pos": [2677, 3535, 0]}, {"name": "Far", "pos": [3070, 3258, 0]}]}}}}
+        moves, _ = st.fletch_moves(ctx, [], 10_000)
+        self.assertEqual([(e["from"], e["to"], e["obj"], e["n"], e["noted"], e["bank"], e["rpod"]) for e in moves], [("Lia", "Rhea", 1513, 2000, True, "seers", "swarm-wood")],
+                         "magic first (83.3 xp a log), the biggest bank near Seers' (not Far, 340 tiles), a 2k chunk, noted, met at Seers'")
+        self.assertTrue(moves[0]["tag"].startswith(st.TAL_TAG))
+        again, _ = st.fletch_moves(ctx, moves, 10_060)
+        self.assertEqual([e["tag"] for e in again], [e["tag"] for e in moves], "in flight: not issued twice")
+        # magic stocked: the maples are not asked for yet (one kind at a time)
+        ctx["states"]["swarm-wood"]["fleet"]["wood"]["funnel"] = {**view, "bank_magic": 2000}
+        self.assertEqual(st.fletch_moves(ctx, [], 10_000)[0], [])
+        # no magic holder left over the minimum: the maples (58.3 xp)
+        bots[0]["status"]["bank"] = {}; bots[1]["status"]["bank"] = {"maple_logs": 6000}
+        ctx["states"]["swarm-wood"]["fleet"]["wood"]["funnel"] = {**view, "bank_magic": 5}
+        m, n = st.fletch_moves(ctx, [], 10_000)
+        self.assertEqual([(e["obj"], e["n"]) for e in m], [(1517, 3000)]); self.assertIn("magic_logs", n[0])
+        # Fletching 85: the funnel is over; bank unseen: nothing yet
+        ctx["states"]["swarm-wood"]["fleet"]["wood"]["funnel"] = {**view, "fletch": 85}
+        self.assertEqual(st.fletch_moves(ctx, [], 10_000)[0], [])
+        ctx["states"]["swarm-wood"]["fleet"]["wood"]["funnel"] = {**view, "bank_magic": None}
+        self.assertEqual(st.fletch_moves(ctx, [], 10_000)[0], [])
+
+
 class RangerSupply(unittest.TestCase):
     def test_the_ranged_trainer_is_handed_a_bow_arrows_and_food(self):
         def bot(a, job, bank, phase="Busy"):

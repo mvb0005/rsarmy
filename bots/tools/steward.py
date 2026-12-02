@@ -914,6 +914,68 @@ def ranger_moves(ctx, prev, now):
     return out, notes
 
 
+# ---------------------------------------------------------------- the fletching funnel (swarm wood.rs funnel_step)
+# The Bowyer climbs Fletching 83 -> 85 (magic longbow) standing at Seers' bank: it fletches a full pack of logs, banks the bows and takes the
+# next load, nonstop (2 ticks a log). The logs come to its bank as one noted hand-over each (a stack of notes is one trade slot), from the banks
+# that hold them: the magic crew's (83.3 xp a log: the magic shortbow at 80) first, then the maples (58.3). A hand-over a ~2k-log chunk is ~45 min
+# of fletching, so the Bowyer is never starved and each giver trades once. Bank to bank: the giver comes to Seers' (the crews bank there).
+FLETCH_TAG = f"{TAL_TAG}fletch-"
+FLETCH_BANK = "seers"
+FLETCH_BANK_XZ = (2724, 3494)
+FLETCH_LOGS = (  # (item, status key of the fletcher's bank, obj, the Fletching it needs, chunk, least worth a hand-over, kept at the giver)
+    ("magic_logs", "bank_magic", 1513, 80, 2000, 100, 0),
+    ("maple_logs", "bank_maple", 1517, 55, 3000, 500, 0),
+)
+FLETCH_LOW = 1200      # the fletcher's bank under it -> a hand-over (the last chunk is ~half spent, 2k logs a ~45 min)
+FLETCH_REACH = 200     # tiles from Seers' booth to a giver (the crews' own side of the mountain)
+FLETCH_TO = 85         # the magic longbow's Fletching: the funnel ends there
+
+
+def fletchers(ctx):
+    """account -> (pod, view) for every Bowyer a pod reports (fleet.wood.funnel)"""
+    out = {}
+    for pod, s in (ctx.get("states") or {}).items():
+        f = (((s or {}).get("fleet") or {}).get("wood") or {}).get("funnel")
+        if f and f.get("who"): out[f["who"]] = (pod, f)
+    return out
+
+
+def fletch_moves(ctx, prev, now):
+    """-> (live + new raw handover entries of noted logs, giver -> the Bowyer, notes). One live entry per Bowyer and log."""
+    fs = fletchers(ctx)
+    live = [e for e in prev or [] if str(e.get("site", "")).startswith("fletch-") and now - e["at"] < TAL_SETTLE_S and e["to"] in fs]
+    job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
+    banks = banks_table()
+    out, notes = list(live), []
+    owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
+    runners, pos = loot_runners_of(ctx), positions(ctx)
+    used = {}
+    for e in live: used[(e["from"], e["obj"])] = used.get((e["from"], e["obj"]), 0) + e["n"]
+    for a, (pod, v) in sorted(fs.items()):
+        lvl = v.get("fletch") or 0
+        if lvl >= FLETCH_TO or any(e["to"] == a for e in live): continue   # one entry in flight per Bowyer
+        for item, key, obj, need, chunk, least, keep in FLETCH_LOGS:
+            have = v.get(key)
+            if lvl < need: continue
+            if have is None or have >= FLETCH_LOW: break    # stocked (or unseen): the better kind is being fletched, the next waits
+            held = [(n - keep - used.get((b["spec"]["account"], obj), 0), b["spec"]["account"]) for b in ctx["bots"]
+                    for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a
+                    and (b.get("status") or {}).get("phase") not in TAL_AWAY
+                    and not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners)
+                    and pos.get(b["spec"]["account"]) and math.dist(FLETCH_BANK_XZ, pos[b["spec"]["account"]][:2]) <= FLETCH_REACH]
+            held = [h for h in held if h[0] >= least]
+            if not held:
+                notes.append(f"{a} wants {item} for the funnel: no bank near Seers' shows {least}+"); continue
+            n, giver = max(held)
+            n = min(chunk, n)
+            e = {"from": giver, "to": a, "obj": obj, "n": n, "noted": True, "tag": f"{FLETCH_TAG}{now}-{len(out)}", "at": now, "site": f"fletch-{item}",
+                 "pod": owner_pod.get(giver), "rpod": pod, "bank": FLETCH_BANK}
+            used[(giver, obj)] = used.get((giver, obj), 0) + n
+            out.append(e)
+            break    # one log kind at a time: the better one's chunk first
+    return out, notes
+
+
 def entry(house, seq, frm, to, item, n, work, now, base, pod):
     """one deliver entry. `base`: the house's delivered total (to the Architect) or the giver's holding (to the steward)
     when issued, to see it land; `pod`: the giver's pod (its control file runs it)"""
@@ -1258,6 +1320,9 @@ def plan_all(ctx, prevs=None):
         rm, rn = ranger_moves(ctx, prevs["greenwardens"].get("talismans"), ctx["now"])
         r["talismans"] = (r.get("talismans") or []) + rm
         r["notes"] += rn
+        fm, fn = fletch_moves(ctx, prevs["greenwardens"].get("talismans"), ctx["now"])
+        r["talismans"] += fm
+        r["notes"] += fn
     # an ask is a demand row on the house asked (STEWARDS.md "Inter-house asks"): it sees it in its own record
     for h, r in recs.items():
         r["asked"] = [{"by": o, **{k: q[k] for k in ("item", "n", "for")}} for o, ro in recs.items() if o != h

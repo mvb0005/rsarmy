@@ -36,7 +36,7 @@ tolls:
     next: "deploy swarm-wood: the trees_magic crew (2) banks each load at Seers'; a holder of any delivers direct (a keystone is worth a trip at 1)"
   farming/greenwardens/magic_longbow:
     owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
-    next: "Fletching 80 -> 85 for the Bowyer (Kai Tanner, ~1.09M xp: ~14.5k yew longbows (u) at 75 xp, cut and fletched by the yew crew's lead); then it cuts one magic log and strings it (wood.rs). A log-hauler funnel to the one fletcher is faster: user call"
+    next: "Fletching 83 -> 85 for the Bowyer (Rhea Hewer, ~497k xp) by the fletching funnel (wood.rs funnel_step, steward.py fletch_moves): noted log hand-overs to its bank at Seers', where it fletches a pack at a time nonstop (magic shortbows 83.3 xp first, then maples 58.3); then it fletches one reserved magic log, strings it with a bowstring spun on the yew trip, banks it and delivers direct"
   slayer/iron-oath/dragon_bones:
     owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
     next: "the dragons pen (hunts.rs, branch oath-hunts): 3 Steels at Prayer 37+ flick Protect from Magic at the Wilderness-37 green dragons; 3 kills = 3 bones, loot to the hobgoblins' runner, banked at Edgeville; deploy the swarm image"
@@ -63,7 +63,7 @@ tolls:
     next: "Mining 85 training (the pin sends the best Digger to train_iron_varrock_east, min 77), then the runite_wilderness site (3060,3884, cap 1) banks each ore to the Quartermaster, who delivers the first direct"
   castle-wars/greenwardens/yew_longbow:
     owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
-    next: "deploy swarm-wood: the Bowyer (best yew-crew fletcher) trains Crafting 1 -> 10 on wool (~460 spins), spins 2 Taverley flax at Falador, strings a yew longbow and banks it; it delivers direct"
+    next: "the Bowyer (Rhea Hewer: Crafting 10 done) spins flax at the Falador wheel (east side: forceapproach), strings one of the 700 banked unstrung yew longbows, banks it; it delivers direct"
   castle-wars/ninth-altar/water_orb:
     owner: "W6 altar keystones (Opus agent, branch altar-keystones): Magic 56 + water orb; big-net caskets for the cosmic talisman"
     next: "Magic 1 -> 56 on the Altar's own runes, an unpowered orb (Crafting 46 or a trade), Charge Water Orb at the obelisk; architect.rs ITEMS needs water_orb (571, note 572)"
