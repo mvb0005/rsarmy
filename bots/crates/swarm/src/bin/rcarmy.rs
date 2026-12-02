@@ -1111,6 +1111,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             swarm::altar::strong_site(&swarm::altar::open_sites(), cur, cur.is_some_and(|c| want.contains_key(c.name))).map(|x| (q.clone(), x))
         });
         if let Some((_, x)) = &strong_line { want.remove(x.name); }
+        // (no trainee on the water line: its walk is webwalk risk 120 for a 10-hp bot (Barite died at Draynor on it, 2026-12-02), and a trainee's 1-2x there is
+        // a few dozen runes an hour; the strong crafter works water from the Falador bank with food, fed)
+        want.remove("water");
         let mut dealt = swarm::altar::deal_lines(&want, &swarm::altar::lines(), &swarm::altar::explicit(), &cands, &valid);
         // the fed stretch line (fed.rs, control "fed", default on): the strong crafter holds its site's talisman, the site's order is open
         // (not only inside its dwell) and 3+ Feeders are online: they feed it at the ruins' door instead of it crafting solo
