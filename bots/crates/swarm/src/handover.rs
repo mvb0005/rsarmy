@@ -402,7 +402,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         Do::Wait => {
             if !h.why.is_empty() && h.why_logged.is_none_or(|t| t.elapsed() > WHY_EVERY) {
                 h.why_logged = Some(Instant::now());
-                waiting = Some(format!("{name}: {tag}: waiting ({}; pack {} {}, at the bank {})", h.why, w.inv.count(h.e.give()), h.e.give(), at_bank(w, crate::chatmarket::bank_booth(h.e.bank))));
+                waiting = Some(format!("{name}: {tag}: waiting ({}; pack {} {}, at the bank {}{})", h.why, w.inv.count(h.e.give()), h.e.give(), at_bank(w, crate::chatmarket::bank_booth(h.e.bank)),
+                    if h.why.contains("not in view") { format!("; at {:?}, want '{}', names {} order {} desynced {}, seen {:?}", w.pos(), norm_name(if h.giver { &h.e.to } else { &h.e.from }), w.others.names.len(), w.others.order.len(), w.others.desynced, w.others.names.iter().take(12).map(|(p, n)| format!("{p}={n}{}", if w.others.order.contains(p) { "" } else { "(gone)" })).collect::<Vec<_>>()) } else { String::new() }));
             }
             h.why = "";
         }
