@@ -1211,7 +1211,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             return vec![];
         }
         s.live.entry(m.name.clone()).or_default().state = format!("HELP: no route toward {what}");
-        if let Some(e) = crate::nav::help(&m.name, w.pos(), &format!("no route toward {what}")) { s.event(e); }
+        // (which of coins / a blocked transport / levels broke the route: Cooks held east of the mountain with the fares, 2026-12-01)
+        let why = format!("no route toward {what} [coins {}, fishing {}, avoided transports {:?}, fishing mode {}]", w.inv.count(COINS), w.level(STAT_FISHING), crate::travel::avoid().transports, crate::pantry::fishing(&m.name));
+        if let Some(e) = crate::nav::help(&m.name, w.pos(), &why) { s.event(e); }
         vec![]
     };
     match m.job {
