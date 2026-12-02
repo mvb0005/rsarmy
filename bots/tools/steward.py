@@ -159,7 +159,10 @@ GAPS = {
     "magic_logs": {"skill": "wc", "level": 75, "job": "Woodcutter", "bots": 2, "site": "the magic trees", "site_key": ["trees_magic"]},
     # the Bowyer (swarm wood.rs, the yew crew's best fletcher) makes its own bowstrings: no ask to the Charter
     "magic_longbow": {"skill": "fletch", "level": 85, "job": "Woodcutter", "bots": 1, "site": "the yews (the Bowyer)", "site_key": ["trees_yew"],
-                      "needs": [("magic_logs", 1, None), ("bow_string", 1, None)]},
+                      "needs": [("magic_logs", 1, None), ("bow_string", 1, None), ("ranged_50", 1, None)]},
+    # the Wardens' own wielders: the magic longbow wants Ranged 50 to wield (levelrequire/scripts/tier50.rs2). Delivering it needs only Fletching 85,
+    # so this is the plan's chosen gate, not a production need. A training order only: once the house's best bot has it, nothing is asked
+    "ranged_50": {"skill": "ranged", "level": 50, "job": "Woodcutter", "bots": 1, "site": "Fred's chickens", "train_only": True},
     "yew_longbow": {"skill": "fletch", "level": 70, "job": "Woodcutter", "bots": 1, "site": "the yews (the Bowyer)", "site_key": ["trees_yew"],
                     "needs": [("bow_string", 1, None)]},
     "bow_string": {"skill": "craft", "level": 10, "job": "Woodcutter", "bots": 1, "site": "the Taverley flax (the Bowyer)"},
@@ -188,6 +191,8 @@ TRAINABLE = {"mine": (99, "Diggers: the highest ore band the level allows (fleet
              "fletch": (99, "the yew crew's best fletcher (wood.rs; fletches yews, strings the keystone bows)"),
              "magic": (99, "a ninth-altar RC Miner at the Falador farm's chickens (swarm mage.rs): wind strike to 17, wind bolt past it; "
                            "runes and food by hand-over from the army's stock (mage_moves)"),
+             "ranged": (99, "a Greenwardens Woodcutter at Fred's chickens (swarm ranger.rs): a shortbow and iron arrows, the arrows picked back up; "
+                            "kit and food by hand-over from the army's stock (ranger_moves)"),
              "craft": (99, "Crafting to 10: the Bowyer's bowstrings (wood.rs string_step); past it a ninth-altar RC Miner at the potter's wheel "
                            "(swarm potter.rs: clay from the Quartermaster by hand-over, bucket of water from the Edgeville well, bowls)")}
 FLETCH_CREW = ["trees_yew"]   # the crew a fletch/craft training order keeps a bot on
@@ -395,6 +400,7 @@ def levels(ctx):
         if m.get("name"): up(fac.get(m["name"]), "rc", m.get("level"), m["name"])
         for a, v in (s.get("potters") or {}).items(): up(fac.get(a), "craft", v.get("level"), a)   # the Crafting trainer (swarm potter.rs)
         for a, v in (s.get("mages") or {}).items(): up(fac.get(a), "magic", v.get("level"), a)   # the Magic trainer (swarm mage.rs)
+        for a, v in (s.get("rangers") or {}).items(): up(fac.get(a), "ranged", v.get("level"), a)   # the Ranged trainer (swarm ranger.rs)
         fl = (s.get("fleet") or {}).get("fletching") or {}
         bands = [int(k) for k, v in (fl.get("levels_by_5") or {}).items() if v]
         if bands and fl.get("cutler"): up(fac.get(fl["cutler"]), "fletch", max(bands), "the Cutler's crew (5-level band)")
@@ -840,6 +846,67 @@ def mage_moves(ctx, prev, now):
     return out, notes
 
 
+# ---------------------------------------------------------------- the Ranged trainer's kit and food (swarm ranger.rs)
+# The Greenwardens' `train ranged` order is served by one east-side Woodcutter shooting Fred's chickens. A level-1 shortbow fires only bronze and
+# iron arrows (a bow refuses ammo above its own level). Stock 2026-12-02 (player saves): iron arrows 38k banked (+17k in Steels' packs), bronze 2k,
+# shortbows 135 banked, steel 13k (unusable until an oak shortbow). Each run tops the trainer's bank up by a raw hand-over (bank to bank, noted:
+# false) from the nearest big holder that is not working stock; the trainer reports its bank in its pod's status `rangers`. The givers' banks show
+# in Bot status.bank through toll.rs VIEW_EXTRA (shortbow, iron_arrow, bronze_arrow), as each bot next opens its bank.
+RANGER_TAG = f"{TAL_TAG}ranger-"
+RANGER_ITEMS = {  # status key: (obj, item, low (bank under it -> ask), chunk, least worth a hand-over)
+    "bank_bow": (841, "shortbow", 1, 1, 1),
+    "bank_arrows": (884, "iron_arrow", 300, 1500, 300),
+    "bank_food": (373, "swordfish", 8, 25, 8),
+}
+RANGER_BANK = (3011, 3354)   # the trainer's bank (swarm ranger.rs BANK)
+
+
+def rangers(ctx):
+    """account -> (pod, view) for every Ranged trainer a pod reports"""
+    out = {}
+    for pod, s in (ctx.get("states") or {}).items():
+        for a, v in ((s or {}).get("rangers") or {}).items(): out[a] = (pod, v)
+    return out
+
+
+def ranger_moves(ctx, prev, now):
+    """-> (live + new raw handover entries of a bow, arrows and food, giver -> trainer, notes). One live entry per trainer and item."""
+    rs = rangers(ctx)
+    live = [e for e in prev or [] if str(e.get("site", "")).startswith("ranger-") and now - e["at"] < TAL_SETTLE_S and e["to"] in rs]
+    job = {b["spec"]["account"]: (b.get("status") or {}).get("job") or b["spec"].get("job") for b in ctx["bots"]}
+    banks = banks_table()
+    reach = lambda name: name is None or math.dist(RANGER_BANK, dict(banks).get(name, (0, 9999))) <= MAGE_REACH
+    live = [e for e in live if job.get(e["from"]) not in MAGE_BUSY and reach(e.get("bank"))]
+    out, notes = list(live), []
+    owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
+    runners, pos = loot_runners_of(ctx), positions(ctx)
+    used = {}
+    for e in live: used[(e["from"], e["obj"])] = used.get((e["from"], e["obj"]), 0) + e["n"]
+    for a, (pod, v) in sorted(rs.items()):
+        for key, (obj, item, low, chunk, least) in RANGER_ITEMS.items():
+            have = v.get(key)
+            if have is None or have >= low or any(e["to"] == a and e["obj"] == obj for e in live): continue
+            held = [(n - used.get((b["spec"]["account"], obj), 0), b["spec"]["account"]) for b in ctx["bots"]
+                    for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a
+                    and (b.get("status") or {}).get("phase") not in TAL_AWAY
+                    and job.get(b["spec"]["account"]) not in MAGE_BUSY
+                    and (not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners) or job.get(b["spec"]["account"]) == "Duelist")]
+            held = [h for h in held if h[0] >= least and reach(meeting_bank(pos.get(h[1]), banks))]
+            # the trainer walks to the giver's bank: the nearest big holder first (a holder's n is worth n/10 tiles)
+            held.sort(key=lambda h: (math.dist(RANGER_BANK, (pos.get(h[1]) or (0, 9999))[:2]) - min(h[0], 2000) / 10, h[1]))
+            if not held:
+                notes.append(f"{a} wants {item}: no bank that is not working stock shows {least}+"); continue
+            n, giver = held[0]
+            n = min(chunk, n)
+            e = {"from": giver, "to": a, "obj": obj, "n": n, "noted": False, "tag": f"{RANGER_TAG}{now}-{len(out)}", "at": now, "site": f"ranger-{item}",
+                 "pod": owner_pod.get(giver), "rpod": pod}
+            b = meeting_bank(pos.get(giver), banks)
+            if b: e["bank"] = b
+            used[(giver, obj)] = used.get((giver, obj), 0) + n
+            out.append(e)
+    return out, notes
+
+
 def entry(house, seq, frm, to, item, n, work, now, base, pod):
     """one deliver entry. `base`: the house's delivered total (to the Architect) or the giver's holding (to the steward)
     when issued, to see it land; `pod`: the giver's pod (its control file runs it)"""
@@ -857,6 +924,7 @@ def gap_requests(house, item, need, lv, mine, ctx):
     out = []
     if g.get("ask_only"):
         return [{"type": "ask", "item": sub, "n": n * need, "to": frm, "for": item} for sub, n, frm in g["needs"] if frm != house]
+    if g.get("train_only") and best_lv >= g["level"]: return []
     if best_lv < g["level"]:
         out.append({"type": "training", "item": item, "skill": g["skill"], "level": g["level"], "best": best_lv,
                     "who": best[1] if best else None, "bots": g["bots"], "n": need,
@@ -991,9 +1059,9 @@ NAMES = {"steel_bar": ("steel bar", "steel bars"), "mithril_ore": ("mithril ore"
          "cosmic_talisman": ("cosmic talisman", "cosmic talismans"), "chaos_talisman": ("chaos talisman", "chaos talismans"),
          "fire_talisman": ("fire talisman", "fire talismans"), "earth_talisman": ("earth talisman", "earth talismans"),
          "water_talisman": ("water talisman", "water talismans"), "water_orb": ("water orb", "water orbs"),
-         "stafforb": ("unpowered orb", "unpowered orbs")}
+         "stafforb": ("unpowered orb", "unpowered orbs"), "ranged_50": ("magic longbow wielder", "magic longbow wielders")}
 SKILL = {"wc": "Woodcutting", "mine": "Mining", "smith": "Smithing", "fletch": "Fletching", "rc": "Runecraft", "prayer": "Prayer",
-         "attack": "Attack", "fish": "Fishing", "cook": "Cooking", "magic": "Magic", "craft": "Crafting"}
+         "attack": "Attack", "fish": "Fishing", "cook": "Cooking", "magic": "Magic", "craft": "Crafting", "ranged": "Ranged"}
 WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
 
 
@@ -1175,6 +1243,12 @@ def plan_all(ctx, prevs=None):
         mm, mn = mage_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
         r["talismans"] += mm
         r["notes"] += mn
+    # the Ranged trainer's kit rides on the Greenwardens' record (the same hand-over keys)
+    if "greenwardens" in recs:
+        r = recs["greenwardens"]
+        rm, rn = ranger_moves(ctx, prevs["greenwardens"].get("talismans"), ctx["now"])
+        r["talismans"] = (r.get("talismans") or []) + rm
+        r["notes"] += rn
     # an ask is a demand row on the house asked (STEWARDS.md "Inter-house asks"): it sees it in its own record
     for h, r in recs.items():
         r["asked"] = [{"by": o, **{k: q[k] for k in ("item", "n", "for")}} for o, ro in recs.items() if o != h

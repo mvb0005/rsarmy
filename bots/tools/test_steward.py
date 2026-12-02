@@ -407,6 +407,37 @@ class MageSupply(unittest.TestCase):
         self.assertEqual(m, []); self.assertIn("mindrune", n[0])
 
 
+class RangerSupply(unittest.TestCase):
+    def test_the_ranged_trainer_is_handed_a_bow_arrows_and_food(self):
+        def bot(a, job, bank, phase="Busy"):
+            return {"spec": {"account": a, "job": job}, "metadata": {"labels": {}}, "status": {"owner": "swarm-0", "phase": phase, "job": job, "bank": bank}}
+        bots = [bot("Fish", "Fisher", {"shortbow": 1, "swordfish": 60}), bot("Steel", "Duelist", {"iron_arrow": 1680}), bot("Gwen", "Carrier", {"iron_arrow": 9000}),
+                bot("Small", "Digger", {"iron_arrow": 120}), bot("Far", "Fisher", {"iron_arrow": 5000})]
+        view = {"level": 1, "bank_bow": 0, "bank_arrows": 0, "bank_food": 0}
+        ctx = {"bots": bots, "states": {"swarm-wood": {"rangers": {"Ranger": view}}, "swarm": {"fleet": {"bots": [
+            {"name": "Fish", "pos": [3011, 3354, 0]}, {"name": "Steel", "pos": [3094, 3491, 0]}, {"name": "Far", "pos": [2655, 3283, 0]}]}}}}
+        moves, notes = st.ranger_moves(ctx, [], 10_000)
+        got = {e["site"]: (e["from"], e["n"], e["to"], e["pod"], e["rpod"], e["noted"]) for e in moves}
+        self.assertEqual(got["ranger-shortbow"], ("Fish", 1, "Ranger", "swarm", "swarm-wood", False))
+        self.assertEqual(got["ranger-iron_arrow"][:3], ("Steel", 1500, "Ranger"), "a Steel's bank is no working stock; not the Carrier, not Far (Ardougne)")
+        self.assertEqual(got["ranger-swordfish"][:2], ("Fish", 25))
+        self.assertTrue(all(e["tag"].startswith(st.TAL_TAG) for e in moves))
+        again, _ = st.ranger_moves(ctx, moves, 10_060)
+        self.assertEqual([e["tag"] for e in again], [e["tag"] for e in moves], "in flight: not issued twice")
+        ctx["states"]["swarm-wood"]["rangers"]["Ranger"] = {**view, "bank_bow": 1, "bank_arrows": 900, "bank_food": 20}
+        self.assertEqual(st.ranger_moves(ctx, [], 10_000)[0], [])
+        ctx["states"]["swarm-wood"]["rangers"]["Ranger"] = {**view, "bank_bow": None, "bank_arrows": None, "bank_food": None}
+        self.assertEqual(st.ranger_moves(ctx, [], 10_000)[0], [], "bank unseen: nothing yet")
+
+    def test_ranged_50_is_a_training_order_only_and_closes_when_the_house_has_it(self):
+        self.assertEqual([x for x in st.GAPS["magic_longbow"]["needs"] if x[0] == "ranged_50"], [("ranged_50", 1, None)])
+        r = st.gap_requests("greenwardens", "ranged_50", 1, {}, [], {})
+        self.assertEqual([(x["type"], x["skill"], x["level"], x["best"]) for x in r], [("training", "ranged", 50, 0)])
+        self.assertTrue(st.trainable("ranged", 50))
+        done = st.gap_requests("greenwardens", "ranged_50", 1, {"greenwardens": {"ranged": (50, "Ada")}}, [], {})
+        self.assertEqual(done, [], "no bogus job order once the level is held")
+
+
 class TollPile(unittest.TestCase):
     """the Quartermaster's toll pile (swarm tollpile.rs): its bars and ore are house stock it delivers direct"""
     def bots(self, qm_bank, smiths=None):

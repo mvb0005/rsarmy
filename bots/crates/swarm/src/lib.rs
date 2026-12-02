@@ -2,6 +2,7 @@
 //! Binaries: `rsbot` (single bot / simple swarm, src/main.rs) and `rcarmy` (src/bin/rcarmy.rs).
 pub mod altar;
 pub mod mage;
+pub mod ranger;
 pub mod potter;
 pub mod army;
 pub mod chatmarket;

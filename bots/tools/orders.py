@@ -51,9 +51,11 @@ BRANCH = {"maple_logs": "wood-bows", "magic_logs": "wood-bows", "yew_longbow": "
           "runite_ore": "charter-smithing", "runite_bar": "charter-smithing"}
 # training orders: where the skill would be trained, by skill (a hint for the reader, not a reason)
 TRAIN_HINT = {"mine": "charter-smithing has the Mining 85 training sites", "fletch": "wood-bows has the Bowyer",
+              "ranged": "ranger.rs (a Greenwardens Woodcutter at Fred's chickens: a shortbow, iron arrows picked back up)",
               "magic": "mage.rs (ninth-altar RC Miner at the Falador farm's chickens: wind strike, wind bolt)", "craft": "the Bowyer to 10; potter.rs (ninth-altar RC Miner at the wheel) past it"}
 # a training order no behaviour on main trains (steward.TRAINABLE says which do): the missing capability, by skill
-MISSING = {"magic": "a Magic trainer: no bot casts for xp (a spell-casting role that gets the house's best bot to Magic 56 for the water orb)",
+MISSING = {"ranged": "a Ranged trainer: nothing shoots for xp (ranger.rs)",
+           "magic": "a Magic trainer: no bot casts for xp (a spell-casting role that gets the house's best bot to Magic 56 for the water orb)",
            "craft": "a Crafting trainer past 10: the Bowyer's spinning stops at 10 (wood.rs SPIN_FLAX_AT); glassblowing at the Falador furnace "
                     "(Crafting 46 for the unpowered orb) or another role above it",
            "fletch": "a Fletching trainer", "mine": "a Mining trainer", "smith": "a Smithing trainer"}
@@ -68,6 +70,8 @@ def mine_sites():
 def pinned(r, mine, table_site_mins):
     """the house bots a trainable order's pin holds now. `mine`: account -> bot_table entry (the house's bots). Mining: Digger on the
     highest ore band its level allows (the best bot below the target is the pin); Fletching/Crafting: on the yew crew."""
+    if r["skill"] == "ranged":   # the house's Ranged trainer (swarm ranger.rs): a Greenwardens Woodcutter at Fred's chickens
+        return [a for a, b in mine.items() if b.get("ranger")]
     if r["skill"] == "magic":   # the house's Magic trainer (swarm mage.rs): an RC Miner at the Falador farm's chickens
         return [a for a, b in mine.items() if b.get("mage")]
     if r["skill"] in ("fletch", "craft"):
@@ -117,6 +121,8 @@ def bot_table(bots, states):
             if a in out: out[a]["altar"] = v.get("site"); out[a]["altar_talisman"] = bool(v.get("talisman"))
         for a, v in (s.get("potters") or {}).items():   # the Crafting trainer (swarm potter.rs): the potter's wheel
             if a in out: out[a]["potter"] = v; out[a]["lv"]["craft"] = max(out[a]["lv"].get("craft", 0), v.get("level") or 0)
+        for a, v in (s.get("rangers") or {}).items():   # the Ranged trainer (swarm ranger.rs)
+            if a in out: out[a]["ranger"] = v; out[a]["lv"]["ranged"] = max(out[a]["lv"].get("ranged", 0), v.get("level") or 0)
         for a, v in (s.get("mages") or {}).items():   # the Magic trainer (swarm mage.rs)
             if a in out: out[a]["mage"] = v; out[a]["lv"]["magic"] = max(out[a]["lv"].get("magic", 0), v.get("level") or 0)
         m = s.get("main") or {}

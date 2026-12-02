@@ -424,7 +424,7 @@ pub fn at_underground_site(w: &World) -> bool {
     l == 0 && z >= 6400 && try_sites().is_some_and(|s| s.sites.iter().any(|st| st.center[1] >= 6400 && (st.center[0] - x).abs().max((st.center[1] - z).abs()) <= 30))
 }
 /// The hub (west of White Wolf Mountain, boats away): x < 2850. Falador (2945) and Rimmington (2969) are mainland.
-pub(crate) fn west_side(x: i32) -> bool { x < 2850 }
+pub fn west_side(x: i32) -> bool { x < 2850 }
 /// An altar interior (z 48xx under Ardougne's x) is entered from the east ruins: its x is not the west side (Fen Beryl, 2026-11-26).
 /// True when a Travel to `goal` crosses White Wolf Mountain and the bot can't pay the boats (2*BOAT_FARE+10 coins): the walk
 /// has no safe path (exposed 332 > 330) and the trip would only fail, call for help and relog.
@@ -529,7 +529,7 @@ pub fn set_orders(v: &serde_json::Value) -> Option<String> {
 }
 pub fn orders() -> Vec<Order> { ORDERS.lock().clone() }
 /// the faction label of a bot (kube view); None without a view
-fn house_of<'a>(s: &'a Shared, name: &str) -> Option<&'a str> { s.kube.as_ref().and_then(|k| k.faction.get(name)).map(|f| f.as_str()) }
+pub fn house_of<'a>(s: &'a Shared, name: &str) -> Option<&'a str> { s.kube.as_ref().and_then(|k| k.faction.get(name)).map(|f| f.as_str()) }
 /// The house's open order bots for a crewed wood tier (wood::want): the largest order naming it, if any
 pub fn order_bots_for(house: &str, site: &str) -> Option<usize> { ORDERS.lock().iter().filter(|o| !o.train && o.house == house && o.sites.iter().any(|x| x == site)).map(|o| o.bots).max() }
 /// `order_bots_for`, only the orders the steward marked ready (an altar line needs its talisman in stock: altar.rs `line_cap`)
@@ -1349,6 +1349,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             v
         }
         Job::Woodcutter | Job::Digger | Job::Fisher => {
+            // the Greenwardens' Ranged trainer (ranger.rs) plans for itself: bank, Fred's chickens, the arrows back
+            if m.job == Job::Woodcutter && crate::ranger::is(&m.name) { return crate::ranger::plan(&m.name, w, rt); }
             // a pilot's daily combat shift (farm.rs; Fishers and Diggers): food, kit, the pen; after it, the kit and leftovers to the bank
             // (a Digger's food: its own bank, else the cooks' desk; never the guild pantry, whose door wants Fishing 68)
             if crate::farm::shift_job(m.job) {
@@ -3092,6 +3094,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // a courier eats every frame and escapes when it can't (courier.rs: the user's food/escape rules)
     // (questing as a guest, the quest role's survival tick eats instead: rcarmy runs it for every active quester)
     if m.job == Job::Carrier && !crate::quest::role::active(name) { crate::courier::tick(name, w, out, exec, sh); }
+    // the Ranged trainer eats every frame and escapes when it can't (ranger.rs)
+    if m.job == Job::Woodcutter && crate::ranger::is(name) { crate::ranger::tick(name, w, out, exec, sh); }
     if m.job == Job::Carrier { crate::supply::report_held(name, w); }
     // watchdogs: a trade window open 20 s is dead; any other interface stuck 30 s is closed
     if in_trade(w) { ss.trade_seen = Some(Instant::now()); let t = *ss.trade_since.get_or_insert_with(Instant::now);
@@ -3133,7 +3137,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // wield the tool (frees a slot; woodcutting/mining work with it worn)
     // (not on a combat shift: a Digger fights with the banked sword it wields there, and the tool back in hand every 3 s made a
     // wield loop; the shift's return_plan unwields the sword, and this wields the pickaxe again)
-    if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface && !crate::farm::on_shift(name)
+    if !in_trade(w) && w.chat.is_none() && ss.last_wield.elapsed() > Duration::from_secs(3) && w.region() == Region::Surface && !crate::farm::on_shift(name) && !crate::ranger::is(name)
         && !crate::deliver::busy(name) && !crate::handover::busy(name) {
         let tool = match m.job { Job::Digger | Job::Woodcutter => crate::supply::tool_wield(m.job, w), Job::Smith => Some(BRONZE_PICKAXE), _ => None };
         if let Some(t) = tool { if let Some(slot) = w.inv.first_slot(t) { out.wield_slot(t, slot); ss.last_wield = Instant::now(); } }
@@ -3149,7 +3153,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let trading = in_trade(w);
         let (owners, plant_turn) = crate::army::events_observe(name, w, sh, ev);
         // (a Fisher or Digger on a combat shift in its pen fights back: farm.rs shifts)
-        ev.flee_attackers = m.job.flees_attackers() && !(crate::farm::shift_job(m.job) && crate::farm::shift_fighting(name, w)) && (!crate::quest::role::active(name) || crate::quest::role::survival(name).is_none());
+        ev.flee_attackers = m.job.flees_attackers() && !crate::ranger::is(name) && !(crate::farm::shift_job(m.job) && crate::farm::shift_fighting(name, w)) && (!crate::quest::role::active(name) || crate::quest::role::survival(name).is_none());
         ev.poison_care = ev.flee_attackers && m.job != Job::Thief;
         ev.note_target(exec.npc_target());
         if let Some(p) = ev.interrupt(name, w, trading, exec.busy(), &owners, &plant_turn) {

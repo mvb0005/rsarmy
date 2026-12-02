@@ -128,6 +128,14 @@ class Coverage(unittest.TestCase):
         x, t = self.one(NA, req, bots, {"swarm-rc": {**state(), "mages": {"M2": {"level": 9, "xp": 500, "bank_chaos": 900}}}})
         self.assertEqual((x["serving"], x["serving_bots"], x["reasons"], t["coverage"]), (1, ["M2"], {}, 1.0))
 
+    def test_the_ranged_trainer_serves_the_greenwardens_ranged_order(self):
+        req = {"type": "training", "item": "ranged_50", "skill": "ranged", "level": 50, "best": 0, "bots": 1, "job": "Woodcutter", "site_key": None}
+        bots = [bot("R1", GREEN, "Woodcutter", "oak_varrock"), bot("R2", GREEN, "Woodcutter", "oak_varrock")]
+        x, _ = self.one(GREEN, req, bots, {"swarm-wood": state()})
+        self.assertEqual((x["serving"], x["reasons"]), (0, {"trainable": 1}))
+        x, t = self.one(GREEN, req, bots, {"swarm-wood": {**state(), "rangers": {"R2": {"level": 9, "xp": 500, "bank_arrows": 900}}}})
+        self.assertEqual((x["serving"], x["serving_bots"], x["reasons"], t["coverage"]), (1, ["R2"], {}, 1.0))
+
     def test_a_closed_order_the_bots_still_hold_counts_as_served(self):
         closed = {"type": "job", "item": "mithril_ore", "job": "Digger", "bots": 2, "skill": "mine", "level": 55, "site_key": MITH, "at": 900}
         gone = {"type": "job", "item": "maple_logs", "job": "Woodcutter", "bots": 6, "skill": "wc", "level": 45, "site_key": ["trees_maple"], "at": 900}

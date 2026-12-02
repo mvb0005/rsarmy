@@ -1121,6 +1121,19 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         let dealt = swarm::potter::deal(swarm::mage::wanted().is_some(), &swarm::mage::trainers(), &cands, &valid);
         if let Some(l) = swarm::mage::set_trainers(dealt) { s.event(l); }
     }
+    // the Ranged trainer the Greenwardens' `train ranged` order opens (ranger.rs): one online east-side Woodcutter of the house (the wood pod's;
+    // never the Bowyer, a crew member, a steward or an Unbanked oath-sworn), kept while the order stands and for the dwell after. It stays a
+    // Woodcutter on disk: fleet::plan hands its thinking to ranger::plan
+    {
+        let fit = |m: &swarm::army::Member| m.job == Job::Woodcutter && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && swarm::fleet::house_of(&s, &m.name) == Some(swarm::ranger::HOUSE)
+            && !m.site.as_deref().and_then(|n| swarm::fleet::sites().site(n)).is_some_and(|x| x.crew.is_some() || swarm::fleet::west_side(x.center[0]))
+            && !swarm::toll::is_steward(&m.name) && !swarm::oath::member(&s, &m.name) && swarm::wood::bowyer(&s).as_deref() != Some(m.name.as_str());
+        let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| fit(m) && !swarm::handover::pending(&m.name)).map(|m| m.name.clone()).collect(); c.sort(); c };
+        // (a trainer that never started and is held in a hand-over is replaced, like the mage's)
+        let valid = |a: &str| s.roster.iter().any(|m| m.name == a && fit(m)) && (swarm::ranger::started(a) || !swarm::handover::pending(a));
+        let dealt = swarm::potter::deal(swarm::ranger::wanted().is_some(), &swarm::ranger::trainers(), &cands, &valid);
+        if let Some(l) = swarm::ranger::set_trainers(dealt) { s.event(l); }
+    }
     let altars = swarm::altar::assigned();
     let mut moved = vec![];
     for m in s.roster.iter_mut() {

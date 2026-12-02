@@ -54,7 +54,9 @@ pub fn is_steward(name: &str) -> bool { STEWARD.lock().values().any(|a| a.eq_ign
 /// not open now (the last view stands). Bot status `bank` (kube_bots.rs) carries it for the steward planner.
 /// held items the planner routes that no Work asks for: the altar talismans (altar.rs; steward.py `talisman_moves` hands one
 /// to an altar crafter from whoever banks it). (name, obj, notable)
-pub const VIEW_EXTRA: &[(&str, u16, bool)] = &[("earth_talisman", 1440, true), ("fire_talisman", 1442, true), ("water_talisman", 1444, true)];
+/// (+ the Ranged trainer's kit, ranger.rs: steward.py `ranger_moves` hands a shortbow and iron arrows from whoever banks them)
+pub const VIEW_EXTRA: &[(&str, u16, bool)] = &[("earth_talisman", 1440, true), ("fire_talisman", 1442, true), ("water_talisman", 1444, true),
+    ("shortbow", 841, false), ("iron_arrow", 884, false), ("bronze_arrow", 882, false)];
 pub fn bank_view(w: &crate::world::World) -> Option<std::collections::BTreeMap<String, u32>> {
     if w.main_if != Some(crate::ids::IF_BANK) || !w.bank_seen { return None; }
     Some(crate::architect::ITEMS.iter().chain(VIEW_EXTRA).filter_map(|(name, o, notable)| {

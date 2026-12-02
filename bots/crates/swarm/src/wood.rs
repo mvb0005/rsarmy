@@ -96,7 +96,7 @@ pub fn crews(s: &mut Shared, moves: &mut usize) {
 /// The next crew member for `site` (crews' rule), if any qualifies
 pub fn pick(s: &Shared, site: &Site) -> Option<String> { pick_with(s, site, &crate::toll::is_steward) }
 fn pick_with(s: &Shared, site: &Site, steward: &dyn Fn(&str) -> bool) -> Option<String> {
-    let ok = |m: &&Member| m.job == Job::Woodcutter && !m.retired && online(s, &m.name) && !crewed(m.site.as_deref()) && of_house(s, &m.name)
+    let ok = |m: &&Member| m.job == Job::Woodcutter && !m.retired && online(s, &m.name) && !crewed(m.site.as_deref()) && of_house(s, &m.name) && !crate::ranger::is(&m.name)
         && !steward(&m.name) && !crate::oath::member(s, &m.name)
         && fleet::skill_level(s, &m.name, "wc") >= site.min && fleet::can_cross_to(s, &m.name, site);
     let shafts = |m: &Member| m.site.as_deref().and_then(|n| fleet::sites().site(n)).is_some_and(|x| fleet::wc_tier(x) == 0);

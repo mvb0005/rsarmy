@@ -669,6 +669,7 @@ impl Shared {
             "altars": crate::altar::status(),
             "potters": crate::potter::status(),
             "mages": crate::mage::status(),
+            "rangers": crate::ranger::status(),
             "ess_flow": {
                 // last 30 minutes, oldest first (a minute with no activity is 0)
                 "mined": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.1).unwrap_or(0) }).collect::<Vec<_>>(),
