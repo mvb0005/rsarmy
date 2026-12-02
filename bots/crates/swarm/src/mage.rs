@@ -69,7 +69,15 @@ static SEEN: Mutex<Option<(u8, Instant)>> = Mutex::new(None);
 pub fn is(name: &str) -> bool { TRAINERS.lock().contains(name) }
 pub fn trainers() -> BTreeSet<String> { TRAINERS.lock().clone() }
 /// the trainer has seen its bank (it has worked): the deal keeps it even while a hand-over feeds it
-pub fn started(name: &str) -> bool { VIEWS.lock().get(name).is_some_and(|v| v.bank_air.is_some()) }
+pub fn started(name: &str) -> bool { VIEWS.lock().get(name).is_some_and(|v| v.bank_air.is_some()) || STARTED.lock().contains(name) }
+/// trainers that have seen their bank, kept across a restart: a deploy empties VIEWS, and a trainer fed by a hand-over then read as
+/// "never started" and was re-dealt (Finn Scoria, Magic 39, to Cinnabar at the swarm-rc deploy of 2026-12-02)
+const STARTED_PATH: &str = ".tui/mage-started.json";
+static STARTED: LazyLock<Mutex<BTreeSet<String>>> = LazyLock::new(|| Mutex::new(std::fs::read_to_string(STARTED_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()));
+fn note_started(name: &str) {
+    let mut s = STARTED.lock();
+    if s.insert(name.to_string()) { let _ = std::fs::write(STARTED_PATH, serde_json::to_string(&*s).unwrap_or_default()); }
+}
 pub fn set_trainers(t: BTreeSet<String>) -> Option<String> {
     let mut cur = TRAINERS.lock();
     if *cur == t { return None; }
@@ -184,6 +192,7 @@ pub fn tick(name: &str, w: &World, out: &mut crate::net::Out, exec: &mut Exec, s
     let prev_level = e.level;
     let held = |o: u16| seen.then(|| w.bank.count(o) + w.inv.count(o));
     let want = waiting_for(w).map(String::from);
+    if seen { note_started(name); }
     *e = View { level, xp, xp_gained: gained, xp_h: xph, bank_chaos: held(CHAOS), bank_air: held(AIR), bank_mind: held(MIND), bank_food: held(SWORDFISH),
                 pack_casts: casts(w, sp), food: survive::food_count(w), want: want.clone(), spell: if sp.rune == CHAOS { "wind bolt" } else { "wind strike" } };
     if level != prev_level && prev_level != 0 {
