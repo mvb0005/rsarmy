@@ -17,6 +17,7 @@ bots/tools/triage.py --brief 3            # + debug briefs: newest example and t
 bots/tools/triage.py --deaths --completes 120   # deaths since the reload (job, place, nearest npc, respawned) + Steel COMPLETEs per quest
 bots/tools/triage.py --job Fisher --since 30 | --bot Flint | --class relog-loop | --json
 bots/tools/triage.py --since 1015 --until 780   # replay a past window (an explicit --since replaces the reload window)
+bots/tools/idle.py [--min 60] [--json]    # whole-army census: producing / idle-online / offline / paused / standing, per job and pod, top 15 longest
 bots/tools/fixes.py add --scope job:Buyer|quest:<id>|bot:<Name> --sha <sha> --class <class> --expect "<checkable>" --by <agent>
 bots/tools/fixes.py add … --at X,Z[,R]    # a fix for a place: any bad incident near it is a regression
 bots/tools/fixes.py add … --match REGEX   # only incidents whose line matches count (one desk, one quest step, one npc):
@@ -37,6 +38,11 @@ status file is stale (triage prints `ARMY DOWN` and nothing else). Not suppresse
 `login-timeout` once ≥ 5 bots hit it in one quiet period (a pod-wide outage, not reload noise: 504 bots for 13 min, 2026-11-28).
 One root usually shows as several classes on the same bots (no path → too many failures → relog → login failed).
 triage clusters them; **debug the headline class, not the tail.**
+
+Reading `idle.py`: "unproductive" = idle-online + offline for >= --min minutes; paused and standing (desk) bots are counted
+but exempt. Group the longest bots by job and state: one root cause per group, not one per bot. The gate prints
+`GROWING idle: a -> b bots unproductive (...)` / `NEW idle: ...` when the total rises by max(3, 10%) or a bot is newly
+>60 min offline/idle (triage clusters never show idle bots spread over many places).
 
 ## Classes: severity, and the first check (defined in triage.py `CLASSES`)
 | class | sev | first check |

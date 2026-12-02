@@ -37,5 +37,40 @@ class Gate(unittest.TestCase):
         self.assertEqual(len(out), 1)
 
 
+def bot(name, status, m=90, job="Fisher", pod="swarm-0"):
+    return {"name": name, "job": job, "pod": pod, "status": status, "min": m, "state": "", "site": ""}
+
+
+class IdleLines(unittest.TestCase):
+    def pods(self, n, status="idle-online", job="Fisher"):
+        return {"swarm-0": [bot(f"b{i}", status, job=job) for i in range(n)] + [bot("ok", "producing", 0)]}
+
+    def test_rising_count_fires(self):
+        prev = {"total": 14, "bots": [f"swarm-0|b{i}" for i in range(14)]}
+        out, names = gate.idle_lines(self.pods(22), prev)
+        self.assertEqual(out, ["GROWING idle: 14 -> 22 bots unproductive (Fisher 22)"]); self.assertEqual(len(names), 22)
+
+    def test_stable_count_is_quiet(self):
+        prev = {"total": 14, "bots": [f"swarm-0|b{i}" for i in range(14)]}
+        self.assertEqual(gate.idle_lines(self.pods(14), prev)[0], [])
+        # +1 is under max(3, 10%) but the new long-idle bot is its own line
+        self.assertIn("NEW idle: 1 bots", gate.idle_lines(self.pods(15), prev)[0][0])
+
+    def test_offline_counts_and_new_long_bot_fires(self):
+        pods = {"swarm-wood-0": [bot("Gwen Thatch", "offline", 185, "Woodcutter", "swarm-wood-0")]}
+        out, _ = gate.idle_lines(pods, {"total": 0, "bots": []})
+        self.assertEqual(len(out), 1); self.assertIn("Gwen Thatch (Woodcutter, swarm-wood-0, offline 185 min)", out[0])
+        # known already: quiet
+        self.assertEqual(gate.idle_lines(pods, {"total": 1, "bots": ["swarm-wood-0|Gwen Thatch"]})[0], [])
+
+    def test_standing_paused_and_producing_are_not_counted(self):
+        pods = {"swarm-0": [bot("q", "standing"), bot("p", "paused"), bot("w", "producing", 0)]}
+        self.assertEqual(gate.idle_lines(pods, {"total": 0, "bots": []})[0], [])
+        self.assertEqual(gate.idle_lines(pods, None)[0], [])
+
+    def test_first_run_reports_once(self):
+        self.assertEqual(gate.idle_lines(self.pods(4), None)[0], ["NEW idle: 4 bots unproductive (Fisher 4)"])
+
+
 if __name__ == "__main__":
     unittest.main()

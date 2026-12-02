@@ -11,12 +11,21 @@ then a last line `GATE: quiet` or `GATE: <n> changed`. The /loop prompt runs thi
 something changed (user, 2026-11-30: script-first triage, an agent only for new or growing clusters). Known clusters
 that hold steady are backlog work, not a reason to wake a model every cycle.
 
+One more line comes from idle.py (the whole-army census, not a cluster):
+
+  GROWING idle: <prev> -> <n> bots unproductive (Fisher 6, BankFerry 5, ...)   total up by >= max(3, 10%)
+  NEW idle: <n> bots unproductive >60 min since the last run: <name pod status min>, ...   (new offline/idle-online bots)
+
 State lives in ~/.local/state/rsarmy/triage-gate.json (a file, not a host service). --reset forgets it, so the next run
 reports every cluster as NEW.
 
     bots/tools/triage-gate.py [--since 30] [--min-bots 3] [--reset]
 """
-import argparse, json, os, pathlib, subprocess, sys, time
+import argparse, importlib.util, json, os, pathlib, subprocess, sys, time
+
+_spec = importlib.util.spec_from_file_location("idle", pathlib.Path(__file__).with_name("idle.py"))
+idle = importlib.util.module_from_spec(_spec)  # loaded lazily-safe: idle.py only dispatches to pods with --census in argv
+_spec.loader.exec_module(idle)
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 STATE = pathlib.Path(os.path.expanduser("~/.local/state/rsarmy/triage-gate.json"))
@@ -59,6 +68,28 @@ def changes(pods, prev, min_bots):
     return out
 
 
+def idle_lines(pods, prev, min_min=60):
+    """The idle.py census against the last run. prev = {"total": n, "bots": ["pod|name", ...]} or None (first run: the
+    whole census is NEW once). Fires when the unproductive total rose by max(3, 10% of the last total), or when any
+    offline / idle-online bot is new since the last run."""
+    bad = [b for bs in pods.values() for b in bs if b["status"] in ("idle-online", "offline")]
+    now = {f"{b['pod']}|{b['name']}": b for b in bad}
+    lines, n = [], len(bad)
+    if prev is None:
+        if n: lines.append(f"NEW idle: {n} bots unproductive ({idle.by_job(bad)})")
+        return lines, sorted(now)
+    old = set(prev.get("bots", []))
+    if n - prev["total"] >= max(3, 0.1 * prev["total"]):
+        lines.append(f"GROWING idle: {prev['total']} -> {n} bots unproductive ({idle.by_job(bad)})")
+    else:
+        new = sorted((b for k, b in now.items() if k not in old and b["min"] >= min_min), key=lambda b: -b["min"])
+        if new:
+            lines.append(f"NEW idle: {len(new)} bots unproductive > {min_min} min since the last run: "
+                         + ", ".join(f"{b['name']} ({b['job']}, {b['pod']}, {b['status']} {b['min']} min)" for b in new[:5])
+                         + (f", +{len(new) - 5} more" if len(new) > 5 else ""))
+    return lines, sorted(now)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--since", type=int, default=30, help="triage window, minutes (default 30, one cycle)")
@@ -70,16 +101,25 @@ def main():
     if STATE.exists() and not a.reset:
         try: seen = json.loads(STATE.read_text()).get("seen", {})  # key -> [last_seen_t, bots then]
         except ValueError: seen = {}
+    prev_idle = None
+    if STATE.exists() and not a.reset:
+        try: prev_idle = json.loads(STATE.read_text()).get("idle")
+        except ValueError: pass
     seen = {k: v for k, v in seen.items() if now - v[0] < MEMORY_S}
     prev = {k: v[1] for k, v in seen.items()}
     pods = run_triage(a.since, a.top)
     if not pods:
         print("GATE: triage returned nothing (pods down?): wake the watchdog"); return
     lines = changes(pods, prev, a.min_bots)
+    census, idle_state = idle.collect(60), prev_idle
+    if census:
+        il, names = idle_lines(census, prev_idle, 60)
+        lines += il
+        idle_state = {"total": len(names), "bots": names}
     STATE.parent.mkdir(parents=True, exist_ok=True)
     for p, cs in pods.items():
         for c in cs: seen[key(p, c)] = [now, len(c["bots"])]
-    STATE.write_text(json.dumps({"t": now, "seen": seen}))
+    STATE.write_text(json.dumps({"t": now, "seen": seen, "idle": idle_state}))
     for l in lines: print(l)
     print("GATE: quiet" if not lines else f"GATE: {len(lines)} changed")
 
