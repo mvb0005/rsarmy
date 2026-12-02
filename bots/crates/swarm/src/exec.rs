@@ -646,7 +646,7 @@ impl Exec {
             }
             Action::UseOnLoc { id, x, z, obj, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
-                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {obj} on loc {id}: timed out at {:?}", w.pos())); }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {obj} on loc {id}: timed out at {:?} (heard {:?})", w.pos(), w.recent.iter().rev().take(3).map(|(_, m)| m.chars().take(60).collect::<String>()).collect::<Vec<_>>())); }
                 else {
                     // standing at the loc already (one cook after another): no need to wait out the 1.2 s stillness
                     if since_send >= Duration::from_secs(6) && (still >= Duration::from_millis(1200) || w.dist(*x, *z) <= 1) {

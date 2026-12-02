@@ -48,6 +48,7 @@ pub const HOUSE: &str = "greenwardens";
 const FLAX_LOC: u16 = 2646;
 const FLAX_AT: [(i32, i32); 3] = [(2887, 3424), (2888, 3423), (2890, 3438)];
 /// the spinning wheel nearest Taverley: Falador (loc 2644 at 2981,3314, ground floor; risk 5)
+const SPINNING_WHEEL_LOC: u16 = 2644;
 const FLAX_WHEEL: (u8, i32, i32) = (0, 2981, 3314);
 /// the general store's shears (lumbridge.inv generalshop1 stock3 → slot 2)
 const SHEARS_SLOT: usize = 2;
@@ -119,7 +120,16 @@ pub fn bowyer(s: &Shared) -> Option<String> {
 /// 1 each when absent). Once the steward has delivered one it makes the next, so its bank ends holding the target.
 pub fn bow_target(s: &Shared, bow: u16) -> u32 {
     let name = if bow == YEW_LONGBOW { "yew_longbow" } else { "magic_longbow" };
-    s.fleet.bows.get(name).copied().unwrap_or(1)
+    s.fleet.bows.get(name).copied().unwrap_or(if made(name) { 0 } else { 1 })
+}
+
+/// A keystone bow the Bowyer has strung and banked once, remembered on the volume (a deploy forgets memory; 2026-12-02): the
+/// steward delivers it, the bank then reads 0 again, and without this the Bowyer would make a second one for nothing.
+const MADE_PATH: &str = ".tui/bowyer-made.json";
+fn made(bow: &str) -> bool { std::fs::read_to_string(MADE_PATH).ok().and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok()).is_some_and(|v| v.iter().any(|b| b == bow)) }
+fn mark_made(bow: &str) {
+    let mut v: Vec<String> = std::fs::read_to_string(MADE_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    if !v.iter().any(|b| b == bow) { v.push(bow.to_string()); let _ = std::fs::write(MADE_PATH, serde_json::to_string(&v).unwrap_or_default()); }
 }
 
 /// held and banked (the bank as last seen), notes too
@@ -188,26 +198,84 @@ pub fn bowyer_step(w: &World, rt: &Routes, (yew_want, magic_want): (u32, u32)) -
     }
     // 2. a strung keystone in the pack: to the bank at once (a death keeps 3 items)
     let strung: Vec<BankOp> = [YEW_LONGBOW, MAGIC_LONGBOW].into_iter().filter(|o| w.has(*o)).map(BankOp::DepositAll).collect();
-    if !strung.is_empty() { return Some(("banking the strung longbow".into(), Some(at_bank(w, rt, strung)?))); }
+    if !strung.is_empty() {
+        for (o, n) in [(YEW_LONGBOW, "yew_longbow"), (MAGIC_LONGBOW, "magic_longbow")] { if w.has(o) { mark_made(n); } }
+        return Some(("banking the strung longbow".into(), Some(at_bank(w, rt, strung)?)));
+    }
     let need_yew = fl >= STRING_YEW_AT && have(w, YEW_LONGBOW) < yew_want;
     let need_magic = fl >= STRING_MAGIC_AT && have(w, MAGIC_LONGBOW) < magic_want;
+    // 2b. the funnel: Fletching under 85 with the magic longbow still wanted, and the yew keystone out of the way
+    if !need_yew && fl < STRING_MAGIC_AT && have(w, MAGIC_LONGBOW) < magic_want {
+        if let Some((l, v)) = funnel_step(w) { return Some((l, Some(v))); }
+    }
     if !need_yew && !need_magic { return None; }
-    // 3. the bowstrings: made (string_step), or out of the bank
-    let strings = need_yew as u32 + need_magic as u32;
+    // 3. the bowstrings: made (string_step), or out of the bank. Both are made on the one flax trip (the magic longbow's
+    //    comes due at 85, a flax trip from the west of the mountain, so it is spun now, while the Bowyer is east)
+    let strings = need_yew as u32 + (have(w, MAGIC_LONGBOW) < magic_want) as u32;
     if have(w, BOW_STRING) < strings { return string_step(w, rt, strings - have(w, BOW_STRING)).map(|(s, v)| (s, Some(v))); }
     if !w.has(BOW_STRING) {
         return Some(("taking the bowstrings out of the bank".into(), Some(at_bank(w, rt, vec![BankOp::WithdrawN { obj: BOW_STRING, n: strings }])?)));
+    }
+    // 4a. an unstrung yew longbow already in the bank (older work: 714 at 2026-12-02): string it, no log to cut
+    if need_yew && !w.has(UNSTRUNG_YEW_LONGBOW) && w.bank.count(UNSTRUNG_YEW_LONGBOW) > 0 {
+        return Some(("taking an unstrung yew longbow out of the bank".into(), Some(at_bank(w, rt, vec![BankOp::WithdrawN { obj: UNSTRUNG_YEW_LONGBOW, n: 1 }])?)));
+    }
+    // 4b. a magic log out of the bank (the funnel's reserve: FUNNEL_KEEP), else it cuts one
+    if need_magic && !need_yew && !w.has(MAGIC_LOGS) && !w.has(UNSTRUNG_MAGIC_LONGBOW) && w.bank.count(MAGIC_LOGS) > 0 {
+        return Some(("taking a magic log out of the bank".into(), Some(at_bank(w, rt, vec![BankOp::WithdrawN { obj: MAGIC_LOGS, n: 1 }])?)));
     }
     // 4. the unstrung bow from a held log (a yew from the crew's own trees; a magic log it cut itself, one at a time)
     if !w.has(fleet::KNIFE) { return None; }
     for (log, due) in [(YEW_LOGS, need_yew), (MAGIC_LOGS, need_magic)] {
         if !due || !w.has(log) { continue; }
         let (menu, button) = fleet::fletch_pick(log, fl)?;
-        return Some((format!("fletching a {} longbow", if log == YEW_LOGS { "yew" } else { "magic" }), Some(vec![Action::Fletch { knife: fleet::KNIFE, log, menu, button, timeout: 30 }])));
+        return Some((format!("fletching a {} longbow", if log == YEW_LOGS { "yew" } else { "magic" }), Some(vec![Action::Fletch { knife: fleet::KNIFE, log, menu, button, timeout: 20 + 2 * w.inv.count(log) as u64 }])));
     }
     if need_magic && !need_yew { return Some(("cutting a magic log for the magic longbow".into(), None)); }
     None
 }
+
+/// The funnel's station: Seers' bank (fleet BANKS, chatmarket BANK_NAMES "seers"), where the magic and maple crews bank and the
+/// steward's hand-overs (steward.py fletch_moves) bring the log stacks as notes. Fletching needs no station but a bank: the
+/// Bowyer stands at the booth and cycles bank (deposit the bows, take the next load), fletch the whole pack, bank.
+pub const FUNNEL_BANK: usize = 8;
+/// the magic logs the funnel leaves for the magic longbow itself and a spare
+pub const FUNNEL_KEEP: u32 = 5;
+/// what the pack holds besides the logs: the knife and the coins (the boat fares); everything else goes to the bank
+const FUNNEL_PACK: u32 = 26;
+
+/// The funnel log kinds, best Fletching xp per log first (content skill_fletching cut_logs.dbrow, 2 ticks a log for all):
+/// the magic shortbow at 80 (83.3 xp), the yew longbow at 70 (75), the maple longbow at 55 (58.3).
+fn funnel_kinds(fl: u8) -> impl Iterator<Item = u16> { [(MAGIC_LOGS, 80), (YEW_LOGS, 70), (MAPLE_LOGS, 55)].into_iter().filter(move |(_, l)| fl >= *l).map(|(o, _)| o) }
+
+/// logs usable by the funnel: the bank, the notes held and the pack (the magic ones less the keystone's reserve)
+fn funnel_stock(w: &World, log: u16) -> u32 {
+    let n = w.bank.count(log) + w.inv.count(log) + w.inv.count(log + 1);
+    if log == MAGIC_LOGS { n.saturating_sub(FUNNEL_KEEP) } else { n }
+}
+
+/// The funnel's next step for the Bowyer, from the pack and the bank as last seen (a restart picks up where it was): None when
+/// there is nothing to fletch (no knife, no logs anywhere: the crew's own work goes on, and a hand-over to us brings the logs).
+pub fn funnel_step(w: &World) -> Option<(String, Vec<Action>)> {
+    if !w.has(fleet::KNIFE) { return None; }
+    let fl = w.level(fleet::STAT_FLETCHING);
+    let b = fleet::BANKS[FUNNEL_BANK];
+    // logs in the pack: fletch them all (one Make X)
+    if let Some((log, n)) = funnel_kinds(fl).map(|l| (l, w.inv.count(l))).filter(|(_, n)| *n > 0).max_by_key(|(_, n)| *n) {
+        let (menu, button) = fleet::fletch_pick(log, fl)?;
+        return Some((format!("funnel: fletching {n} {} logs", log_name(log)), vec![Action::Fletch { knife: fleet::KNIFE, log, menu, button, timeout: 20 + 2 * n as u64 }]));
+    }
+    // no logs held: the bank (deposit the bows and notes, take the next load), after the walk to the booth
+    let Some(log) = funnel_kinds(fl).find(|l| funnel_stock(w, *l) > 0) else {
+        // starved: wait at the booth for the next hand-over; away from it the crew's own work goes on
+        return (w.dist(b.1, b.2) <= 5).then(|| ("funnel: waiting for logs".to_string(), vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }]));
+    };
+    if w.dist(b.1, b.2) > 3 || w.pos().is_some_and(|p| p.2 != 0) { return Some(("funnel: to the bank".into(), vec![Action::Travel(Goal::near(0, b.1, b.2, 2))])); }
+    let mut ops: Vec<BankOp> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| *o != fleet::KNIFE && *o != crate::ids::COINS).collect::<std::collections::BTreeSet<_>>().into_iter().map(BankOp::DepositAll).collect();
+    ops.push(BankOp::WithdrawN { obj: log, n: funnel_stock(w, log).min(FUNNEL_PACK) });
+    Some((format!("funnel: banking and taking {} logs", log_name(log)), vec![Action::BankOps { booth: b, ops, timeout: 60 }]))
+}
+fn log_name(log: u16) -> &'static str { match log { MAGIC_LOGS => "magic", YEW_LOGS => "yew", _ => "maple" } }
 
 /// Bowstrings, `n` more: Crafting under 10 trains by spinning wool (shears from the Lumbridge general store, the Lumbridge
 /// sheep, the castle wheel; the balls are dropped: a training by-product worth nothing to the house); at 10, flax from Taverley
@@ -240,7 +308,7 @@ pub fn string_step(w: &World, rt: &Routes, n: u32) -> Option<(String, Vec<Action
     let flax = w.inv.count(FLAX);
     if flax > 0 && (flax >= n || w.free_slots() == 0) {
         let (l, x, z) = FLAX_WHEEL;
-        if w.dist(x, z) > 2 || w.pos().is_some_and(|p| p.2 != l) { return Some((label, vec![Action::Travel(Goal::near(l, x, z + 1, 1))])); }
+        if let Some(goal) = wheel_goal(w, l, x, z) { return Some((label, vec![Action::Travel(goal)])); }
         return Some((label, vec![Action::UseOnLoc { id: SPINNING_WHEEL, x, z, obj: FLAX, until: Cond::Lacks(FLAX), timeout: 30 + 6 * flax as u64 }]));
     }
     if w.free_slots() == 0 { return at_bank(w, rt, load_ops(w)).map(|v| (label, v)); }
@@ -252,6 +320,17 @@ pub fn string_step(w: &World, rt: &Routes, n: u32) -> Option<(String, Vec<Action
     Some((label, vec![Action::OpLoc { op: 2, id: FLAX_LOC, x, z, until: Cond::AtLeast(FLAX, flax + 1), timeout: 15, resend: 3 }]))
 }
 
+/// The way to the Falador wheel, or None when we can operate it from here. The wheel has `forceapproach=south` turned by its
+/// rotation (3 here: the EAST tile), so 2981,3315 north of it never worked (46 timeouts, 2026-12-02): the engine's reach
+/// rule from the map data, else the east tile.
+fn wheel_goal(w: &World, l: u8, x: i32, z: i32) -> Option<Goal> {
+    let (px, pz, pl) = w.pos()?;
+    match crate::webwalk::graph().and_then(|g| g.loc_goal(SPINNING_WHEEL_LOC, l, x, z).map(|goal| (g, goal))) {
+        Some((g, goal)) => (!goal.reached(g, pl, px, pz)).then_some(goal),
+        None => (pl != l || (px, pz) != (x + 1, z)).then(|| Goal::near(l, x + 1, z, 0)),
+    }
+}
+
 /// status JSON (`fleet.wood`): each crewed tier's target and crew, and the Bowyer
 pub fn status(s: &Shared) -> serde_json::Value {
     let Some(all) = fleet::try_sites() else { return serde_json::Value::Null };
@@ -259,7 +338,12 @@ pub fn status(s: &Shared) -> serde_json::Value {
         let on: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Woodcutter && !m.retired && m.site.as_deref() == Some(x.name.as_str())).map(|m| m.name.as_str()).collect();
         (x.name.clone(), serde_json::json!({"want": want(s, x), "crew": on}))
     }).collect();
-    serde_json::json!({"tiers": tiers, "bowyer": bowyer(s), "bows": {"yew_longbow": bow_target(s, YEW_LONGBOW), "magic_longbow": bow_target(s, MAGIC_LONGBOW)}})
+    // the funnel's view for the steward (steward.py fletch_moves): the Bowyer's Fletching and the logs its bank shows (None: not seen yet)
+    let funnel = bowyer(s).map(|who| {
+        let bank = s.live.get(&who).and_then(|l| l.bank.clone());
+        serde_json::json!({"who": who, "fletch": fletch_of(s, &who), "bank_magic": bank.as_ref().map(|b| b.get("magic_logs").copied().unwrap_or(0)), "bank_maple": bank.as_ref().map(|b| b.get("maple_logs").copied().unwrap_or(0))})
+    });
+    serde_json::json!({"tiers": tiers, "bowyer": bowyer(s), "funnel": funnel, "bows": {"yew_longbow": bow_target(s, YEW_LONGBOW), "magic_longbow": bow_target(s, MAGIC_LONGBOW)}})
 }
 
 #[cfg(test)]
@@ -435,7 +519,7 @@ mod tests {
         assert_eq!(label(&w), "2 bowstrings from flax");
         give(&mut w, FLAX, 1); give(&mut w, FLAX, 1);
         assert!(matches!(bowyer_step(&w, &Routes::default(), (1, 1)).unwrap().1.unwrap().as_slice(), [Action::Travel(_)]));
-        w.me.pos = Some((2981, 3315, 0));
+        w.me.pos = Some((2982, 3314, 0));   // the east tile: forceapproach south turned by rotation 3
         assert!(matches!(bowyer_step(&w, &Routes::default(), (1, 1)).unwrap().1.unwrap().as_slice(), [Action::UseOnLoc { obj: FLAX, .. }]));
     }
 
@@ -462,6 +546,69 @@ mod tests {
         assert!(matches!(bowyer_step(&w, &Routes::default(), (1, 1)), Some((_, None))));
         give(&mut w, MAGIC_LOGS, 1);
         assert!(matches!(bowyer_step(&w, &Routes::default(), (1, 1)).unwrap().1.unwrap().as_slice(), [Action::Fletch { log: MAGIC_LOGS, .. }]));
+    }
+
+    #[test]
+    fn the_funnel_cycles_bank_fletch_bank_at_seers_best_xp_first() {
+        let b = fleet::BANKS[FUNNEL_BANK];
+        let mut w = bowyer_world(83, 10); w.me.pos = Some((b.1, b.2 + 1, 0));
+        w.bank.slots = vec![Some((YEW_LONGBOW, 1)), Some((MAGIC_LOGS, 1000)), Some((MAPLE_LOGS, 5000))];
+        w.stats.insert(fleet::STAT_FLETCHING, (0, 83));
+        w.inv.slots = vec![None; 28]; give(&mut w, fleet::KNIFE, 1); give(&mut w, crate::ids::COINS, 400);
+        let step = |w: &World| funnel_step(w).unwrap();
+        // empty pack: take the best log (magic shortbow 83.3 xp at 80), a full pack less the knife, coins and the axe's slot
+        let (l, v) = step(&w);
+        assert!(l.contains("magic"), "{l}");
+        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if ops.last() == Some(&BankOp::WithdrawN { obj: MAGIC_LOGS, n: FUNNEL_PACK })), "{v:?}");
+        // the loaded pack: one Make X for all of it, a timeout that outlasts 26 logs at 2 ticks
+        for _ in 0..FUNNEL_PACK { give(&mut w, MAGIC_LOGS, 1); }
+        let (_, v) = step(&w);
+        assert!(matches!(v.as_slice(), [Action::Fletch { log: MAGIC_LOGS, timeout, .. }] if *timeout >= 20 + 2 * 26), "{v:?}");
+        // the bows (and junk) go back in the same visit as the next load: deposit first, withdraw last
+        for s in w.inv.slots.iter_mut() { if matches!(s, Some((MAGIC_LOGS, _))) { *s = Some((72, 1)); } }
+        let i = w.inv.slots.iter().rposition(|s| matches!(s, Some((72, _)))).unwrap(); w.inv.slots[i] = Some((MAGIC_LOGS + 1, 900));   // a hand-over's notes
+        let (_, v) = step(&w);
+        assert!(matches!(v.as_slice(), [Action::BankOps { ops, .. }] if ops.contains(&BankOp::DepositAll(72)) && ops.contains(&BankOp::DepositAll(MAGIC_LOGS + 1)) && !ops.contains(&BankOp::DepositAll(fleet::KNIFE)) && ops.last() == Some(&BankOp::WithdrawN { obj: MAGIC_LOGS, n: FUNNEL_PACK })), "{v:?}");
+        // the magic longbow's reserve is never fletched: 5 left, then yews, then maples
+        w.bank.slots = vec![Some((MAGIC_LOGS, FUNNEL_KEEP)), Some((MAPLE_LOGS, 5000))]; w.inv.slots = vec![None; 28]; give(&mut w, fleet::KNIFE, 1);
+        assert!(step(&w).0.contains("maple"));
+        // Fletching 70-79: no magic shortbow yet
+        w.stats.insert(fleet::STAT_FLETCHING, (0, 75)); w.bank.slots = vec![Some((MAGIC_LOGS, 900)), Some((YEW_LOGS, 90))];
+        assert!(step(&w).0.contains("yew"));
+        // starved at the booth: wait there; away from it the crew's own work goes on
+        w.bank.slots = vec![Some((MAGIC_LOGS, FUNNEL_KEEP))];
+        assert!(matches!(step(&w).1.as_slice(), [Action::Wait { .. }]));
+        w.me.pos = Some((2889, 3426, 0));
+        assert!(funnel_step(&w).is_none());
+        // far from the booth with logs banked: walk to Seers'
+        w.bank.slots = vec![Some((MAGIC_LOGS, 900))]; w.stats.insert(fleet::STAT_FLETCHING, (0, 83));
+        assert!(matches!(step(&w).1.as_slice(), [Action::Travel(_)]));
+    }
+
+    #[test]
+    fn the_bowyer_runs_the_funnel_after_the_yew_keystone_and_strings_both_bows_on_one_flax_trip() {
+        let b = fleet::BANKS[FUNNEL_BANK];
+        let mut w = bowyer_world(83, 10); w.me.pos = Some((b.1, b.2 + 1, 0));
+        w.bank.slots = vec![Some((YEW_LONGBOW, 1)), Some((MAGIC_LOGS, 1000))];
+        let (l, _) = bowyer_step(&w, &Routes::default(), (1, 1)).unwrap();
+        assert!(l.starts_with("funnel"), "{l}");
+        // the yew keystone first (the bank holds none): both bowstrings spun on the one flax trip
+        w.bank.slots = vec![Some((MAGIC_LOGS, 1000)), Some((UNSTRUNG_YEW_LONGBOW, 5))];
+        let (l, _) = bowyer_step(&w, &Routes::default(), (1, 1)).unwrap();
+        assert_eq!(l, "2 bowstrings from flax");
+        // strings in hand: an unstrung yew longbow out of the bank, no log to cut
+        give(&mut w, BOW_STRING, 1); give(&mut w, BOW_STRING, 1);
+        w.me.pos = Some((b.1, b.2 + 1, 0));
+        let (l, v) = bowyer_step(&w, &Routes::default(), (1, 1)).unwrap();
+        assert_eq!(l, "taking an unstrung yew longbow out of the bank", "{v:?}");
+        // at 85 the funnel is over: a magic log from the bank for the keystone, fletched, strung
+        let mut w = bowyer_world(85, 10); w.me.pos = Some((b.1, b.2 + 1, 0));
+        w.bank.slots = vec![Some((YEW_LONGBOW, 1)), Some((MAGIC_LOGS, 1000)), Some((BOW_STRING, 1))];
+        give(&mut w, BOW_STRING, 1);
+        assert_eq!(bowyer_step(&w, &Routes::default(), (1, 1)).unwrap().0, "taking a magic log out of the bank");
+        give(&mut w, MAGIC_LOGS, 1); give(&mut w, BOW_STRING, 1);
+        let (l, v) = bowyer_step(&w, &Routes::default(), (1, 1)).unwrap();
+        assert!(l.contains("fletching a magic longbow") && matches!(v.unwrap().as_slice(), [Action::Fletch { log: MAGIC_LOGS, .. }]));
     }
 
     #[test]
