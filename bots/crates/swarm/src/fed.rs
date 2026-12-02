@@ -133,11 +133,14 @@ pub fn owner_tick(name: &str, s: &'static Site, w: &World, out: &mut Out, exec: 
     { let mut b = BOOKED.lock(); if booked { b.insert(name.to_string()); } else { b.remove(name); } }
     if w.region() != Region::Surface || w.dist(s.outside.0, s.outside.1) > R || !ready(w, s) { return; }
     let ess = w.inv.count(ESSENCE);
-    // the desk runs with room in the pack, or through its own trade (a walk still running when the window opened declined it, crafter2.rs)
-    if ess > 0 && !army::in_trade(w) { return; }
-    if exec.traveling() && !army::in_trade(w) { exec.set(vec![]); }
-    if exec.busy() && !army::in_trade(w) { return; }
-    crate::desk::owner_tick(name, &[spec], w, out, sh, dc, &|_: &Shared, _: &DeskSpec, _: &str| Some(vec![(ESSENCE, LOAD)]));
+    // empty-handed: no walk may run when a window opens (a step while the Feeder's window is open declines it), and the desk picks the next
+    // partner. Holding a load the desk still runs, to book the trade that brought it (crafter2.rs: success is read off the owner's pack),
+    // but picks nobody: the planner takes the booked load in
+    if ess == 0 {
+        if exec.traveling() && !army::in_trade(w) { exec.set(vec![]); }
+        if exec.busy() && !army::in_trade(w) { return; }
+    }
+    crate::desk::owner_tick(name, &[spec], w, out, sh, dc, &|_: &Shared, _: &DeskSpec, _: &str| if ess == 0 { Some(vec![(ESSENCE, LOAD)]) } else { None });
 }
 
 // ---------------------------------------------------------------- the Feeders
