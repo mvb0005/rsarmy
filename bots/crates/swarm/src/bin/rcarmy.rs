@@ -1131,8 +1131,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
             && !swarm::toll::is_steward(&m.name) && !swarm::oath::member(&s, &m.name) && swarm::wood::bowyer(&s).as_deref() != Some(m.name.as_str());
         let fit = |m: &swarm::army::Member| fit_off(m) && s.live.get(&m.name).is_some_and(|l| l.online);
         let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| fit(m) && !swarm::handover::pending(&m.name)).map(|m| m.name.clone()).collect(); c.sort(); c };
-        // (a trainer that never started and is held in a hand-over is replaced, like the mage's)
-        let valid = |a: &str| s.roster.iter().any(|m| m.name == a && fit_off(m)) && (swarm::ranger::started(a) || !swarm::handover::pending(a));
+        // (a dealt trainer is kept even while a hand-over feeds it: `started` is in memory only, so a deploy mid hand-over re-dealt the trainer
+        // to Eli Mason from Fen Weaver, 2026-12-02)
+        let valid = |a: &str| s.roster.iter().any(|m| m.name == a && fit_off(m));
         let dealt = swarm::potter::deal(swarm::ranger::wanted().is_some(), &swarm::ranger::trainers(), &cands, &valid);
         if let Some(l) = swarm::ranger::set_trainers(dealt) { s.event(l); }
     }
