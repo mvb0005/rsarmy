@@ -252,3 +252,36 @@ training) and `oath-hunts` / `rune-line` need their own dealers (Duelist, Crafte
   chickens are reachable over the fence from inside the gate; (2) the hand-over reload stall above; (3) **9b, the arrow line**: the model says ~5-6 ticks a shot (~600-700 shots/h), an average hit of 0.5-1.5 at Ranged 1-20 (4 xp a point of damage, ~2-6 xp a shot, ~1.5-4k xp/h) and 20% of the arrows destroyed
   (the rest picked up): ~120-140 arrows/h, i.e. ~4-6k iron arrows to 50 from the 38k banked + 17k carried, so the stock covers 9a; the real constraint is the **next rung**: past 5 a level-1 shortbow cannot use steel/mithril (needs an oak/willow/maple bow, i.e. the Bowyer's strung
   oak and willow shortbows: 2.6k unstrung longbows are in stock), and past 40 the xp/h wants rune-tier ammo (arrowtips from an anvil Smith, 494k feathers and 45.9M shafts are banked; the missing pieces are a Fletcher making headless arrows and arrowtips). These numbers are the model's, not measured.
+
+## Season push (2026-12-02): iterations sized by Season rows, not by order coverage
+User, 2026-12-02: "I don't think you are biting off big enough bites." Order coverage reads 90%, but `requirements.py`
+shows tolls 22/35, keystones landing slowly, builds 0/5. Coverage hid the gap: **three owed rows had no order at all**.
+The ninth-altar's fire/earth/water Crafter job orders closed on 2026-12-01 (`closedOrders` in its record), while 17,973
+fire, 4,595 earth and 15,000 water are still owed. So no altar line runs. Quartz (crafter2, Runecraft 89) is pinned
+to air (8.4M banked), and the Altar's own crafters make no stretch runes. From now on, each iteration is a bite that
+closes Season rows end to end.
+
+Open rows (requirements.py, 2026-12-02 ~06:00Z) and their next step:
+
+| row(s) | blocker now | iteration |
+|---|---|---|
+| abyss/Altar firerune 27/18k, earthrune 405/5k, waterrune 0/15k | no production order after the job orders closed; no line dealt | **10** |
+| cw/Altar water_orb keystone | Magic 39→56 and Crafting 36→46 (trainers served); unpowered orb needs molten glass (sand + soda ash: no producer); the potter's clay is out (QM 0 notes); 3 cosmic runes asked of the Oath | **10** (ETA + producer) |
+| slayer/Oath dragon_bones 1/3, cw/Oath big_bones 300/600 | stock exists (2 bones held, 52k big bones); delivery and hand-over reliability | **11** |
+| cw/Oath rune_scimitar | one held (Ada Steel) is working stock (likely wielded): stays with the fire-giants hunt, not a hand-over | 11 checks it, no gaming |
+| cw/Wardens yew_longbow, farming/Wardens magic_longbow | Bowyer Crafting 10 + flax; Fletching 85 (~1.09M xp): a log-hauler funnel to one fletcher | 12 |
+| abyss/Altar law_talisman, cosmic_talisman | Troll Stronghold Duelist deaths; big-net casket fishing not built | 13 |
+| blast/Charter runite_bar, cw/Charter runite_ore | Mining 79→85 time-gated (~70 h); Zed's one-off smelt | 14 (check the rate only) |
+
+Rune multiples (content `skill_runecraft/configs/runecraft.dbrow`: water every 19 levels, earth 26, fire 35): at
+RC 89, water 5x, earth 4x, fire 3x, so ~3k + 1.2k + 6k essence. At crafter2's ~7.4k essence/h that is about 2-3 h of
+crafting, if an RC-high crafter runs these altars. crafter2 only does air/nature (`crafter2.rs line()`). The fire/earth/water
+lines are `altar.rs`.
+
+- **Iteration 10 (ninth-altar stretch runes + water orb ETA).** It owns steward order emission (GAPS, production orders
+  for owed rows), `altar.rs`, `crafter2.rs`, and a coverage check for owed rows with no order. Must close: fire, earth,
+  water delivered. Also: a named glass/orb route with an ETA, and clay for the potter. Guard rail: Runelord xph10 ~171k.
+- **Iteration 11 (logistics SLO).** It owns `handover.rs`, the message-drain audit across every job's think (7253ba90 was
+  the second fix of the class after 74b652e4), and delivery routing. Measure hand-over outcomes per entry key from a
+  durable source (a `dropped (the other side finished it)` is a success; REFUSED is route safety). Target: owed
+  stock-payable rows delivered (dragon bones, big bones), receivers in every job answer, and the Ranged trainer supplied.
