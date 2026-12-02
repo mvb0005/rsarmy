@@ -877,7 +877,7 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
         let booth = bank::nearest(w);
         // junk is no reason to cross White Wolf Mountain: the exec guard refuses a fragile bot's walk, the plan repeats, and Wyn Steel
         // stood at Burthorpe 77 min (the troll quest, 2026-12-01). Carry it until the quest's own steps take us across.
-        if crate::routes::guarded(w) && w.pos().is_some_and(|p| crate::routes::segment_enters_mountain((p.0, p.1), (booth.1, booth.2))) {
+        if bank_across_mountain(w, booth) {
             return act(run, w, rt, &q.title, d);
         }
         let Some(mut v) = to_booth(run, w, rt, booth) else {
@@ -1749,6 +1749,7 @@ pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) || biohazard::in_pocket(w) { return None; }
     let x = room_for_withdraw(w, obj)?;
     let booth = bank::nearest(w);
+    if bank_across_mountain(w, booth) { return None; }
     let (px, pz, pl) = w.pos()?;
     let goal = crate::webwalk::graph().and_then(|g| g.loc_goal(booth.0, 0, booth.1, booth.2).map(|goal| (g, goal)));
     let mut v = match goal {
@@ -1760,8 +1761,16 @@ pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     Some(v)
 }
 
+/// A fragile bot (the exec guard's `routes::guarded`) whose straight line to `booth` enters White Wolf Mountain: the walk would be refused.
+pub fn bank_across_mountain(w: &World, booth: bank::Booth) -> bool {
+    crate::routes::guarded(w) && w.pos().is_some_and(|p| crate::routes::segment_enters_mountain((p.0, p.1), (booth.1, booth.2)))
+}
+
 /// To a bank booth: Draynor as before (east of its booth, within 3); any other booth by its loc reach.
 pub fn to_booth(run: &Run, w: &World, rt: &HashMap<String, Route>, booth: bank::Booth) -> Option<Vec<Action>> {
+    // no way: a fragile bot at Burthorpe is refused the walk to Falador's bank every think (exec guard), the planner re-plans it, and
+    // the bot stands there (Wyn Steel, Fletching training's knife withdraw, 69 refusals in 2 min after the junk-trip fix, 2026-12-01)
+    if !run.teleport && bank_across_mountain(w, booth) { return None; }
     if booth == crate::ids::LOC_BANK_BOOTH_DRAYNOR { return go(run, w, rt, (0, booth.1 + 1, booth.2), 3); }
     go_loc(run, w, rt, booth.0, (0, booth.1, booth.2), 3)
 }
@@ -2119,6 +2128,21 @@ mod tests {
         let mut t = None;
         for h in 0..6 { assert!(!super::food_stall(&mut t, Some(&d), |_| h), "progress resets"); }
     }
+
+    #[test]
+    fn no_bank_trip_across_the_mountain_for_a_fragile_bot() {
+        // Wyn Steel at Burthorpe, Falador's west booth: the walk's first leg enters White Wolf Mountain (2026-12-01)
+        let falador: bank::Booth = (crate::ids::LOC_BANK_BOOTH_DRAYNOR.0, 2946, 3367);
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((2856, 3525, 0));
+        assert!(bank_across_mountain(&w, falador), "Burthorpe to Falador crosses it");
+        assert!(to_booth(&Run::new(&FAKE), &w, &HashMap::new(), falador).is_none());
+        assert!(room_trip(&w, 1).is_none() || w.free_slots() > 0);
+        w.me.pos = Some((2946, 3380, 0));
+        assert!(!bank_across_mountain(&w, falador), "at Falador it doesn't");
+    }
+    static FAKE: Quest = Quest { id: "cook", step: |_, _| Do::Wait { done: Done::Chat, timeout: 5 } };
 
     #[test]
     fn buy_without_the_price_gets_coins_first() {
