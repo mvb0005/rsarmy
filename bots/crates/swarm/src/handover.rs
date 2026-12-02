@@ -179,13 +179,14 @@ pub struct Hand {
     pub last_partner: Option<String>,
     /// why the last think waited (logged every WHY_EVERY)
     pub why: &'static str,
+    pub dumped: Option<Instant>,
     pub why_logged: Option<Instant>,
     /// the giver opened its bank in this errand: only then is "nothing to give" believed (Talc's resumed bank view read 0
     /// coins of its 200k and three coin hand-overs were marked done unrun, 2026-11-27)
     pub checked: bool,
 }
 const WHY_EVERY: Duration = Duration::from_secs(60);
-impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "", why_logged: None, checked: false } } }
+impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "", dumped: None, why_logged: None, checked: false } } }
 
 /// what one think does
 #[derive(Debug, Clone, PartialEq)]
@@ -390,6 +391,15 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     let d = match d { Do::Travel(x, z) if !exec.traveling() => refuse(d, crate::fleet::refused(w, &crate::webwalk::render::Goal::near(0, x, z, 3))), d => d };
     let tag = format!("HANDOVER {} → {} {} x{}", h.e.from, h.e.to, h.e.obj, h.e.n);
     let mut waiting: Option<String> = None;
+    // one state line a minute whatever the step says: a stall with no `why` was silent for 15 min (Pip Steel → Fen Weaver, 2026-12-02)
+    if h.dumped.is_none_or(|t| t.elapsed() > WHY_EVERY) {
+        h.dumped = Some(Instant::now());
+        let partner = if h.giver { &h.e.to } else { &h.e.from };
+        waiting = Some(format!("{name}: {tag}: state {} step {} pack {} base {:?} checked {} stock {:?} partner pid {:?} reqs {:?} requested {:?}s ago busy {} traveling {} trading {} main_if {:?} at {:?} bank {} age {}s",
+            if h.giver { "giver" } else { "receiver" }, match &d { Do::Wait => "wait", Do::Travel(..) => "travel", Do::Bank(_) => "bank", Do::Request(_) => "request", Do::Offer(_) | Do::OfferOne(_) | Do::OfferX(_) | Do::Count(_) => "offer", Do::Accept(_) => "accept", _ => "end" },
+            w.inv.count(h.e.give()), h.base, h.checked, stock(w, &h.e), pid_of(w, partner), reqs, h.requested.map(|t| t.elapsed().as_secs()), exec.busy(), exec.traveling(), crate::army::in_trade(w), w.main_if,
+            w.pos(), at_bank(w, crate::chatmarket::bank_booth(h.e.bank)), h.since.elapsed().as_secs()));
+    }
     match d {
         Do::Travel(x, z) => { if !exec.traveling() { exec.set(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 3))]); } }
         Do::Bank(ops) => { let b = crate::chatmarket::bank_booth(h.e.bank); exec.set(vec![Action::BankOps { booth: b, ops, timeout: 30 }]); }
