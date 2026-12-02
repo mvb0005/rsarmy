@@ -41,12 +41,28 @@ def classify(r, standing, min_s):
     return ("idle-online" if idle >= min_s else "producing"), idle
 
 
-def census(pod, roster, standing, min_s):
+COW_HIDE = 1739
+
+
+def waiting_why(r, st):
+    """Why an idle-online bot has no work by design ("" = no such reason, so it is stuck until proven otherwise).
+    Only a bot standing in "thinking" qualifies: any other state is a step that never ends."""
+    if r.get("state") != "thinking": return ""
+    sup = st.get("supply") or {}
+    if r["job"] == "Buyer" and not [o for o in sup.get("orders") or [] if o.get("route") != "Smith"] and not sup.get("deliver"):
+        return "no Steel order open"          # the same exemption as triage.py's stalled check
+    if r["job"] == "HideRunner" and not any(i[0] == COW_HIDE for b in st.get("bots", []) for i in b.get("inv", [])):
+        return "no cow hides carried by anyone"
+    return ""
+
+
+def census(pod, roster, standing, min_s, st=None):
     out = []
     for r in roster:
         status, s = classify(r, standing, min_s)
+        why = waiting_why(r, st or {}) if status == "idle-online" else ""
         out.append({"name": r["name"], "job": r["job"], "pod": pod, "status": status, "min": s // 60,
-                    "state": r.get("state") or "", "site": r.get("task") or r.get("site") or r.get("region") or ""})
+                    "state": r.get("state") or "", "site": r.get("task") or r.get("site") or r.get("region") or "", "waiting": why})
     return out
 
 
@@ -58,7 +74,7 @@ def in_pod():
         st = json.load(open(triage.TUI / "rcarmy.json")); age = time.time() - st.get("updated", 0)
     except Exception: st, age = {}, 1e9
     if age > 120: print(json.dumps({"down": True, "age": int(age)})); return
-    print(json.dumps({"bots": census(_os.uname().nodename, st.get("roster", []), triage.STANDING, min_s)}))
+    print(json.dumps({"bots": census(_os.uname().nodename, st.get("roster", []), triage.STANDING, min_s, st)}))
 
 
 def collect(min_min=60):
@@ -105,6 +121,9 @@ def report(pods, top, prev):
     print(f"idle census: {len(bad)} of {len(allb)} bots unproductive ({pct(len(bad), len(allb))}); "
           + ", ".join(f"{s} {sum(b['status'] == s for b in allb)}" for s in ("producing", "idle-online", "offline", "parked", "standing")))
     if prev is not None: print(f"last run: {prev['total']} unproductive ({time.strftime('%m-%d %H:%M', time.localtime(prev['t']))}) -> {len(bad)}")
+    idle = [b for b in allb if b["status"] == "idle-online"]
+    wait = [b for b in idle if b.get("waiting")]
+    if idle: print(f"idle-online: {len(wait)} waiting for work by design, {len(idle) - len(wait)} stuck or unexplained")
     print(f"\n{'job':14}{'bots':>5}{'idle':>6}{'off':>5}{'parked':>7}{'stand':>6}{'unprod%':>8}")
     for j in sorted({b["job"] for b in allb}, key=lambda j: -sum(b["job"] == j for b in bad)):
         g = [b for b in allb if b["job"] == j]; u = [b for b in g if b["status"] in UNPRODUCTIVE]
@@ -116,7 +135,8 @@ def report(pods, top, prev):
         print(f"{p:16}{len(bs):5}{len(u):7}{pct(len(u), len(bs)):>6}")
     print(f"\nlongest unproductive (top {top}):")
     for b in sorted(bad, key=lambda b: -b["min"])[:top]:
-        print(f"  {b['name']:18} {b['job']:12} {b['pod']:13} {b['status']:11} {b['min']:5} min  {b['state'][:40]} @ {b['site']}")
+        print(f"  {b['name']:18} {b['job']:12} {b['pod']:13} {b['status']:11} {b['min']:5} min  {b['state'][:40]} @ {b['site']}"
+              + (f"  [waiting: {b['waiting']}]" if b.get("waiting") else ""))
 
 
 def main():

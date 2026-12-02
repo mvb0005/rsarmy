@@ -875,6 +875,11 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     }
     if !extra.is_empty() && !pocket {
         let booth = bank::nearest(w);
+        // junk is no reason to cross White Wolf Mountain: the exec guard refuses a fragile bot's walk, the plan repeats, and Wyn Steel
+        // stood at Burthorpe 77 min (the troll quest, 2026-12-01). Carry it until the quest's own steps take us across.
+        if crate::routes::guarded(w) && w.pos().is_some_and(|p| crate::routes::segment_enters_mountain((p.0, p.1), (booth.1, booth.2))) {
+            return act(run, w, rt, &q.title, d);
+        }
         let Some(mut v) = to_booth(run, w, rt, booth) else {
             return Plan::Stuck(format!("{}: no way to bank extra quest junk", q.title));
         };

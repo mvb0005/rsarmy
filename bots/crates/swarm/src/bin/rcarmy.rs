@@ -469,7 +469,9 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // (nor in the frame between the two trade screens: the offered talisman sits in neither pack nor window, and the
                 // rescuer read as talisman-less → Miner; 5 donors went mining for good, ferries 30 → 22, 2026-11-24)
                 let window_recent = [&tc, &tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)));
-                if member.stage == army::stage::DONE && !army::in_trade(&w) && !window_recent && !w.has(swarm::ids::ESSENCE_NOTE) {
+                // (notes block the re-deal, except a talisman-less ferry: its plan is empty, so Bo Pebble stood 87 min with 168 notes; the Miner plan banks them, 2026-12-01)
+                let lost_ferry = job == Job::BankFerry && !swarm::site::TALISMANS.iter().any(|t| w.has(*t)) && !w.has(swarm::ids::CERT_BODY_TALISMAN);
+                if member.stage == army::stage::DONE && !army::in_trade(&w) && !window_recent && (!w.has(swarm::ids::ESSENCE_NOTE) || lost_ferry) {
                     let site = swarm::site::site();
                     let tal = w.has(site.talisman);
                     // a ferry mid-switch (holding the old site's talisman, or the new one still in its bank) stays a ferry
