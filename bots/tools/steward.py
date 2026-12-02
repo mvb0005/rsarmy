@@ -937,6 +937,8 @@ def gap_requests(house, item, need, lv, mine, ctx):
         out.append({"type": "job", "item": item, "job": g["job"], "bots": g["bots"], "site": g["site"], "n": need,
                     "skill": g["skill"], "level": g["level"], "best": best_lv, "site_key": g.get("site_key")})
     held = {h["item"] for h in mine}
+    # an altar talisman that exists in a bank is handed over by talisman_moves (a tool, never asked for): no ask to the Oath
+    if ctx.get("bots"): held |= {item for site, (item, _) in ALTAR_TALISMANS.items() if altar_ready(ctx).get(site)}
     for sub, n, frm in g.get("needs", []):
         if sub in held: continue
         if frm and frm != house:

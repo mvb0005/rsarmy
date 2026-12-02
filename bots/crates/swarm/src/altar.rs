@@ -113,6 +113,21 @@ pub fn deal_lines(want: &BTreeMap<&'static str, usize>, cur: &BTreeMap<String, &
     }
     out
 }
+/// The strong crafter's sites, first choice first (2026-12-02). One RC-high crafter (control "crafter2": Quartz, RC 89) is worth 3-5x
+/// a low-RC Miner on every line: the multiple is the level / 35 (fire), / 26 (earth), / 19 (water), runecraft.dbrow, and the pack
+/// carries 27 essence either way. Fire first (the most owed, the weakest line for a low level: 1x under 35, 3x at 89), water next,
+/// earth last (a trainee's 1x there is 4,600 runes, ~3 h).
+pub const STRONG_ORDER: [&str; 3] = ["fire", "water", "earth"];
+/// the site the strong crafter works now. `open`: the sites with an open `ready` order right now (no dwell); `cur`: the site it works
+/// now; `dwell`: it is still inside its order's dwell. It keeps `cur` while that order stands (never swapped for a better site mid
+/// line, a line closes when its row is paid), else takes the first open site of STRONG_ORDER, else keeps `cur` through the dwell. Pure.
+pub fn strong_site(open: &[&str], cur: Option<&'static Site>, dwell: bool) -> Option<&'static Site> {
+    if let Some(c) = cur { if open.contains(&c.name) { return Some(c); } }
+    if let Some(n) = STRONG_ORDER.iter().find(|n| open.contains(n)) { return site::by_name(n); }
+    cur.filter(|_| dwell)
+}
+/// the sites with an open and `ready` order (no dwell)
+pub fn open_sites() -> Vec<&'static str> { line_sites().into_iter().filter(|s| crate::fleet::order_bots_ready(ORDER_HOUSE, s.name).is_some_and(|n| n > 0)).map(|s| s.name).collect() }
 /// apply the dealt lines; the event line when they changed
 pub fn set_lines(m: BTreeMap<String, &'static Site>) -> Option<String> {
     let mut cur = LINES.lock();
@@ -371,6 +386,17 @@ mod tests {
         assert_eq!(site_of("Bo Slate").unwrap().name, "earth");
         assert!(set_control(&serde_json::json!({})).is_some());
         assert!(site_of("Bo Slate").is_none());
+    }
+
+    #[test]
+    fn the_strong_crafter_takes_fire_first_keeps_its_line_and_moves_on_when_it_closes() {
+        let fire = site::by_name("fire"); let earth = site::by_name("earth"); let water = site::by_name("water");
+        assert_eq!(strong_site(&["earth", "water", "fire"], None, false).map(|s| s.name), Some(fire.unwrap().name), "fire first");
+        assert_eq!(strong_site(&["earth", "water"], None, false).map(|s| s.name), Some(water.unwrap().name));
+        assert_eq!(strong_site(&["earth", "water", "fire"], earth, false).map(|s| s.name), Some(earth.unwrap().name), "never swapped mid line");
+        assert_eq!(strong_site(&["earth", "water"], fire, false).map(|s| s.name), Some(water.unwrap().name), "fire is paid: the next one");
+        assert_eq!(strong_site(&[], fire, true).map(|s| s.name), Some(fire.unwrap().name), "the dwell keeps the line");
+        assert_eq!(strong_site(&[], fire, false).map(|s| s.name), None, "no order: back to air");
     }
 
     #[test]

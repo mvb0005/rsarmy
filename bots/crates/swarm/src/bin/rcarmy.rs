@@ -1101,7 +1101,17 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         let want: std::collections::BTreeMap<&'static str, usize> = swarm::altar::line_sites().into_iter().map(|x| (x.name, swarm::altar::line_cap(x))).filter(|(_, n)| *n > 0).collect();
         let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired && m.name != "Runelord" && !swarm::toll::is_steward(&m.name) && s.live.get(&m.name).is_some_and(|l| l.online)).map(|m| m.name.clone()).collect(); c.sort(); c };
         let valid = |a: &str| s.roster.iter().any(|m| m.name == a && !m.retired && matches!(m.job, Job::Miner | Job::Altar));
-        let dealt = swarm::altar::deal_lines(&want, &swarm::altar::lines(), &swarm::altar::explicit(), &cands, &valid);
+        // the strong crafter (control "crafter2": Quartz, RC 89) takes one open site at a time, fire first (altar.rs STRONG_ORDER); a Miner is
+        // dealt to the other open sites as before. It goes back to air (crafter 2) the moment no order stands (and the dwell is over).
+        let strong = v["crafter2"].as_str().filter(|n| s.roster.iter().any(|m| m.name == *n && !m.retired && matches!(m.job, Job::Crafter2 | Job::Altar)) && s.live.get(*n).is_some_and(|l| l.online)).map(str::to_string);
+        let mut want = want;
+        let strong_line = strong.as_ref().and_then(|q| {
+            let cur = swarm::altar::lines().get(q).copied();
+            swarm::altar::strong_site(&swarm::altar::open_sites(), cur, cur.is_some_and(|c| want.contains_key(c.name))).map(|x| (q.clone(), x))
+        });
+        if let Some((_, x)) = &strong_line { want.remove(x.name); }
+        let mut dealt = swarm::altar::deal_lines(&want, &swarm::altar::lines(), &swarm::altar::explicit(), &cands, &valid);
+        if let Some((q, x)) = strong_line { dealt.insert(q, x); }
         if let Some(l) = swarm::altar::set_lines(dealt) { s.event(l); }
     }
     // the Crafting trainer the ninth altar's `train craft` order opens (potter.rs): one online Miner of this pod (never Runelord, a house
