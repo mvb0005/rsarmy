@@ -86,7 +86,9 @@ fn food_ops(w: &World, want: u32, ops: &mut Vec<BankOp>) {
 pub fn ready(w: &World, s: &Site) -> bool {
     let junk = w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == s.talisman || site::RUNES.contains(o) || is_food(*o)));
     let food_short = food_want(s, true) > 0 && food_count(w) < food_want(s, true) && bank_food(w).is_some();
-    w.has(s.talisman) && !junk && w.inv.count(s.rune) < bank_at(s) && w.bank_seen && !food_short
+    // (another site's runes in the pack, the last line's: banked first, so the row they pay is delivered, not carried to the next bank visit)
+    let foreign = site::RUNES.iter().any(|r| *r != s.rune && w.has(*r));
+    w.has(s.talisman) && !junk && !foreign && w.inv.count(s.rune) < bank_at(s) && w.bank_seen && !food_short
 }
 /// the owner's planner. Empty = stand at the desk (the tick runs it) or wait for the desk to book the load.
 pub fn owner_plan(name: &str, w: &World, rt: &Routes, s: &'static Site) -> Vec<Action> {

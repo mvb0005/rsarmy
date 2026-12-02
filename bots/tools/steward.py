@@ -135,6 +135,11 @@ def giveable(h, job, runners):
     return 0 if working_stock(a, j, runners) else h["n"]
 
 
+# The fed strong crafter (swarm fed.rs, Runecraft >= STRONG_RC) crafts ~10k runes an hour at the ruins' door; every delivery is a ~6 min round trip to the
+# Architect while its Feeders wait, so it delivers in lumps (its rune stack banks at 5-6k): the first delivery, 1,575 runes after 3 min, cost 9 % of the run
+ALTAR_LUMP = 5500
+ALTAR_RUNES = {"firerune", "waterrune", "earthrune"}
+STRONG_RC = 80
 MIN_MOVE = {"bulk": 500, "stretch": 50, "keystone": 1}   # smaller pack holdings are not worth a trade
 # house running stock, by item: never reserved or moved (pantry.rs reserve for swordfish; stock.rs XP_RESERVE-sized
 # floor for the kit bars). A Faction's spec.steward.keep overrides.
@@ -489,8 +494,10 @@ def plan_house(house, ctx, prev, items, lv=None):
     cand = [{**h, "n": h["n"] if job.get(h["account"]) in DIRECT_JOBS or wood(h) else giveable(h, job, runners)} for h in mine
             if h["account"] and (job.get(h["account"]) in DIRECT_JOBS or wood(h) or pile(h["account"], h["item"], job) or (set_aside(h["account"], h["item"]) and h["src"] == "bot-status bank"))]
     def least(it): return MIN_MOVE["keystone"] if any(r["item"] == it and r.get("kind") == "keystone" for r in rows) else MIN_MOVE["bulk"]
+    strong = {a for a, (_, v) in altar_crafters(ctx).items() if (v.get("level") or 0) >= STRONG_RC}
+    def lump(h): return ALTAR_LUMP if h["account"] in strong and job.get(h["account"]) == "Altar" and h["item"] in ALTAR_RUNES else 0
     direct = {h["item"]: h for h in sorted(cand, key=lambda h: h["n"])
-              if owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], least(h["item"]))}
+              if owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], max(least(h["item"]), lump(h)))}
     banks = banks_table(); booths = dict(banks); facts = bot_facts(ctx)
     house_accts = sorted(a for a, l in label.items() if l == house)
     live, settled, expired = settle(prev.get("issued") or [], ctx["works"], house, hold, now)

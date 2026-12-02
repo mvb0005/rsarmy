@@ -319,6 +319,17 @@ class Altar(unittest.TestCase):
         self.assertEqual(r["consolidate"], [], "never to the steward in the essence mine")
         self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Ada Fire", None, 2_400)])
 
+    def test_the_fed_strong_crafter_delivers_in_lumps_a_trainee_as_before(self):
+        small = self.actx({"site": "fire", "talisman": True, "level": 89}, fire_bank={"firerune": 1_600})
+        self.assertEqual(st.plan_house(self.ALT, small, {}, ITEMS, lv={})["deliver"], [], "1,600 of the strong crafter's 10k/h is not worth a 6 min round trip")
+        big = self.actx({"site": "fire", "talisman": True, "level": 89}, fire_bank={"firerune": 6_100})
+        self.assertEqual([e["items"][0]["n"] for e in st.plan_house(self.ALT, big, {}, ITEMS, lv={})["deliver"]], [6_100])
+        trainee = self.actx({"site": "fire", "talisman": True, "level": 21}, fire_bank={"firerune": 600})
+        self.assertEqual([e["items"][0]["n"] for e in st.plan_house(self.ALT, trainee, {}, ITEMS, lv={})["deliver"]], [600], "a trainee's few hundred still go")
+        last = self.actx({"site": "fire", "talisman": True, "level": 89}, fire_bank={"firerune": 1_600})
+        last["works"] = [work("abyss-essence-pouches", [asp(self.ALT, "firerune", 1_500, "stretch")])]
+        self.assertEqual([e["items"][0]["n"] for e in st.plan_house(self.ALT, last, {}, ITEMS, lv={})["deliver"]], [1_500], "the row's remainder goes whole (what is owed)")
+
     def test_a_stretch_row_that_banked_a_few_keeps_its_production_order(self):
         """2026-12-02: 191 of 18,000 fire banked, `total == 0` was false, so the Crafter order closed and the line went with it"""
         c = self.actx({"site": "fire", "talisman": True}, fire_bank={"firerune": 191})
