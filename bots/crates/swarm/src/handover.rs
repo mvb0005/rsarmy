@@ -308,7 +308,7 @@ pub fn step(h: &mut Hand, w: &World, now: Instant, reqs: &[String], busy_exec: b
             h.checked = true;
             // (min 1: a stale view must not skip the withdraw that refreshes it)
             if n >= 100 { return Do::Bank(vec![BankOp::Withdraw { obj, got: obj, noted: false, min: 1 }]); }
-            return Do::Bank(vec![BankOp::WithdrawN { obj, n: n - w.inv.count(obj) }]);
+            return Do::Bank(vec![BankOp::WithdrawN { obj, n }]); // n is the pack's target count, not a delta (a delta of 3 with 22 held ended at once: Bram Forger looped 15+ min, 2026-12-02)
         }
         if h.base.is_none() { h.base = Some(stock(w, &h.e).unwrap_or(w.inv.count(obj))); }
         let Some(pid) = pid_of(w, partner) else { h.why = "the receiver is not in view"; return Do::Wait };
@@ -525,6 +525,10 @@ mod tests {
         assert!(matches!(step(&mut h, &w, t, &[], false), Do::Travel(..)));
         let mut w2 = world(true); w2.bank_seen = true; w2.bank.slots = vec![Some((NATURE_TALISMAN, 2))];
         assert_eq!(step(&mut h, &w2, t, &[], false), Do::Bank(vec![BankOp::WithdrawN { obj: NATURE_TALISMAN, n: 1 }]));
+        // holding part of the load: the target stays the whole load (WithdrawN counts the pack, not a delta)
+        let mut w3 = world(true); w3.bank_seen = true; w3.bank.slots = vec![Some((NATURE_TALISMAN, 5))]; w3.inv.slots[0] = Some((NATURE_TALISMAN, 1));
+        let mut h3 = Hand::new(entry(), true, t); h3.e.n = 2; h3.checked = true;
+        assert_eq!(step(&mut h3, &w3, t, &[], false), Do::Bank(vec![BankOp::WithdrawN { obj: NATURE_TALISMAN, n: 2 }]));
         w2.bank.slots = vec![Some((NATURE_TALISMAN, 1))]; w2.inv.slots[0] = Some((NATURE_TALISMAN, 1));
         assert_eq!(step(&mut h, &w2, t, &[], false), Do::Wait, "receiver not in view");
         w2.others.names.insert(7, "quartz".into());
