@@ -134,13 +134,20 @@ pub fn set_lines(m: BTreeMap<String, &'static Site>) -> Option<String> {
     let same = cur.len() == m.len() && cur.iter().zip(m.iter()).all(|((a, s), (b, t))| a == b && std::ptr::eq(*s, *t));
     if same { return None; }
     let line = format!("orders: altar lines → {:?}", m.iter().map(|(a, s)| format!("{a}: {}", s.name)).collect::<Vec<_>>());
+    // (kept on disk: a deploy re-dealt the trainees of every line, Barite (RC 21, earth) and Bram Iolite (water) lost their places to level 1s, 2026-12-02)
+    let disk: BTreeMap<&str, &str> = m.iter().map(|(a, s)| (a.as_str(), s.name)).collect();
+    let _ = std::fs::write(LINES_PATH, serde_json::to_string(&disk).unwrap_or_default());
     *cur = m;
     Some(line)
 }
 pub fn lines() -> BTreeMap<String, &'static Site> { LINES.lock().clone() }
 /// the explicit control "altars" map
 pub fn explicit() -> BTreeMap<String, &'static Site> { ASSIGN.lock().clone() }
-static LINES: LazyLock<Mutex<BTreeMap<String, &'static Site>>> = LazyLock::new(Default::default);
+const LINES_PATH: &str = ".tui/altar-lines.json";
+static LINES: LazyLock<Mutex<BTreeMap<String, &'static Site>>> = LazyLock::new(|| {
+    let m: BTreeMap<String, String> = std::fs::read_to_string(LINES_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    Mutex::new(m.into_iter().filter_map(|(a, s)| site::by_name(&s).map(|s| (a, s))).collect())
+});
 /// an account the key may take (Runelord, the desks and the fleet keep their jobs)
 pub fn may_take(job: Job, name: &str) -> bool {
     name != "Runelord" && !job.is_fleet() && !matches!(job, Job::Crafter | Job::Mule | Job::Architect | Job::Buyer | Job::Duelist | Job::Courier)

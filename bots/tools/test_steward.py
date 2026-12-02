@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for steward.py: the allocation rules, the reserve math, the delivery caps, the unique tags, the control merge,
 the requests and the posts.  python3 bots/tools/test_steward.py"""
-import importlib.util, os, unittest
+import datetime, importlib.util, os, unittest
 
 spec = importlib.util.spec_from_file_location("steward", os.path.join(os.path.dirname(__file__), "steward.py"))
 st = importlib.util.module_from_spec(spec); spec.loader.exec_module(st)
@@ -410,7 +410,8 @@ class MageSupply(unittest.TestCase):
         self.assertNotIn("mage-mindrune", got, "past 17 it casts bolts: no mind runes")
         self.assertTrue(all(e["tag"].startswith(st.TAL_TAG) for e in moves))
         again, _ = st.mage_moves(ctx, moves, 10_060)
-        self.assertEqual([e["tag"] for e in again], [e["tag"] for e in moves], "in flight: not issued twice")
+        self.assertEqual([e["tag"] for e in again][:len(moves)], [e["tag"] for e in moves], "in flight: not issued twice (a second chaos entry may join)")
+        self.assertEqual(len(again), len(moves) + 1)
         stocked = {**view, "bank_chaos": 900, "bank_air": 9000, "bank_food": 20}
         ctx["states"]["swarm-rc"]["mages"]["Mage"] = stocked
         self.assertEqual(st.mage_moves(ctx, [], 10_000)[0], [])
@@ -449,6 +450,34 @@ class FletchFunnel(unittest.TestCase):
         self.assertEqual(st.fletch_moves(ctx, [], 10_000)[0], [])
         ctx["states"]["swarm-wood"]["fleet"]["wood"]["funnel"] = {**view, "bank_magic": None}
         self.assertEqual(st.fletch_moves(ctx, [], 10_000)[0], [])
+
+
+class MageSupplyIteration12(unittest.TestCase):
+    def bot(self, a, job, bank, phase="Busy", updated=None):
+        s = {"owner": "swarm-0", "phase": phase, "job": job, "bank": bank}
+        if updated: s["updated"] = updated
+        return {"spec": {"account": a, "job": job}, "metadata": {"labels": {}}, "status": s}
+
+    def test_big_holders_first_two_chaos_entries_a_silent_giver_skipped_and_the_orbs_cosmic_runes(self):
+        now = 1_800_000_000
+        stamp = lambda ago: datetime.datetime.fromtimestamp(now - ago, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        bots = [self.bot("Small", "Fisher", {"chaosrune": 170}, updated=stamp(5)), self.bot("Big", "Duelist", {"chaosrune": 900, "cosmicrune": 800}, updated=stamp(5)),
+                self.bot("Stale", "Fisher", {"chaosrune": 1500}, updated=stamp(3600)), self.bot("Mid", "Fisher", {"chaosrune": 400}, updated=stamp(5)),
+                self.bot("Mage", "Altar", {"airrune": 26000}, updated=stamp(5)), self.bot("Miner", "Miner", {"airrune": 90000}, updated=stamp(5))]
+        view = {"level": 39, "bank_chaos": 300, "bank_air": 26000, "bank_mind": 0, "bank_food": 25}
+        pos = lambda x, z: {"name": None, "pos": [x, z, 0]}
+        fleet = [{"name": "Small", "pos": [3000, 3360, 0]}, {"name": "Big", "pos": [3185, 3436, 0]}, {"name": "Stale", "pos": [3000, 3360, 0]}, {"name": "Mid", "pos": [3020, 3350, 0]}]
+        ctx = {"bots": bots, "states": {"swarm-rc": {"mages": {"Mage": view}}, "swarm": {"fleet": {"bots": fleet}}}}
+        moves, notes = st.mage_moves(ctx, [], now)
+        chaos = [e for e in moves if e["site"] == "mage-chaosrune"]
+        self.assertEqual([(e["from"], e["n"]) for e in chaos], [("Big", 900)], "the 900 holder beats the 170 one next door; the stale 1500 is not a giver")
+        cos = [e for e in moves if e["site"] == "mage-cosmicrune"]
+        self.assertEqual([(e["from"], e["to"], e["n"]) for e in cos], [("Big", "Mage", 6)], "the orb caster gets its cosmic runes")
+        again, _ = st.mage_moves(ctx, moves, now + 60)
+        self.assertEqual(len([e for e in again if e["site"] == "mage-chaosrune"]), 2, "a second chaos entry runs beside the live one")
+        self.assertNotEqual({e["from"] for e in again if e["site"] == "mage-chaosrune"}, {"Big"})
+        bots[4] = self.bot("Mage", "Altar", {"airrune": 26000, "cosmicrune": 6}, updated=stamp(5))
+        self.assertEqual([e for e in st.mage_moves(ctx, [], now)[0] if e["site"] == "mage-cosmicrune"], [], "stocked: no more cosmic")
 
 
 class RangerSupply(unittest.TestCase):

@@ -26,7 +26,7 @@ Each run writes ~/.local/state/rsarmy/steward-<house>.json (the record; Claude a
 to the site's Stewards page (bots/tools/site_push.py stewards).
 Always context rsarmy.
 """
-import argparse, json, math, os, re, subprocess, sys, time
+import argparse, datetime, json, math, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -802,6 +802,12 @@ MAGE_STEEL_RUNES = {"chaosrune", "mindrune"}
 MAGE_REACH = 250   # tiles from the trainer's bank to a giver's meeting bank (Ardougne and Yanille are exposed walks: webwalk risk 1619)
 MAGE_BANK = (3011, 3354)   # the trainer's bank (swarm mage.rs BANK)
 MAGE_STRIKE_LEVEL = 17   # wind strike (mind) below it, wind bolt (chaos) from it
+MAGE_PARALLEL = {"chaosrune": 2}   # live hand-overs of one item per trainer: one 170-rune giver stalled the cast loop (Finn Scoria, 1.4k xp/h, 2026-12-02)
+MAGE_BIG = 1500   # a holder is worth at most this many runes (n/2 tiles each) when ranking the givers: big banks first
+MAGE_FRESH_S = 15 * 60   # a giver whose status is older than this is not answering (offline, a stale CR): not picked
+# The water orb (cw/Altar keystone): Charge Water Orb needs 3 cosmic runes at Magic 56; the Magic trainer is the caster, so its bank is topped up
+# with a few cosmic runes from the biggest holder (the Oath's ask, answered by a hand-over instead of a post)
+MAGE_COSMIC = (564, "cosmicrune", 3, 6)   # obj, status key, low (bank under it -> ask), chunk
 
 
 def mages(ctx):
@@ -810,6 +816,14 @@ def mages(ctx):
     for pod, s in (ctx.get("states") or {}).items():
         for a, v in ((s or {}).get("mages") or {}).items(): out[a] = (pod, v)
     return out
+
+
+def fresh(b, now):
+    """the bot's status was written lately (`updated`, RFC 3339): an offline or silent account is not a giver. No stamp: believed."""
+    u = (b.get("status") or {}).get("updated")
+    if not u: return True
+    try: return now - datetime.datetime.fromisoformat(u.replace("Z", "+00:00")).timestamp() < MAGE_FRESH_S
+    except Exception: return True
 
 
 def mage_moves(ctx, prev, now):
@@ -829,17 +843,19 @@ def mage_moves(ctx, prev, now):
         for key, (obj, item, low, chunk, least) in MAGE_ITEMS.items():
             have = v.get(key)
             lvl = v.get("level") or 1
-            if have is None or have >= low or any(e["to"] == a and e["obj"] == obj for e in live): continue
+            if have is None or have >= low or sum(1 for e in live if e["to"] == a and e["obj"] == obj) >= MAGE_PARALLEL.get(item, 1): continue
             if (item == "mindrune" and lvl >= MAGE_STRIKE_LEVEL) or (item == "chaosrune" and lvl < MAGE_STRIKE_LEVEL): continue
             held = [(n - used.get((b["spec"]["account"], obj), 0), b["spec"]["account"]) for b in ctx["bots"]
                     for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a
                     and (b.get("status") or {}).get("phase") not in TAL_AWAY
+                    and fresh(b, now)
                     and job.get(b["spec"]["account"]) not in MAGE_BUSY
                     and (not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners)
                          or (job.get(b["spec"]["account"]) == "Duelist" and item in MAGE_STEEL_RUNES))]
             held = [h for h in held if h[0] >= least and reach(meeting_bank(pos.get(h[1]), banks))]
-            # the trainer walks to the giver's bank: the nearest big holder first (a holder's n is worth n/10 tiles)
-            held.sort(key=lambda h: (math.dist(MAGE_BANK, (pos.get(h[1]) or (0, 9999))[:2]) - h[0] / 10, h[1]))
+            # the trainer walks to the giver's bank: big holders first (a holder's n is worth n/2 tiles up to MAGE_BIG; was n/10, which picked a
+            # 170-rune giver next door over a 900 one in the reach and left the trainer waiting on it), the nearest of equals
+            held.sort(key=lambda h: (math.dist(MAGE_BANK, (pos.get(h[1]) or (0, 9999))[:2]) - min(h[0], MAGE_BIG) / 2, h[1]))
             if not held:
                 notes.append(f"{a} wants {item}: no bank that is not working stock shows {least}+"); continue
             n, giver = held[0]
@@ -850,6 +866,27 @@ def mage_moves(ctx, prev, now):
             if b: e["bank"] = b
             used[(giver, obj)] = used.get((giver, obj), 0) + n
             out.append(e)
+        # the water orb's 3 cosmic runes: the trainer is the caster, its bank holds them from now (nothing else spends them)
+        cobj, citem, clow, cchunk = MAGE_COSMIC
+        mine = next((b for b in ctx["bots"] if b["spec"]["account"] == a), None)
+        cbank = ((mine or {}).get("status") or {}).get("bank") or {}
+        if mine and v.get("bank_air") is not None and cbank.get(citem, 0) < clow and not any(e["to"] == a and e["obj"] == cobj for e in out):
+            held = sorted(((n - used.get((b["spec"]["account"], cobj), 0), b["spec"]["account"]) for b in ctx["bots"]
+                           for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == citem and b["spec"]["account"] != a
+                           and (b.get("status") or {}).get("phase") not in TAL_AWAY and fresh(b, now)
+                           and job.get(b["spec"]["account"]) not in MAGE_BUSY
+                           and (not working_stock(b["spec"]["account"], job.get(b["spec"]["account"]), runners) or job.get(b["spec"]["account"]) == "Duelist")),
+                          key=lambda h: (math.dist(MAGE_BANK, (pos.get(h[1]) or (0, 9999))[:2]) - min(h[0], 200), h[1]))
+            held = [h for h in held if h[0] >= cchunk and reach(meeting_bank(pos.get(h[1]), banks))]
+            if held:
+                giver = held[0][1]
+                e = {"from": giver, "to": a, "obj": cobj, "n": cchunk, "noted": False, "tag": f"{MAGE_TAG}{now}-{len(out)}", "at": now, "site": f"mage-{citem}",
+                     "pod": owner_pod.get(giver), "rpod": pod}
+                b = meeting_bank(pos.get(giver), banks)
+                if b: e["bank"] = b
+                used[(giver, cobj)] = used.get((giver, cobj), 0) + cchunk
+                out.append(e)
+            else: notes.append(f"{a} (the orb caster) wants {citem}: no reachable bank shows {cchunk}+")
     return out, notes
 
 
