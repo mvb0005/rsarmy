@@ -533,6 +533,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                             if s.var_owner.as_deref() == Some(name) { s.var_q.req = Some((who.to_string(), Instant::now())); }
                             if s.fal_courier.as_deref() == Some(name) { s.courier_q.req = Some((who.to_string(), Instant::now())); } }
                         if job == Job::Crafter2 { swarm::desk::heard_request(sh, &[swarm::crafter2::desk()], who, w.frames); }
+                        if job == Job::Altar { if let Some(fs) = swarm::fed::site_for(name) { swarm::desk::heard_request(sh, &[swarm::fed::desk(fs)], who, w.frames); } }
                         if job == Job::Feeder { if let Some(i) = swarm::crafter2::ferry_index(name) { swarm::desk::heard_request(sh, &[&swarm::crafter2::FERRY_DESKS[i]], who, w.frames); } }
                         if matches!(job, Job::BankFerry | Job::Crafter2 | Job::Feeder | Job::Altar) { let mut s = sh.lock(); if s.bank_owner.as_deref() == Some(name) { s.bank_q.req = Some((who.to_string(), Instant::now())); }
                             if s.talisman_debt.as_ref().is_some_and(|d| d.0 == name) { s.return_q.req = Some((who.to_string(), Instant::now())); } }
@@ -638,7 +639,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // combat site over White Wolf Mountain with no eater and died at 2850,3495 (2026-11-19)
                 // crafter 2's line tick-eats the food the nature line carries (crafter2::eat_tick; EventCtl flees)
                 // (not in the gap between the trade screens: an op there closes the trade)
-                if matches!(job, Job::Crafter2 | Job::Feeder) && !on_stage && !qc2.recent(Duration::from_millis(1500)) { swarm::crafter2::eat_tick(name, &w, &mut ss.out, sh); }
+                if (matches!(job, Job::Crafter2 | Job::Feeder) || (job == Job::Altar && swarm::fed::site_for(name).is_some())) && !on_stage && !qc2.recent(Duration::from_millis(1500)) { swarm::crafter2::eat_tick(name, &w, &mut ss.out, sh); }
                 if (questing || (job == Job::Duelist && swarm::quest::role::drafted(name))) && !on_stage && swarm::quest::role::survival_tick(name, &w, &mut ss.out, &mut exec) {
                     duel.g_busy_frame = Some(w.frames); // its p_delay drops the next tick's prayer buttons (flick_frame skips that frame)
                 }
@@ -819,7 +820,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 else if job == Job::Crafter2 { swarm::crafter2::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
                 else if job == Job::Altar && swarm::mage::is(name) { swarm::mage::tick(name, &w, &mut ss.out, &mut exec, sh); }
                 else if job == Job::Altar && swarm::potter::is(name) { swarm::potter::tick(name, &w, &mut ss.out, &mut exec, sh); }
-                else if job == Job::Altar { swarm::altar::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc); }
+                else if job == Job::Altar { swarm::altar::tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
                 else if job == Job::Feeder { swarm::crafter2::feeder_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut qc2); }
                 else if job == Job::Courier { army::courier_tick(name, &w, &mut ss.out, &mut exec, sh, &mut tc, &mut tr); }
                 else if job == Job::Miner && !exec.busy() && w.region() == swarm::world::Region::Surface && w.dist(army::VAR_BANK.0, army::VAR_BANK.1) <= 4
@@ -1111,8 +1112,13 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         });
         if let Some((_, x)) = &strong_line { want.remove(x.name); }
         let mut dealt = swarm::altar::deal_lines(&want, &swarm::altar::lines(), &swarm::altar::explicit(), &cands, &valid);
+        // the fed stretch line (fed.rs, control "fed", default on): the strong crafter holds its site's talisman, the site's order is open
+        // (not only inside its dwell) and 3+ Feeders are online: they feed it at the ruins' door instead of it crafting solo
+        let fed = strong_line.as_ref().filter(|(q, x)| v["fed"].as_bool().unwrap_or(true) && swarm::altar::holds_talisman(q) && swarm::altar::open_sites().contains(&x.name)
+            && s.roster.iter().filter(|m| m.job == Job::Feeder && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)).count() >= swarm::fed::MIN_FEEDERS).cloned();
         if let Some((q, x)) = strong_line { dealt.insert(q, x); }
         if let Some(l) = swarm::altar::set_lines(dealt) { s.event(l); }
+        if let Some(l) = swarm::fed::set(fed) { s.event(l); }
     }
     // the Crafting trainer the ninth altar's `train craft` order opens (potter.rs): one online Miner of this pod (never Runelord, a house
     // steward, or one on an altar line), kept while the order stands and for the dwell after; it rides Job::Altar while it trains

@@ -190,6 +190,8 @@ pub fn plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     if army::in_trade(w) { return vec![]; }
     let Some(target) = site_of(name) else { return vec![Action::Wait { until: Cond::Msg("never"), timeout: 30 }] };
     let s = working(w, target);
+    // the fed stretch line (fed.rs): the strong crafter on its dealt site, with the talisman, takes its loads at the ruins' door
+    if let Some(fs) = crate::fed::site_for(name).filter(|fs| s.is_some_and(|x| std::ptr::eq(x, *fs))) { return crate::fed::owner_plan(name, w, rt, fs); }
     if let Some(here) = site::of_region(w.region()) {
         let ours = s.is_some_and(|s| std::ptr::eq(here, s));
         return if ours && w.inv.count(ESSENCE) > 0 && !w.in_danger() { vec![craft(here)] } else { vec![site::exit_altar(w)] };
@@ -269,6 +271,9 @@ pub struct View { pub site: &'static str, pub working: &'static str, pub level: 
 static VIEWS: LazyLock<Mutex<BTreeMap<String, View>>> = LazyLock::new(Default::default);
 static STATS: LazyLock<Mutex<BTreeMap<String, Stats>>> = LazyLock::new(Default::default);
 
+/// the crafter's last view said it holds (or banks) its site's talisman
+pub fn holds_talisman(name: &str) -> bool { VIEWS.lock().get(name).is_some_and(|v| v.talisman && v.working == v.site) }
+
 /// status JSON `altars`: {account: View} for the assigned crafters this pod has seen
 pub fn status() -> serde_json::Value {
     let a = assigned();
@@ -278,7 +283,7 @@ pub fn status() -> serde_json::Value {
 
 /// An altar crafter's role loop, every think: its view and stats, the ALTAR line, out of the temple for a hand-over, and
 /// the miners' desk at Edgeville while its bank has no essence.
-pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
+pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, dc: &mut crate::desk::DeskCtl) {
     let Some(target) = site_of(name) else { return };
     let xp = w.xp(STAT_RUNECRAFT);
     let level = w.base_level(STAT_RUNECRAFT);
@@ -312,6 +317,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     }
     // a hand-over waiting for us (handover.rs starts on the surface): out of the temple
     if crate::handover::pending(name) && site::in_altar(w) && !army::in_trade(w) && !exec.busy() { exec.set(vec![site::exit_altar(w)]); return; }
+    if let Some(fs) = crate::fed::site_for(name).filter(|fs| on.is_some_and(|x| std::ptr::eq(x, *fs))) { crate::fed::owner_tick(name, fs, w, out, exec, sh, dc); return; }
     notes_desk_tick(name, "ALTAR", w, out, exec, sh, tc);
 }
 

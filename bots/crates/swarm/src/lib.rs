@@ -19,6 +19,7 @@ pub mod duel;
 pub mod recovery;
 pub mod events;
 pub mod farm;
+pub mod fed;
 pub mod hunts;
 pub mod exec;
 pub mod fleet;

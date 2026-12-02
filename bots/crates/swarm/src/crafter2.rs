@@ -280,7 +280,7 @@ use crate::altar::{go, to_bank};
 /// into the line's altar (altar.rs: one web walk with the talisman over the ruins, or the walk + the ruins)
 fn to_altar(w: &World, rt: &Routes, r: i32) -> Vec<Action> { crate::altar::to_altar(w, rt, line(), r) }
 /// out of essence: to the ferries' bank (Edgeville), where the tick holds the miners' desk
-fn for_notes(w: &World, rt: &Routes) -> Vec<Action> {
+pub(crate) fn for_notes(w: &World, rt: &Routes) -> Vec<Action> {
     let b = site::site().bank;
     if w.dist(b.0, b.1) <= 3 { vec![] } else { to_bank(w, rt, b) }
 }
@@ -380,6 +380,7 @@ pub fn bank_ops(w: &World, solo: bool) -> Vec<BankOp> {
 /// On the nature line: a Ferry or a hauler (nature_feeder_plan).
 pub fn feeder_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     if army::in_trade(w) { return vec![]; }
+    if let Some((_, s)) = crate::fed::get() { return crate::fed::feeder_plan(w, rt, s); }
     if nature() { return nature_feeder_plan(name, w, rt); }
     let ess = w.inv.count(ESSENCE);
     if let Some(here) = site::of_region(w.region()) {
@@ -540,6 +541,8 @@ pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &A
     if w.has(NATURE_TALISMAN) || w.bank_seen { note_holder(name, holds_nature(w)); }
     note_food(name, w);
     if crate::handover::pending(name) && site::in_altar(w) && !army::in_trade(w) && !exec.busy() { exec.set(vec![site::exit_altar(w)]); return; }
+    // the fed stretch line (fed.rs): the Feeders give the strong crafter their loads at its altar's door
+    if let Some((owner, s)) = crate::fed::get() { if !crate::fed::feeder_tick(name, &owner, s, w, out, exec, sh, dc) { notes_desk_tick(name, w, out, exec, sh, tc); } return; }
     if nature() {
         let ess = w.inv.count(ESSENCE);
         let landing = site::NATURE.outside;
