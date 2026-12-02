@@ -208,7 +208,8 @@ def coverage(records, bots, states):
     by = {}
     for x in rows:
         for k, n in x["reasons"].items(): by[k] = by.get(k, 0) + n
-    return {"orders": rows, "vanished": vanished, "totals": {"closed_served": sum(x["serving"] for x in closed), "requested": req, "serving": srv, "coverage": round(srv / req, 3) if req else None,
+    blind, pending = blind_rows(records)
+    return {"orders": rows, "vanished": vanished, "blind": blind, "pending": pending, "totals": {"closed_served": sum(x["serving"] for x in closed), "requested": req, "serving": srv, "coverage": round(srv / req, 3) if req else None,
                                        "job_requested": jreq, "job_serving": jsrv, "job_coverage": round(jsrv / jreq, 3) if jreq else None,
                                        "by_reason": by}}
 
@@ -224,6 +225,8 @@ def closed_rows(records, table, open_rows):
             mine = {a: b for a, b in table.items() if b["house"] == house}
             if c["type"] == "job" and site_key:
                 holding = [a for a, b in mine.items() if b["job"] == job and b["site"] in site_key]
+                if job in LINE_JOB:   # an altar line is the "Altar" job on its site (its Bot status.job reads Altar, never Crafter): else every closed
+                    holding = [a for a, b in table.items() if b["job"] == LINE_JOB[job] and b.get("altar") in site_key]   # Crafter order read "vanished"
             else:
                 holding = [a for a, b in mine.items() if b["lv"].get(c["skill"], 0) >= c["level"]][:1]
             row = {"house": house, "type": "closed-" + c["type"], "item": c["item"], "order": text(c, job, site_key), "job": job, "skill": c["skill"],
@@ -231,6 +234,30 @@ def closed_rows(records, table, open_rows):
                    "serving": min(len(holding), int(c.get("bots") or 1)), "serving_bots": holding, "reasons": {}, "detail": ["closed: served"]}
             (held if holding else gone).append(row)
     return held, [{"house": g["house"], "order": g["order"]} for g in gone]
+
+
+def blind_rows(records):
+    """The blind spot (2026-12-02: three owed Altar rune rows had no order while coverage read 90%): every owed stretch/keystone row
+    that the house does not hold enough of and that no open order produces. -> [{house, work, item, owed, held, why, closed}]
+    "No open order" = the record's `requests` has no job, training, ask or unknown entry for the item (an ask `for` it counts too).
+    A row the house already holds >= owed is delivery-pending (listed under `pending`, iteration 11's), not blind."""
+    blind, pending = [], []
+    for house in sorted(records):
+        rec = records[house]
+        reqs = rec.get("requests") or []
+        closed = {c["item"] for c in rec.get("closedOrders") or []}
+        seen = set()
+        for w in rec.get("works") or []:
+            item = w["item"]
+            if w.get("owed", 0) <= 0 or w.get("kind") not in ("stretch", "keystone") or (item, w["work"]) in seen: continue
+            seen.add((item, w["work"]))
+            held = ((rec.get("stock") or {}).get(item) or {}).get("total", 0)
+            row = {"house": house, "work": w["work"], "item": item, "owed": w["owed"], "held": held, "closed": item in closed}
+            if held >= w["owed"]: pending.append(row); continue
+            if any(q.get("item") == item or item in (q.get("for") or []) for q in reqs): continue
+            blind.append({**row, "why": "owed, held under owed, no open order" + (" (its order closed: " + ", ".join(sorted(closed)) + ")" if item in closed else "")
+                          + ("; GAPS has no recipe" if item not in stw.GAPS else "")})
+    return blind, pending
 
 
 def render(doc):
@@ -245,6 +272,9 @@ def render(doc):
                "unserved by reason: " + (", ".join(f"{k} {n}" for k, n in sorted(t["by_reason"].items(), key=lambda kv: -kv[1])) or "none"))
     if t.get("closed_served"): out.append(f"  (includes {t['closed_served']} bots of orders that closed because they were served)")
     if doc.get("vanished"): out.append("vanished (closed, not held by the bots: a delivery or a landing): " + "; ".join(f"{v['house']} {v['order']}" for v in doc["vanished"]))
+    for b in doc.get("blind") or []:
+        out.append(f"BLIND: {b['house']}/{b['work']} {b['item']} owed {b['owed']:,}, held {b['held']:,}: {b['why']}")
+    if doc.get("pending"): out.append("delivery pending (held >= owed): " + "; ".join(f"{p['house']} {p['item']} {p['held']:,}/{p['owed']:,}" for p in doc["pending"]))
     out.append(f"records {doc['records']}")
     return "\n".join(out)
 

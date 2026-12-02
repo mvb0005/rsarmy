@@ -31,6 +31,7 @@ sys.path.insert(0, HERE)
 import steward as stw   # noqa: E402
 import liverec          # noqa: E402
 import works as wk      # noqa: E402
+import orders          # noqa: E402
 
 OWNERS = os.path.join(ROOT, "infra/k8s/army/requirements.yaml")
 DOC = os.path.join(ROOT, "docs/factions/REQUIREMENTS.md")
@@ -262,7 +263,8 @@ def doc(ctx=None):
     builds = build_rows(owners, facts, testworlds(), ctx["works"])
     un = [r["key"] for r in tolls + builds if r["unowned"]]
     cur = [r for r in tolls if not r.get("superseded")]
-    return {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "tolls": tolls, "builds": builds,
+    blind = orders.blind_rows(prevs)[0] if prevs else []   # owed rows with no open order and no producer (the steward's last records)
+    return {"at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "tolls": tolls, "builds": builds, "blind": blind,
             "buildFacts": src, "facts": facts,
             "summary": {"tolls": len(cur), "done": sum(r["status"] == "done" for r in cur),
                         "stock": sum(r["status"].startswith("stock") for r in cur), "superseded": len(tolls) - len(cur), "builds": len(builds),
@@ -285,6 +287,8 @@ def table(d):
         own = "**UNOWNED**" if r["unowned"] else (r["owner"] or "-")
         out.append(f"  {r['key']}: {br}, {r['lastCommit'] or '-'} | {r['testworld']} | {'yes' if r['release'] else 'no'} | "
                    f"{r['phase']} {r['paid']} | {r['status']} | {own} | {r['next']}")
+    for b in d.get("blind") or []:
+        out.append(f"BLIND: {SHORT.get(b['house'], b['house'])}/{WSHORT.get(b['work'], b['work'])} {b['item']} owed {fmt_n(b['owed'])}, held {fmt_n(b['held'])}: {b['why']}")
     s = d["summary"]
     out.append(f"SUMMARY: tolls {s['done']}/{s['tolls']} done, {s['stock']} payable from stock; builds {s['released']}/{s['builds']} released; "
                f"UNOWNED {s['unowned']}")

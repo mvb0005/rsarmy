@@ -572,8 +572,11 @@ def plan_house(house, ctx, prev, items, lv=None):
             if pod: rec["reservePods"].setdefault(pod, {}).setdefault(item, 0); rec["reservePods"][pod][item] += put
         # capability gaps: a stretch/keystone item the house doesn't hold
         kinds = {r["kind"] for r in rows if r["item"] == item and r["owed"] > 0}
-        if total == 0 and kinds & {"stretch", "keystone"}:
-            rec["requests"] += gap_requests(house, item, need, lv, mine, ctx)
+        # A production order stays open while the house holds LESS than it still owes, not only while it holds none: a stretch row
+        # (the Altar's runes) that banked its first few (191 of 17,973 fire, 2026-12-01) used to drop its Crafter order here, and with
+        # it the line (altar.rs dwell), while 17,782 were still owed. Held >= owed is delivery-pending (hand-over/direct giver), no order.
+        if total < need and kinds & {"stretch", "keystone"}:
+            rec["requests"] += gap_requests(house, item, need - total, lv, mine, ctx)
         if not steward or need <= 0: continue
         r = next((r for r in rows if r["item"] == item and r["owed"] > 0), None)
         if item in direct:

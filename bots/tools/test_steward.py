@@ -319,6 +319,20 @@ class Altar(unittest.TestCase):
         self.assertEqual(r["consolidate"], [], "never to the steward in the essence mine")
         self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Ada Fire", None, 2_400)])
 
+    def test_a_stretch_row_that_banked_a_few_keeps_its_production_order(self):
+        """2026-12-02: 191 of 18,000 fire banked, `total == 0` was false, so the Crafter order closed and the line went with it"""
+        c = self.actx({"site": "fire", "talisman": True}, fire_bank={"firerune": 191})
+        c["bots"][0]["status"]["job"] = "Miner"          # not a direct giver: its 191 is a pile, not a delivery
+        lv = {self.ALT: {"rc": (89, "Quartz")}}
+        r = st.plan_house(self.ALT, c, {}, ITEMS, lv=lv)
+        jobs = [q for q in r["requests"] if q["type"] == "job" and q["item"] == "firerune"]
+        self.assertEqual(len(jobs), 1, "a job order stays open while the house holds less than it owes")
+        self.assertEqual((jobs[0]["job"], jobs[0]["site_key"], jobs[0]["n"]), ("Crafter", ["fire"], 18_000 - 191))
+        # held >= owed is delivery-pending (the direct giver / hand-over carries it), not a production order
+        c2 = self.actx({"site": "fire", "talisman": True}, fire_bank={"firerune": 18_000})
+        r2 = st.plan_house(self.ALT, c2, {}, ITEMS, lv=lv)
+        self.assertEqual([q for q in r2["requests"] if q["item"] == "firerune"], [])
+
     def test_an_altar_order_is_ready_only_while_its_talisman_exists(self):
         c = self.actx({"site": "fire", "talisman": False, "want": "a fire talisman"})
         self.assertEqual(st.altar_ready(c), {"fire": False, "earth": True, "water": False})   # the Steels bank 81 earth talismans

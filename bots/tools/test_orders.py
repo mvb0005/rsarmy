@@ -150,6 +150,22 @@ class Coverage(unittest.TestCase):
         x, _ = self.one(GREEN, {"type": "job", "item": "mithril_ore", "job": "Digger", "bots": 1, "site": "m", "skill": "mine", "level": 55, "site_key": MITH})
         self.assertEqual(x["qualified"], 0)                                                # the Charter's Diggers are not the Wardens'
 
+    def test_an_owed_row_with_no_order_and_no_producer_is_blind(self):
+        """2026-12-02: three owed Altar rune rows had no order while coverage read 90%"""
+        ALT = "ninth-altar"
+        w = lambda item, owed, kind="stretch": {"work": "abyss", "item": item, "kind": kind, "owed": owed}
+        r = {"works": [w("firerune", 17_973), w("earthrune", 4_595), w("law_talisman", 1, "keystone"), w("dragon_bones", 2, "keystone"), w("bodyrune", 9, "bulk")],
+             "stock": {"firerune": {"total": 191}, "earthrune": {"total": 405}, "dragon_bones": {"total": 2}},
+             "requests": [{"type": "ask", "item": "law_talisman", "n": 1, "to": OATH, "for": ["law_talisman"]}],
+             "closedOrders": [{"type": "job", "item": "firerune", "job": "Crafter", "skill": "rc", "level": 14, "site_key": ["fire"], "bots": 1}]}
+        blind, pending = orders.blind_rows({ALT: r})
+        self.assertEqual([b["item"] for b in blind], ["firerune", "earthrune"])      # the ask covers the talisman; bulk is not a capability row
+        self.assertTrue(blind[0]["closed"] and not blind[1]["closed"])
+        self.assertEqual([p["item"] for p in pending], ["dragon_bones"])             # held >= owed: delivery-pending, not blind
+        r["requests"].append({"type": "job", "item": "firerune", "job": "Crafter", "bots": 1, "skill": "rc", "level": 14, "site_key": ["fire"]})
+        self.assertEqual([b["item"] for b in orders.blind_rows({ALT: r})[0]], ["earthrune"])
+        self.assertIn("BLIND: ninth-altar/abyss earthrune", orders.render({**orders.coverage({ALT: r}, BOTS, STATES), "records": "x"}))
+
     def test_render_has_the_total_line(self):
         d = orders.coverage({GREEN: rec({"type": "job", "item": "runite_ore", "job": "Digger", "bots": 2, "site": "s", "skill": "wc", "level": 45})}, BOTS, STATES)
         out = orders.render({**d, "records": "x"})
