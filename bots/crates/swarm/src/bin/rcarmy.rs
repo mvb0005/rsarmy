@@ -1134,8 +1134,11 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
         // (a dealt trainer is kept even while a hand-over feeds it: `started` is in memory only, so a deploy mid hand-over re-dealt the trainer
         // to Eli Mason from Fen Weaver, 2026-12-02)
         let valid = |a: &str| s.roster.iter().any(|m| m.name == a && fit_off(m));
-        let dealt = swarm::potter::deal(swarm::ranger::wanted().is_some(), &swarm::ranger::trainers(), &cands, &valid);
-        if let Some(l) = swarm::ranger::set_trainers(dealt) { s.event(l); }
+        // (no deal before the kube view has loaded: houses are unknown at a restart, and every trainer read as invalid and was dropped, 2026-12-02)
+        if s.kube.is_some() {
+            let dealt = swarm::potter::deal(swarm::ranger::wanted().is_some(), &swarm::ranger::trainers(), &cands, &valid);
+            if let Some(l) = swarm::ranger::set_trainers(dealt) { s.event(l); }
+        }
     }
     let altars = swarm::altar::assigned();
     let mut moved = vec![];
