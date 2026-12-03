@@ -80,6 +80,21 @@ limit); desks and ferries for the new altars are not built (crafter 2's line kee
   runes …, wants …` every 5 min per crafter; `control: altars: <name> Miner → Some(Altar)`; `ALTAR bank empty; holding the
   miners' desk`; `HANDOVER …` for the talisman; status `altars` in `swarm.sh state`; farm `talismans.dropped` for fire/water.
 
+## Fed stretch line (iteration 12, `swarm/src/fed.rs`)
+The strong crafter (control `crafter2`: Quartz, RC 89) crafts the owed fire, water and earth **fed by crafter 2's Feeders** while 3+ Feeders are online
+(control `fed: false` turns it off). The deal in rcarmy.rs sets it (`fed::set`, event `fed stretch line: Quartz crafts fire fed by the Feeders`) when the strong
+crafter holds its site's talisman and the site's order is open.
+- **Desk**: outside the ruins, on the exit portal's landing tile (`Site::outside`; desks `stretch_fire|earth|water`, radius 4, ToOwner, 25 essence). Feeders hold no talisman
+  for these altars and never go in. The owner takes the load, enters (UseOnLoc talisman), crafts (one altar op), takes the portal out onto the desk tile: ~27 s a load
+  (trade 5-8 ticks, the planner's 3 s trade gate, ~20 ticks in the temple): 75 fire, 125 water or 100 earth a cycle, ~9-10k fire/h measured.
+- **Feeders** bank at the altar's bank (water: Falador east, walk risk 32; Draynor's is 122), carry 25 essence (water: also 2 food), walk to the desk tile.
+  An empty bank sends a Feeder to the Edgeville courier desk for notes (as on the air line). Feeders return to the air altar when the line is off.
+- **Owner safety**: `fed::ready` (talisman, rune stack under `bank_at`, bank seen, no foreign runes, water food) gates both planner and desk: while not ready it banks. The desk
+  tiles have no hostile spawn within 12 tiles. Water trainees are never dealt (rcarmy.rs): the strong crafter works water.
+- **Delivery**: the steward delivers the strong crafter's runes in 5.5k lumps (`ALTAR_LUMP`): each delivery is a ~6 min trip to the Architect while the Feeders wait.
+- **Pitfalls found live**: the owner must keep running the desk while holding the load (it books the trade that brought it), or the planner never takes it in; a
+  re-deal at a deploy (lines were in memory; now `.tui/altar-lines.json`) turned the owner into crafter 2 and left a stale exec travel (relog it: pause/unpause the Bot).
+
 ## Watch it
 - Triage first: `bots/tools/triage.py --brief 3` runs in every swarm pod (triage skill).
 - Status: `SWARM=swarm-rc scripts/swarm.sh state | python3 -c 'import json,sys; m=json.load(sys.stdin)["main"]; print(m["xph_10m"], m["trades"]["avg50"])'`.
