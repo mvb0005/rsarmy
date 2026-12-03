@@ -56,8 +56,13 @@ pub fn pick(s: &Shared, site: &Site) -> Option<String> {
         .filter(|m| m.job == Job::Fisher && !m.retired && online(s, &m.name) && !on_crewed(s, m) && of_house(s, &m.name)
             && !crate::toll::is_steward(&m.name) && !crate::oath::member(s, &m.name) && fleet::skill_level(s, &m.name, "fish") >= site.min && fleet::can_cross_to(s, &m.name, site))
         .min_by_key(|m| {
-            let side = s.live.get(&m.name).and_then(|l| l.pos).is_some_and(|p| west(p.0) == west(site.center[0]));
-            (!side, std::cmp::Reverse(fleet::skill_level(s, &m.name, "fish")), m.name.clone())
+            let l = s.live.get(&m.name);
+            let side = l.and_then(|l| l.pos).is_some_and(|p| west(p.0) == west(site.center[0]));
+            // a pack with room and the net's price in hand: the guild's Fishers walk in with 27 raw lobsters, and retool banked them at the
+            // nearest FLEET bank, Yanille's, 320 tiles of hostile npcs away (Gus Fisher hp 5, Ivo Potter stuck there, 2026-12-03)
+            let items = l.map_or(28, |l| l.inv.iter().filter(|(o, _)| !fleet::KEEP.contains(o)).count());
+            let coins: u32 = l.map_or(0, |l| l.inv.iter().filter(|(o, _)| *o == crate::ids::COINS).map(|(_, n)| *n).sum());
+            (!side, items > 12, coins < site.tool_price, std::cmp::Reverse(fleet::skill_level(s, &m.name, "fish")), items, m.name.clone())
         }).map(|m| m.name.clone())
 }
 
@@ -86,6 +91,13 @@ pub fn crews(s: &mut Shared, moves: &mut usize) {
 
 /// The ops of the pack's talismans: banked, so the planner sees them (Bot status `bank`)
 pub fn bank_ops(w: &World) -> Vec<BankOp> { if w.inv.count(COSMIC_TALISMAN) > 0 { vec![BankOp::DepositAll(COSMIC_TALISMAN)] } else { vec![] } }
+
+/// Before retool: a crew member without the net whose pack is nearly full drops its catch. retool would bank the pack at the nearest fleet
+/// bank, and for a guild Fisher that is Yanille's (the guild booth is no fleet BANKS entry): a 320-tile walk it should not make.
+pub fn prep(w: &World, site: &Site) -> Option<Vec<Action>> {
+    if !is_casket_site(site) || w.region() != Region::Surface || crate::army::in_trade(w) { return None; }
+    (w.inv.count(BIG_NET) == 0 && w.free_slots() < 4 && w.inv.slots.iter().flatten().any(|(o, _)| !fleet::KEEP.contains(o))).then(|| vec![Action::Drop { keep: fleet::KEEP.to_vec() }])
+}
 
 /// A casket Fisher's own step, ahead of the gather loop (fleet::plan, after retool so the net is in the pack). None: fish on.
 /// 1. a held casket is opened (one OpHeld each, up to OPEN_MAX);
@@ -147,6 +159,19 @@ mod tests {
         let rolls: f64 = 3600.0 / (6.0 * 0.6);
         let (caskets, talismans): (f64, f64) = (rolls * 2.0 / 256.0, rolls * 2.0 / 256.0 / 16.0);
         assert!((caskets - 7.8).abs() < 0.1 && (talismans - 0.49).abs() < 0.02, "{caskets} {talismans}");
+    }
+
+    #[test]
+    fn a_netless_full_pack_is_dropped_before_the_shop_trip() {
+        let Some(all) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).ok() else { return };
+        let v: serde_json::Value = serde_json::from_str(&all).unwrap();
+        let site: Site = serde_json::from_value(v["sites"].as_array().unwrap().iter().find(|x| x["name"] == "fish_casket_catherby").unwrap().clone()).unwrap();
+        let mut w = World::default();
+        w.me.pos = Some((2600, 3414, 0));
+        w.inv.slots = (0..28).map(|i| Some((if i == 0 { 301 } else { 377 }, 1))).collect();
+        assert!(matches!(prep(&w, &site).as_deref(), Some([Action::Drop { .. }])));
+        w.inv.slots[1] = Some((BIG_NET, 1));
+        assert!(prep(&w, &site).is_none(), "with the net it fishes on");
     }
 
     #[test]
