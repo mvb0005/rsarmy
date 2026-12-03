@@ -319,6 +319,21 @@ class Altar(unittest.TestCase):
         self.assertEqual(r["consolidate"], [], "never to the steward in the essence mine")
         self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Ada Fire", None, 2_400)])
 
+    def test_the_fed_owner_gets_the_next_lines_talisman_ahead_once(self):
+        c = self.actx({"site": "fire", "talisman": True, "fed": True, "spare_ok": True, "spare": None})
+        c["bots"][2]["status"]["bank"] = {"earth_talisman": 35, "water_talisman": 54}
+        out, notes = st.spare_moves(c, [], 10_000)
+        self.assertEqual([(e["from"], e["to"], e["obj"], e["site"]) for e in out], [("Sol Steel", "Ada Fire", 1444, "water")], notes)
+        # in flight: kept, not duplicated
+        again, _ = st.spare_moves(c, out, 10_100)
+        self.assertEqual(again, out)
+        # the owner reports it carries one: settled
+        c["states"]["swarm-rc"]["altars"]["Ada Fire"]["spare"] = "water"
+        self.assertEqual(st.spare_moves(c, out, 10_200)[0], [])
+        # the water line has no slot (food), a trainee is not fed: nothing
+        for v in ({"site": "water", "fed": True, "spare_ok": False}, {"site": "fire", "fed": False, "spare_ok": False}):
+            self.assertEqual(st.spare_moves(self.actx(v), [], 10_000)[0], [])
+
     def test_the_fed_strong_crafter_delivers_in_lumps_a_trainee_as_before(self):
         small = self.actx({"site": "fire", "talisman": True, "level": 89}, fire_bank={"firerune": 1_600})
         self.assertEqual(st.plan_house(self.ALT, small, {}, ITEMS, lv={})["deliver"], [], "1,600 of the strong crafter's 10k/h is not worth a 6 min round trip")

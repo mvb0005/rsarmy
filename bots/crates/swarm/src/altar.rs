@@ -274,7 +274,9 @@ pub fn hours_to(xp: u32, to: u8, xph: f64) -> f64 {
 /// what each crafter last showed (status `altars`, read by steward.py for the talisman hand-overs)
 #[derive(Clone, Default, Serialize)]
 pub struct View { pub site: &'static str, pub working: &'static str, pub level: u8, pub talisman: bool, pub want: Option<String>,
-    pub bank_ess: Option<u32>, pub runes_banked: Option<u32>, pub ess_h: u64, pub ess: u64 }
+    pub bank_ess: Option<u32>, pub runes_banked: Option<u32>, pub ess_h: u64, pub ess: u64,
+    /// the fed owner (fed.rs) and the other altar's talisman in its pack (`fed::spare`); `spare_ok`: this line has the slot for one
+    pub fed: bool, pub spare: Option<&'static str>, pub spare_ok: bool }
 static VIEWS: LazyLock<Mutex<BTreeMap<String, View>>> = LazyLock::new(Default::default);
 static STATS: LazyLock<Mutex<BTreeMap<String, Stats>>> = LazyLock::new(Default::default);
 
@@ -311,6 +313,10 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         e.site = target.name; e.working = on.map(|s| s.name).unwrap_or("none"); e.level = level;
         e.talisman = w.has(target.talisman) || (w.bank_seen && w.bank.count(target.talisman) > 0);
         e.want = want.clone();
+        let fs = crate::fed::site_for(name);
+        e.fed = fs.is_some();
+        e.spare_ok = fs.is_some_and(|s| crate::fed::food_want(s, true) == 0);
+        e.spare = fs.and_then(|s| crate::fed::spare(w, s)).and_then(|t| site::ALL.iter().find(|x| x.talisman == t).map(|x| x.name));
         if w.bank_seen { e.bank_ess = Some(w.bank.count(ESSENCE) + w.bank.count(ESSENCE_NOTE)); e.runes_banked = Some(w.bank.count(target.rune) + w.inv.count(target.rune)); }
         if let Some((ess, ess_h, _)) = report { e.ess = ess; e.ess_h = ess_h.round() as u64; }
     }
