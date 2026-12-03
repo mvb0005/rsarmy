@@ -211,6 +211,7 @@ pub struct Hand {
     /// why the last think waited (logged every WHY_EVERY)
     pub why: &'static str,
     pub dumped: Option<Instant>,
+    pub since_win: Option<Instant>,
     pub why_logged: Option<Instant>,
     /// the giver opened its bank in this errand: only then is "nothing to give" believed (Talc's resumed bank view read 0
     /// coins of its 200k and three coin hand-overs were marked done unrun, 2026-11-27)
@@ -219,7 +220,7 @@ pub struct Hand {
 const WHY_EVERY: Duration = Duration::from_secs(300);
 /// a heard trade request is answered while it is this fresh (the giver repeats it every 4 s)
 const REQ_FRESH: Duration = Duration::from_secs(6);
-impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "", dumped: None, why_logged: None, checked: false } } }
+impl Hand { pub fn new(e: Entry, giver: bool, now: Instant) -> Self { Hand { e, giver, since: now, base: None, requested: None, answered: None, seen: None, acc: None, conf: None, offered: None, x: None, last_partner: None, why: "", dumped: None, since_win: None, why_logged: None, checked: false } } }
 
 /// what one think does
 #[derive(Debug, Clone, PartialEq)]
@@ -439,6 +440,12 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     let d = match d { Do::Travel(x, z) if !exec.traveling() => refuse(d, crate::fleet::refused(w, &crate::webwalk::render::Goal::near(0, x, z, 3))), d => d };
     let tag = format!("HANDOVER {} → {} {} x{}", h.e.from, h.e.to, h.e.obj, h.e.n);
     let mut waiting: Option<String> = None;
+    // one line a few seconds into any window of ours: what the step decided and what it saw (the giver never offered, 2026-12-03)
+    if crate::army::in_trade(w) && h.since_win.is_none_or(|t| t.elapsed() > Duration::from_secs(8)) {
+        h.since_win = Some(Instant::now());
+        waiting = Some(format!("{name}: {tag}: IN WINDOW {} main_if {:?} decided {:?} mine {} other {} pack {} slot {:?} x {:?} offered {:?}ms window {:?}", if h.giver { "giver" } else { "receiver" }, w.main_if, d,
+            w.trade_mine.count(h.e.give()), w.trade_other.count(h.e.give()), w.inv.count(h.e.give()), w.inv.first_slot(h.e.give()), h.x, h.offered.map(|t| t.elapsed().as_millis()), crate::desk::window_partner(w)));
+    }
     // one state line a minute whatever the step says: a stall with no `why` was silent for 15 min (Pip Steel → Fen Weaver, 2026-12-02)
     if h.dumped.is_none_or(|t| t.elapsed() > WHY_EVERY) {
         h.dumped = Some(Instant::now());
