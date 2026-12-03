@@ -115,7 +115,7 @@ pub const PICKAXES: [u16; 6] = [BRONZE_PICKAXE, 1267, 1269, 1273, 1271, 1275];
 fn qm_trades() -> Vec<u16> { sites().trades.iter().map(|t| t.cert).collect() }
 /// (the strange fruit: a gatherer's only poison cure, never dropped or banked; housekeeping drops a second one. The
 /// food, survive::FOOD: a gatherer's GATHER_FOOD pieces against poison, food_trip)
-pub const KEEP: [u16; 33] = [LOBSTER_POT, HARPOON, AXE, 1349, 1353, 1355, 1357, 1359, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
+pub const KEEP: [u16; 36] = [crate::casket::BIG_NET, crate::casket::CASKET, crate::casket::COSMIC_TALISMAN, LOBSTER_POT, HARPOON, AXE, 1349, 1353, 1355, 1357, 1359, NET, BRONZE_PICKAXE, TINDERBOX, COINS, 1267, 1269, 1273, 1271, 1275, KNIFE, ARROW_SHAFT, crate::events::OBJ_TRIFFID_FRUIT,
     379, 373, 361, 329, 333, 1891, 2309, 2142, 2140, 315, crate::farm::ANCHOVIES, crate::farm::FEATHER, HEADLESS_ARROW];
 
 /// Food a gatherer carries against poison (survive::poison_cure eats it; d89c4ee): a triffid's poison deals 15 over
@@ -772,6 +772,9 @@ fn rebalance(s: &mut Shared) {
     // everything else: carriers, smiths, cooks (never in the wood process: its roster file
     // still lists the other groups' accounts)
     if mode != FleetMode::Wood {
+        // the casket Fishers (Catherby's Big Net, the cosmic talisman: casket.rs). Not in the wood process: its roster file lists the
+        // other groups' accounts, and the Charter's Fishers are the nowood process's
+        crate::casket::crews(s, &mut moves);
         // the treasury: one Treasurer, drafted from the thief holding the most coins
         if count(s, Job::Treasurer) == 0 && moves < 4 {
             let best = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && !crate::oath::member(s, &m.name))
@@ -999,6 +1002,7 @@ pub fn status(s: &Shared) -> serde_json::Value {
         "toll_pile": crate::tollpile::status(s),
         "fletching": fletch_status(s),
         "wood": crate::wood::status(s),
+        "casket": crate::casket::status(s),
         "gather_food": { "fed": fed, "online": gatherers.len(), "trips": food_trips() },
         "carriers_target": f.carriers,
         "treasury": treasurer(s).map(|t| coins_of(s, &t)), "coin_need": f.coin_need.clone(), "bar_need": f.bar_need.clone(), "bar_carry": f.bar_carry.clone(), "bar_keeper": bar_keeper(s), "bar_dry": f.bar_dry.keys().collect::<Vec<_>>(),
@@ -1379,6 +1383,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 return earn_fare(w, rt).unwrap_or_default();
             }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
+            // a casket Fisher (Catherby's Big Net): open what it caught, bank the talisman (casket.rs)
+            if m.job == Job::Fisher { if let Some(v) = crate::casket::step(m, w, rt, &site, sh) { return v; } }
             if m.job == Job::Woodcutter {
                 if let Some(v) = headless_step(w, rt) { return v; }
                 if let Some(v) = knife_trip(m, w, &site, sh) { return v; }
@@ -1630,7 +1636,7 @@ fn fish_upgrade(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(u16, 
     let s = sh.lock();
     let mut up = FISH_UP.lock();
     up.retain(|(n, t, at)| at.elapsed() < FISH_UP_FOR && s.live.get(n).is_some_and(|l| !l.inv.iter().any(|(o, _)| o == t)));
-    let target = sites().sites.iter().filter(|x| x.kind == "fish" && x.tool.is_some() && lvl >= x.min && !site_unreachable(&x.name) && !bot_skips(&m.name, &x.name))
+    let target = sites().sites.iter().filter(|x| x.kind == "fish" && x.crew.is_none() && x.tool.is_some() && lvl >= x.min && !site_unreachable(&x.name) && !bot_skips(&m.name, &x.name))
         .filter(|x| { let t = x.tool.unwrap_or(0); w.inv.count(t) == 0 && site_load(&s, &x.name, &m.name) + up.iter().filter(|(n, u, _)| *u == t && *n != m.name).count() < x.cap })
         .max_by_key(|x| (x.min, x.cap))?;
     let t = target.tool?;

@@ -199,6 +199,20 @@ class Loot(unittest.TestCase):
         self.assertEqual(rc["stock"]["swordfish"]["total"], 600)
         self.assertNotIn("big_bones", rc["stock"])
 
+    def test_a_keystone_held_only_as_working_stock_keeps_its_hunt_order(self):
+        """2026-12-02: Ada Steel's own rune scimitar (a Duelist: working stock, never a giver) closed the fire giants order: 'held >= owed'"""
+        bots = BOTS + [bot("Ada Steel", OATH, "Duelist")]
+        bots[-1]["status"]["bank"] = {"rune_scimitar": 1}
+        ws = [work("castle-wars", [asp(OATH, "rune_scimitar", 1, "keystone")])]
+        lv = {OATH: {"attack": (70, "Ada Steel")}}
+        r = st.plan_house(OATH, oath_ctx(ws, bots, {"swarm": state()}), {}, ITEMS, lv=lv)
+        self.assertEqual([(q["type"], q["job"], q["site_key"]) for q in r["requests"] if q["item"] == "rune_scimitar"], [("job", "Duelist", ["firegiants"])])
+        # one in a non-working account's bank (a runner or a Fisher) is collectable: no order
+        bots2 = BOTS + [bot("Gwen Miller", OATH, "Fisher")]
+        bots2[-1]["status"]["bank"] = {"rune_scimitar": 1}
+        r2 = st.plan_house(OATH, oath_ctx(ws, bots2, {"swarm": state()}), {}, ITEMS, lv=lv)
+        self.assertEqual([q for q in r2["requests"] if q["item"] == "rune_scimitar"], [])
+
     def test_a_runner_seen_once_stays_a_loot_holder(self):
         s = state(); s["fleet"]["loot_runners"] = {"hobgoblins": {"runner": "Gwen Miller"}, "cows": {"runner": "Ada Smith"}}
         h = st.loot_holders({"states": {"swarm": s}}, [{"Cy Wright": "giants"}])
@@ -426,6 +440,56 @@ class Altar(unittest.TestCase):
         self.assertEqual(m, []); self.assertIn("wants clay", n[0])
         late, _ = st.potter_moves(ctx(v), moves, 10_000 + st.TAL_SETTLE_S + 1)
         self.assertNotEqual(late[0]["tag"], moves[0]["tag"], "re-issued after the settle time")
+
+
+class Casket(unittest.TestCase):
+    """the cosmic talisman (abyss/Altar keystone): the Charter's Fishers cast the Big Net (swarm casket.rs), the talisman is the Altar's"""
+    ALT = "ninth-altar"
+
+    def ctx(self, fisher_bank=None):
+        bots = BOTS + [bot("Ned Sunstone", self.ALT, "Miner", "swarm-rc-0"), bot("Iris Mason", CH, "Fisher")]
+        if fisher_bank: bots[-1]["status"]["bank"] = fisher_bank
+        ws = [work("abyss-essence-pouches", [asp(self.ALT, "cosmic_talisman", 1, "keystone")])]
+        facs = [{"metadata": {"name": CH}, "spec": {"steward": {"account": "Edda Reeve"}}},
+                {"metadata": {"name": self.ALT}, "spec": {"steward": {"account": "Ned Sunstone"}}}]
+        return {"works": ws, "factions": facs, "bots": bots, "states": {"swarm": state()}, "now": 10_000}
+
+    def test_the_charter_orders_fishers_to_the_casket_site_until_a_talisman_exists(self):
+        r = st.plan_house(CH, self.ctx(), {}, ITEMS, lv={})
+        o = [q for q in r["requests"] if q["type"] == "job" and q["item"] == "cosmic_talisman"]
+        self.assertEqual([(q["job"], q["site_key"], q["bots"], q["level"]) for q in o], [("Fisher", ["fish_casket_catherby"], 4, 16)])
+        self.assertEqual([(x["house"], x["job"], x["site_key"], x["bots"]) for x in st.open_orders(r)], [(CH, "Fisher", ["fish_casket_catherby"], 4)])
+        # one banked by a Fisher (anywhere): the order closes
+        r2 = st.plan_house(CH, self.ctx({"cosmic_talisman": 1}), {}, ITEMS, lv={})
+        self.assertEqual([q for q in r2["requests"] if q["item"] == "cosmic_talisman"], [])
+
+    def test_a_fishers_talisman_is_the_altars_and_is_collected_for_it(self):
+        c = self.ctx({"cosmic_talisman": 1})
+        r = st.plan_house(self.ALT, c, {}, ITEMS, lv={})
+        self.assertEqual(r["stock"]["cosmic_talisman"]["total"], 1)
+        self.assertEqual([q for q in r["requests"] if q["type"] != "ask"], [])
+        self.assertEqual([(e["from"], e["items"][0]["item"]) for e in r["consolidate"]], [("Iris Mason", "cosmic_talisman")])
+        # an altar crafter that reaches the bank receives it (it then delivers direct), not the essence-mining steward
+        c["bots"].append(bot("Ada Fire", self.ALT, "Altar", "swarm-rc-0"))
+        c["states"]["swarm"]["fleet"]["bots"].append({"name": "Ada Fire", "inv": [], "job": "x", "pos": [2940, 3370, 0]})
+        c["states"]["swarm"]["fleet"]["bots"].append({"name": "Iris Mason", "inv": [], "job": "x", "pos": [2843, 3432, 0]})
+        r = st.plan_house(self.ALT, c, {}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["to"]) for e in r["consolidate"]], [("Iris Mason", "Ada Fire")])
+        # it is not the Charter's: no stock of the Charter's
+        rc = st.plan_house(CH, c, {}, ITEMS, lv={})
+        self.assertNotIn("cosmic_talisman", rc["stock"])
+
+    def test_the_law_talisman_a_steel_banks_is_the_altars_and_collected_from_the_duelist(self):
+        """Troll Stronghold's reward: a Duelist's bank (working stock for everything else) hands a keystone talisman over; the rune scimitar it keeps"""
+        c = self.ctx()
+        c["bots"].append(bot("Ned Steel", OATH, "Duelist")); c["bots"][-1]["status"]["bank"] = {"law_talisman": 1, "rune_scimitar": 1}
+        c["works"] = [work("abyss-essence-pouches", [asp(self.ALT, "law_talisman", 1, "keystone")])]
+        r = st.plan_house(self.ALT, c, {}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["items"][0]["item"]) for e in r["consolidate"]], [("Ned Steel", "law_talisman")])
+        self.assertEqual([q for q in r["requests"] if q["type"] != "ask"], [], "held and collectable: no order")
+        c["works"] = [work("castle-wars", [asp(OATH, "rune_scimitar", 1, "keystone")])]
+        ro = st.plan_house(OATH, c, {}, ITEMS, lv={OATH: {"attack": (70, "Ned Steel")}})
+        self.assertEqual([e for e in ro["consolidate"] if e["items"][0]["item"] == "rune_scimitar"], [], "the scimitar stays working stock")
 
 
 class MageSupply(unittest.TestCase):

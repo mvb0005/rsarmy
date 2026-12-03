@@ -64,7 +64,7 @@ def loot_runners_of(ctx):
 # Loot ownership (orchestrator's ruling, 2026-11-28): a loot runner's banked loot belongs to the house of the pen it serves,
 # not to the runner's own label. The pens are the Steels' kills, so both are the Iron Oath's. works.py credits a delivery by
 # the giver's label, so the loot must reach the pen house's steward (a consolidation) before it goes to the Architect.
-PEN_HOUSE = {"giants": "iron-oath", "hobgoblins": "iron-oath"}
+PEN_HOUSE = {"giants": "iron-oath", "hobgoblins": "iron-oath", "caskets": "ninth-altar", "troll": "ninth-altar"}
 # Former runners whose banks still hold a pen's loot (hand-edited; the planner also remembers every runner it has seen, in
 # each record's lootHolders). Bo Chandl ran the giants pen until 2026-11-28 and banked 11,856 big bones, 20 chaos talismans
 # and most of the drop runes; he fishes now.
@@ -82,6 +82,14 @@ def loot_holders(ctx, prevs=()):
     for s in (ctx.get("states") or {}).values():
         for pen, lr in (((s or {}).get("fleet") or {}).get("loot_runners") or {}).items():
             if lr.get("runner"): out[lr["runner"]] = pen
+    # the casket Fishers (swarm casket.rs, iteration 14): a Charter Fisher whose bank holds a cosmic talisman got it from a Big Net casket, and the
+    # talisman is the Altar's keystone (the Charter only fishes it): its holder is the `caskets` pen's, so the Altar's planner counts and moves it
+    for b in ctx.get("bots") or []:
+        st = b.get("status") or {}
+        if st.get("job") == "Fisher" and any(k in ("cosmic_talisman", "1454") for k in (st.get("bank") or {})): out.setdefault(b["spec"]["account"], "caskets")
+        # Dunstan's law talisman (Troll Stronghold's reward, swarm quest/troll.rs): the Steel that finished the quest banks it, and it is the
+        # Altar's keystone, so that Steel is a `troll` holder like a casket Fisher is a `caskets` one
+        if any(k in ("law_talisman", "1458") for k in (st.get("bank") or {})): out.setdefault(b["spec"]["account"], "troll")
     return {a: pen for a, pen in out.items() if pen in PEN_HOUSE}
 
 
@@ -125,11 +133,17 @@ def pile(account, item, job):
     return item in PILE_JOBS.get(job.get(account), ())
 
 
+HANDOVER_KEYSTONES = {"law_talisman", "cosmic_talisman"}
+
+
 def giveable(h, job, runners):
     """how much of holding h may be consolidated (0: working stock)"""
     a = h["account"]
     j = job.get(a)
     if pile(a, h["item"], job): return h["n"]
+    # a quest or casket keystone talisman in a bank is the house's to hand over, even from a Duelist (a Steel never uses one; the rune scimitar
+    # in a Duelist's bank is its working stock and stays out)
+    if h["item"] in HANDOVER_KEYSTONES and h["src"] == "bot-status bank": return h["n"]
     if j == "Smith" and h["item"] in SMITH_FLOOR and h["src"] == "bot-status bank":
         return max(0, h["n"] - SMITH_FLOOR[h["item"]])
     return 0 if working_stock(a, j, runners) else h["n"]
@@ -189,6 +203,11 @@ GAPS = {
                   "needs": [("stafforb", 1, None), ("cosmicrune", 3, "iron-oath")]},
     "stafforb": {"skill": "craft", "level": 46, "job": "Crafter", "bots": 1, "site": "the furnace"},
 }
+# The cosmic talisman (abyss/Altar keystone) is fished: the Charter's Fishers cast the Big Net at Catherby (swarm casket.rs, fleet site
+# fish_casket_catherby), a casket holds one 1 time in 16, ~0.49 talismans/h a Fisher modelled
+CASKET_ORDER = {"house": "falador-charter", "for": "ninth-altar", "item": "cosmic_talisman", "site_key": ["fish_casket_catherby"]}
+CASKET_PER_TALISMAN = 4
+CASKET_MAX_FISHERS = 8
 FLEET_SKILLS = ["wc", "fish", "mine", "cook", "thieve", "smith"]
 # training orders a fleet job on main can serve (fleet.rs pin_bot_with / wood::want), by skill: the highest target level it trains to, and
 # what trains it. Anything else is a `no-capability` order (bots/tools/orders.py names the missing behaviour).
@@ -590,8 +609,15 @@ def plan_house(house, ctx, prev, items, lv=None):
         # A production order stays open while the house holds LESS than it still owes, not only while it holds none: a stretch row
         # (the Altar's runes) that banked its first few (191 of 17,973 fire, 2026-12-01) used to drop its Crafter order here, and with
         # it the line (altar.rs dwell), while 17,782 were still owed. Held >= owed is delivery-pending (hand-over/direct giver), no order.
-        if total < need and kinds & {"stretch", "keystone"}:
-            rec["requests"] += gap_requests(house, item, need - total, lv, mine, ctx)
+        # A keystone held only as WORKING STOCK (Ada Steel's rune scimitar, a Duelist's own) is not one the steward can collect or hand
+        # over, so it doesn't close the production order: the fire giants pen stayed undealt behind that one scimitar (2026-12-02).
+        # Only what a giver may give (or the steward/Architect already holds) counts against a keystone.
+        have = total
+        if "keystone" in kinds and "stretch" not in kinds:
+            have = sum(h["n"] for h in hs if h["account"] in (None, steward) or item in direct or giveable(h, job, runners) > 0)
+            have += book.get(item, 0) + sum(v.get(item, 0) for v in rbook.values())
+        if have < need and kinds & {"stretch", "keystone"}:
+            rec["requests"] += gap_requests(house, item, need - have, lv, mine, ctx)
         if not steward or need <= 0: continue
         r = next((r for r in rows if r["item"] == item and r["owed"] > 0), None)
         if item in direct:
@@ -624,6 +650,13 @@ def plan_house(house, ctx, prev, items, lv=None):
             bank = STATION_BANK if h["account"] in owners else meeting_bank(pos.get(h["account"]), banks)
             # the receiver must reach that bank (a Thief at Lumbridge can't enter the Fishing Guild): else a house member that can
             recv, why = (steward, None) if not bank else pick_receiver(steward, h["account"], bank, house_accts, facts, booths)
+            # a keystone talisman goes to an altar crafter (a DIRECT_JOBS job that delivers to the Architect itself, credited to the Altar), not
+            # to a steward who mines essence ("not now: region Mine": 16 Talc > Ned hand-overs abandoned): the nearest one that reaches the bank
+            if bank and item in HANDOVER_KEYSTONES:
+                bx = booths.get(bank, (0, 0))
+                crafters = [(max(abs(p[0] - bx[0]), abs(p[1] - bx[1])), a) for a in house_accts
+                            if a != h["account"] and job.get(a) == "Altar" and not reaches(a, bank, facts, booths) and (p := (facts.get(a) or {}).get("pos"))]
+                if crafters: recv, why = min(crafters)[1], None
             if not recv:
                 rec["notes"].append(f"{item}: {h['account']} meets at the {bank}: {why}; no hand-over planned")
                 continue
@@ -658,6 +691,15 @@ def plan_house(house, ctx, prev, items, lv=None):
                 e = entry(house, seq, a, ARCHITECT, item, n, r["work"], now, delivered_total(ctx["works"], house, item), owner_pod.get(a)); seq += 1; new += 1
                 rec["deliver"].append(e); issued.append(e)
                 if a in rbook: rbook[a][item] = max(0, rbook[a].get(item, 0) - n)
+    # The Altar's cosmic talisman is the Charter's Fishers' catch (swarm casket.rs: a crew at Catherby's Big Net spots): the Charter's own record
+    # carries the job order, sized to the talismans still missing (CASKET_PER_TALISMAN Fishers each), until one exists in a bank
+    if house == CASKET_ORDER["house"]:
+        missing = sum(r["owed"] for r in owed_by_house(ctx["works"], CASKET_ORDER["for"]) if r["item"] == CASKET_ORDER["item"]) \
+            - sum(h["n"] for h in allh if h["item"] == CASKET_ORDER["item"])
+        if missing > 0:
+            rec["requests"].append({"type": "job", "item": CASKET_ORDER["item"], "job": "Fisher", "bots": min(CASKET_MAX_FISHERS, CASKET_PER_TALISMAN * missing),
+                                    "site": "Catherby's Big Net spots (caskets, 1 in 16 a cosmic talisman)", "n": missing, "skill": "fish",
+                                    "level": 16, "best": 99, "site_key": list(CASKET_ORDER["site_key"]), "for": CASKET_ORDER["for"]})
     rec["book"] = {k: v for k, v in book.items() if v}
     rec["rbook"] = {a: {k: n for k, n in v.items() if n} for a, v in rbook.items() if any(v.values())}
     rec["requests"] = merge_requests(rec["requests"])
