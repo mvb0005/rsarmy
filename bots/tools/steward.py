@@ -873,6 +873,8 @@ def potter_moves(ctx, prev, now):
     out, notes = list(live), []
     qm = next((b for b in ctx["bots"] if b["spec"].get("job") == "Quartermaster"), None)
     stock = max(((s or {}).get("fleet") or {}).get("qm", {}).get("stock", {}).get("clay", 0) for s in (ctx.get("states") or {}).values()) if ctx.get("states") else 0
+    # (the pack's notes, plus the bank view: the Quartermaster banks each hand-in at once, so the pack alone read 0 with 2.7k in the bank)
+    if qm: stock = max(stock, ((qm.get("status") or {}).get("bank") or {}).get("clay", 0))
     owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
     pos = positions(ctx)
     for a, (pod, v) in sorted(pots.items()):
