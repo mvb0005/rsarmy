@@ -751,6 +751,43 @@ def talisman_moves(ctx, prev, now):
     return out, notes
 
 
+SPARE_TAG = f"{TAL_TAG}spare-"
+SPARE_ORDER = ("water", "earth")   # the stretch order after fire (rcarmy.rs strong_site): the next line's talisman rides in the owner's pack
+
+
+def spare_moves(ctx, prev, now):
+    """-> (live + new raw handover entries of the NEXT altar's talisman, giver -> the fed owner, notes). The fed owner (fed.rs) keeps one
+    other altar talisman in its pack while its line needs no food (fire, earth), so the switch has no hand-over gap. Settles when the
+    owner reports `spare`; expires after TAL_SETTLE_S; one entry per owner."""
+    crafters = altar_crafters(ctx)
+    owner_pod = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
+    banks, pos = banks_table(), positions(ctx)
+    def open_(e):
+        c = crafters.get(e["to"])
+        return bool(c) and c[1].get("fed") and not c[1].get("spare") and now - e["at"] < TAL_SETTLE_S
+    live = [e for e in prev or [] if str(e.get("tag", "")).startswith(SPARE_TAG) and open_(e)]
+    out, notes, used = list(live), [], {}
+    for e in live: used[(e["from"], e["obj"])] = used.get((e["from"], e["obj"]), 0) + e["n"]
+    for a, (pod, v) in sorted(crafters.items()):
+        if not (v.get("fed") and v.get("spare_ok")) or v.get("spare") or any(e["to"] == a for e in live): continue
+        nxt = next((x for x in SPARE_ORDER if x != v.get("site")), None)
+        if not nxt: continue
+        item, obj = ALTAR_TALISMANS[nxt]
+        held = sorted(((n - used.get((b["spec"]["account"], obj), 0), b["spec"]["account"]) for b in ctx["bots"]
+                       for k, n in ((b.get("status") or {}).get("bank") or {}).items() if k == item and b["spec"]["account"] != a
+                       and (b.get("status") or {}).get("phase") not in TAL_AWAY), reverse=True)
+        held = [h for h in held if h[0] > 0]
+        if not held:
+            notes.append(f"{a}: no {nxt} talisman to carry ahead (no bank shows one)"); continue
+        n, giver = held[0]
+        e = {"from": giver, "to": a, "obj": obj, "n": 1, "noted": False, "tag": f"{SPARE_TAG}{now}-{len(out)}", "at": now, "site": nxt,
+             "pod": owner_pod.get(giver), "rpod": pod}
+        b = meeting_bank(pos.get(giver), banks)
+        if b: e["bank"] = b
+        out.append(e)
+    return out, notes
+
+
 # ---------------------------------------------------------------- the Crafting trainer's clay (swarm potter.rs)
 # The ninth altar's `train craft` order is served by one RC Miner at the Barbarian Village potter's wheel. It needs clay (the Diggers'
 # clay: the Quartermaster holds thousands of notes, nothing else uses them) in its own bank: a raw hand-over of notes from the QM
@@ -1359,6 +1396,9 @@ def plan_all(ctx, prevs=None):
         r["notes"] += tn
         clay, cn = potter_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
         r["talismans"] += clay
+        sp, spn = spare_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
+        r["talismans"] += sp
+        r["notes"] += spn
         r["notes"] += cn
         mm, mn = mage_moves(ctx, prevs["ninth-altar"].get("talismans"), ctx["now"])
         r["talismans"] += mm

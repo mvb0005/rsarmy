@@ -84,11 +84,22 @@ fn food_ops(w: &World, want: u32, ops: &mut Vec<BankOp>) {
 /// in the pack. Planner and tick agree on it: the tick runs the desk (and cancels a walk) only then, or a bank trip planned from the desk tile
 /// (where the exit portal lands) was cancelled on the next think.
 pub fn ready(w: &World, s: &Site) -> bool {
-    let junk = w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == s.talisman || site::RUNES.contains(o) || is_food(*o)));
+    let junk = junk(w, s);
     let food_short = food_want(s, true) > 0 && food_count(w) < food_want(s, true) && bank_food(w).is_some();
     // (another site's runes in the pack, the last line's: banked first, so the row they pay is delivered, not carried to the next bank visit)
     let foreign = site::RUNES.iter().any(|r| *r != s.rune && w.has(*r));
     w.has(s.talisman) && !junk && !foreign && w.inv.count(s.rune) < bank_at(s) && w.bank_seen && !food_short
+}
+/// the next line's talisman rides along (2026-12-03): the owner keeps ONE other altar talisman in its pack when the line needs no food
+/// (fire, earth: tal + spare + rune stack + `LOAD` = 28), so the switch to the next altar has no hand-over gap. The steward hands it over
+/// (steward.py `spare_moves`, status `altars` `spare`). Any further one is junk and goes in the bank.
+pub fn spare(w: &World, s: &Site) -> Option<u16> {
+    if food_want(s, true) > 0 { return None; }
+    [site::WATER.talisman, site::EARTH.talisman, site::FIRE.talisman].into_iter().find(|t| *t != s.talisman && w.has(*t))
+}
+fn junk(w: &World, s: &Site) -> bool {
+    let sp = spare(w, s);
+    w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == s.talisman || Some(*o) == sp || site::RUNES.contains(o) || is_food(*o)))
 }
 /// the owner's planner. Empty = stand at the desk (the tick runs it) or wait for the desk to book the load.
 pub fn owner_plan(name: &str, w: &World, rt: &Routes, s: &'static Site) -> Vec<Action> {
@@ -100,7 +111,7 @@ pub fn owner_plan(name: &str, w: &World, rt: &Routes, s: &'static Site) -> Vec<A
     if let Some(v) = army::leave_underground(w) { return v; }
     if w.region() != Region::Surface { return vec![]; }
     let ess = w.inv.count(ESSENCE);
-    let junk = w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == s.talisman || site::RUNES.contains(o) || is_food(*o)));
+    let junk = junk(w, s);
     if ess > 0 && w.has(s.talisman) && !junk {
         // a load in the pack: in (once the desk booked it); the stack banks at the next empty pack
         return if BOOKED.lock().contains(name) { crate::altar::to_altar(w, rt, s, 2) } else { vec![] };
@@ -120,7 +131,7 @@ pub fn owner_bank_ops(w: &World, s: &Site) -> Vec<BankOp> {
     let mut ops: Vec<BankOp> = vec![];
     let keep_food = food_want(s, true) > 0;
     for (o, _) in w.inv.slots.iter().flatten() {
-        let keep = *o == s.talisman || (keep_food && is_food(*o) && food_count(w) <= food_want(s, true));
+        let keep = *o == s.talisman || Some(*o) == spare(w, s) || (keep_food && is_food(*o) && food_count(w) <= food_want(s, true));
         if !keep && !ops.iter().any(|op| matches!(op, BankOp::DepositAll(x) if x == o)) { ops.push(BankOp::DepositAll(*o)); }
     }
     if !w.has(s.talisman) { ops.push(BankOp::WithdrawOne(s.talisman)); }
@@ -258,6 +269,29 @@ mod tests {
         // no talisman: the bank takes it out
         let mut n = at(s.bank.0, s.bank.1); n.bank_seen = true;
         assert!(matches!(owner_plan("Q", &n, &rt(), s).first(), Some(Action::BankOps { ops, .. }) if ops.contains(&BankOp::WithdrawOne(s.talisman))));
+    }
+
+    /// the next line's talisman rides in the pack (fire/earth: no food); the water line and a second spare go to the bank
+    #[test]
+    fn the_owner_carries_one_spare_talisman_where_there_is_no_food() {
+        let f = &site::FIRE;
+        let mut w = at(f.bank.0, f.bank.1);
+        w.bank_seen = true;
+        w.inv.slots[0] = Some((f.talisman, 1)); w.inv.slots[1] = Some((site::WATER.talisman, 1));
+        assert_eq!(spare(&w, f), Some(site::WATER.talisman));
+        assert!(ready(&w, f), "the spare is not junk");
+        let ops = owner_bank_ops(&w, f);
+        assert!(!ops.contains(&BankOp::DepositAll(site::WATER.talisman)), "{ops:?}");
+        // a second spare: junk, banked
+        w.inv.slots[2] = Some((site::EARTH.talisman, 1));
+        assert!(!ready(&w, f));
+        assert!(owner_bank_ops(&w, f).contains(&BankOp::DepositAll(site::EARTH.talisman)) && !owner_bank_ops(&w, f).contains(&BankOp::DepositAll(site::WATER.talisman)));
+        // the water line: no room (food), the fire talisman is junk
+        let ws = &site::WATER;
+        let mut v = at(site::AIR.bank.0, site::AIR.bank.1);
+        v.bank_seen = true; v.inv.slots[0] = Some((ws.talisman, 1)); v.inv.slots[1] = Some((f.talisman, 1));
+        assert_eq!(spare(&v, ws), None);
+        assert!(owner_bank_ops(&v, ws).contains(&BankOp::DepositAll(f.talisman)));
     }
 
     #[test]
