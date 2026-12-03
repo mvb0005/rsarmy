@@ -176,6 +176,15 @@ fn next_for(name: &str) -> Option<(Entry, bool)> {
         .find_map(|e| if e.from.eq_ignore_ascii_case(name) { Some((e, true)) } else if e.to.eq_ignore_ascii_case(name) { Some((e, false)) } else { None })
 }
 
+/// the receiver's other pending entry whose giver is the window's partner (not the active entry's own giver)
+fn other_entry_in_window(name: &str, cur: &Entry, partner: Option<&str>) -> Option<Entry> {
+    let p = norm_name(partner?);
+    if norm_name(&cur.from) == p { return None; }
+    let ab = ABANDONED.lock();
+    let now = Instant::now();
+    entries().into_iter().find(|e| e.to.eq_ignore_ascii_case(name) && norm_name(&e.from) == p && !done(&e.key()) && ab.get(&e.wait_key()).is_none_or(|t| now >= *t))
+}
+
 /// a hand-over is waiting for this bot (the role leaves an altar for it: tick starts only on the surface)
 pub fn pending(name: &str) -> bool { next_for(name).is_some() }
 /// on a hand-over errand: the bot's own plan, fights and role desks wait
@@ -414,6 +423,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
         return false;
     }
     let Some(h) = active.get_mut(name) else { return false };
+    // a receiver with several givers: a window opened by another giver of ours is that entry's trade, not a stranger's (Ora Steel's chaos
+    // window blocked Ivo Steel's law talisman for 15 min: step waited for Ivo, the 20 s watchdog closed it, repeat; 2026-12-03)
+    if !h.giver && crate::army::in_trade(w) {
+        if let Some(e2) = other_entry_in_window(name, &h.e, crate::desk::window_partner(w).as_deref()) { *h = Hand::new(e2, false, Instant::now()); }
+    }
     // the requests come from `w.trade_reqs`, which no job's think drains (the receivers lost them twice to a messages.clear: 74b652e4,
     // 7253ba90); a request is answered once (`answered`) and only while fresh (the giver asks every 4 s)
     let heard = w.trade_reqs_since(h.answered, REQ_FRESH);
@@ -746,6 +760,19 @@ mod tests {
         w.others.names.insert(7, norm_name("Gus Steel"));
         let mut h = Hand::new(Entry { from: "Gus Steel".into(), to: "Quartz".into(), ..entry() }, false, Instant::now());
         assert_eq!(step(&mut h, &w, Instant::now(), &["Gus Steel".to_string()], false), Do::Request(7));
+    }
+
+    /// a window with another giver of the same receiver serves that entry; a stranger or the active giver changes nothing
+    #[test]
+    fn a_window_with_another_giver_switches_the_entry() {
+        let mk = |from: &str| Entry { from: from.into(), to: "Finn Wintest".into(), obj: 1458, n: 1, bank: 0, noted: false, tag: format!("t-{from}") };
+        let (ivo, ora) = (mk("Ivo Wintest"), mk("Ora Wintest"));
+        { let mut en = ENTRIES.lock(); en.push(ivo.clone()); en.push(ora.clone()); }
+        assert_eq!(other_entry_in_window("Finn Wintest", &ivo, Some("Ora Wintest")), Some(ora.clone()));
+        assert_eq!(other_entry_in_window("Finn Wintest", &ivo, Some("Ivo Wintest")), None, "the active giver's own window");
+        assert_eq!(other_entry_in_window("Finn Wintest", &ivo, Some("Nobody")), None, "a stranger");
+        assert_eq!(other_entry_in_window("Finn Wintest", &ivo, None), None);
+        ENTRIES.lock().retain(|e| e.to != "Finn Wintest");
     }
 
     /// the receiver's tick reads the undrained list, never `w.messages` (the source says so: a regression to the drained list fails here)
