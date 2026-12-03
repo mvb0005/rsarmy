@@ -1387,6 +1387,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 sh.lock().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
                 return earn_fare(w, rt).unwrap_or_default();
             }
+            if m.job == Job::Fisher { if let Some(v) = crate::casket::prep(w, &site) { return v; } }
             if let Some(v) = retool(m, rt, w, sh, &site) { return v; }
             // a casket Fisher (Catherby's Big Net): open what it caught, bank the talisman (casket.rs)
             if m.job == Job::Fisher { if let Some(v) = crate::casket::step(m, w, rt, &site, sh) { return v; } }
