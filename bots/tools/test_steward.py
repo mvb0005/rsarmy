@@ -532,6 +532,17 @@ class Casket(unittest.TestCase):
         self.assertEqual([q for q in r["requests"] if q["type"] != "ask"], [], "held and collectable: no order")
         # the next run keeps that hand-over live (it was dropped as "a giver that is working stock now" and re-issued from the other holder every run,
         # cancelling Ned Steel and Onyx mid-trade, 2026-12-03)
+        # two holders: the one nearest an east bank gives, and it meets there (Ivo Steel at Burthorpe would have met at Seers: REFUSED for the crafter)
+        c2 = {**c, "bots": c["bots"] + [bot("Ivo Steel", OATH, "Duelist")]}
+        c2["bots"][-1]["status"]["bank"] = {"law_talisman": 1}
+        c2["states"]["swarm"]["fleet"]["bots"] += [{"name": "Ivo Steel", "inv": [], "job": "x", "pos": [2856, 3525, 0]}, {"name": "Ned Steel", "inv": [], "job": "x", "pos": [2947, 3370, 0]}]
+        rr = st.plan_house(self.ALT, c2, {}, ITEMS, lv={})
+        self.assertEqual([(e["from"], e["bank"]) for e in rr["consolidate"]], [("Ned Steel", "falador west")])
+        # a live entry that meets at Seers is dropped and replanned east
+        seers = {"from": "Ivo Steel", "to": "Ada Fire", "items": [{"item": "law_talisman", "n": 1}], "tag": "stw-ninth-altar-00099", "at": 9_900, "base": 1, "pod": "swarm", "bank": "seers"}
+        rs = st.plan_house(self.ALT, c2, {"issued": [seers], "nextSeq": 100}, ITEMS, lv={})
+        self.assertEqual([e["tag"] for e in rs["dropped"]], ["stw-ninth-altar-00099"])
+        self.assertEqual([(e["from"], e["bank"]) for e in rs["consolidate"]], [("Ned Steel", "falador west")])
         r2 = st.plan_house(self.ALT, {**c, "now": c["now"] + 600}, r, ITEMS, lv={})
         self.assertEqual([e["tag"] for e in r2["issued"]], [e["tag"] for e in r["issued"]]); self.assertEqual(r2["dropped"], [])
         c["works"] = [work("castle-wars", [asp(OATH, "rune_scimitar", 1, "keystone")])]
