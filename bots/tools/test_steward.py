@@ -333,6 +333,12 @@ class Altar(unittest.TestCase):
         self.assertEqual(r["consolidate"], [], "never to the steward in the essence mine")
         self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Ada Fire", None, 2_400)])
 
+    def test_the_owner_pods_altar_view_wins_over_another_pods_default(self):
+        c = self.actx({"site": "fire", "talisman": True, "level": 89})
+        c["bots"][0]["status"]["owner"] = "swarm-rc-0"
+        c["states"]["swarm-wood"] = state(); c["states"]["swarm-wood"]["altars"] = {"Ada Fire": {"site": "fire", "level": 0}}
+        self.assertEqual(st.altar_crafters(c)["Ada Fire"][1].get("level"), 89)
+
     def test_the_fed_owner_gets_the_next_lines_talisman_ahead_once(self):
         c = self.actx({"site": "fire", "talisman": True, "fed": True, "spare_ok": True, "spare": None})
         c["bots"][2]["status"]["bank"] = {"earth_talisman": 35, "water_talisman": 54}
