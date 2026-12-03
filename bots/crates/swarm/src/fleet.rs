@@ -846,6 +846,8 @@ fn rebalance(s: &mut Shared) {
     for (name, cur) in workers {
         if moves >= 4 { break; }
         let Some(c) = sites().site(&cur) else { continue };
+        // a crew stays (wood.rs, casket.rs fill and shed their own: the level band moved the first casket Fisher back to the guild in a minute)
+        if c.crew.is_some() { continue; }
         let Some(b) = best_site(s, &name) else { continue };
         if b.name == cur || (site_load(s, &b.name, &name) >= b.cap && pin_site_with(s, &name, &orders()).as_deref() != Some(b.name.as_str())) { continue; }
         let over = site_load(s, &cur, "") > c.cap;
