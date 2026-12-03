@@ -133,13 +133,18 @@ def pile(account, item, job):
     return item in PILE_JOBS.get(job.get(account), ())
 
 
-HANDOVER_KEYSTONES = {"law_talisman", "cosmic_talisman"}
+# law_talisman is `tradeable=no` in the content (skill_runecraft/configs/runecraft.obj; the engine's trade.rs2 movetotrade refuses it):
+# no trade can move it, so no hand-over or delivery is issued for it (Ivo Steel offered it ~1 h into a dead window, 2026-12-03).
+# The Altar's law keystone needs a Season decision (docs/AUTONOMY.md iteration 14b).
+UNTRADEABLE = {"law_talisman"}
+HANDOVER_KEYSTONES = {"cosmic_talisman"}
 EAST_BANKS = {"falador west", "falador east", "draynor", "edgeville", "varrock west", "varrock east"}
 
 
 def giveable(h, job, runners):
     """how much of holding h may be consolidated (0: working stock)"""
     a = h["account"]
+    if h["item"] in UNTRADEABLE: return 0
     j = job.get(a)
     if pile(a, h["item"], job): return h["n"]
     # a quest or casket keystone talisman in a bank is the house's to hand over, even from a Duelist (a Steel never uses one; the rune scimitar
