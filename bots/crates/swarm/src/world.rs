@@ -97,6 +97,8 @@ pub struct World {
     /// "Traiborn hands you a key"). His count lives in a varp we don't see, and this build's journal has the
     /// "needs N more" line commented out, so quest::demon counts the messages (a relog starts from 0: the full 25)
     pub traiborn_given: u32,
+    /// "You catch a casket." messages seen this session (casket.rs logs the delta: caught vs opened)
+    pub caskets_caught: u64,
     /// Dwarf Cannon: railings found fixed, in quest::mcannon's fixed order ("You replace the railing with no problems." or
     /// "You have already fixed this railing.", one each; a cut hand fixes none). The fixed set is %mcannonmulti, a varp we
     /// don't see. A relog starting from 0 self-heals: the fixed ones answer "already fixed" and count again
@@ -270,6 +272,7 @@ impl World {
                     if self.trade_reqs.len() > 16 { self.trade_reqs.pop_front(); }
                 }
                 if self.recent.len() > 64 { self.recent.pop_front(); }
+                if m == "You catch a casket." { self.caskets_caught += 1; }
                 if m == "You give Traiborn a set of bones." { self.traiborn_given += 1; }
                 if m.starts_with("Traiborn hands you a key") { self.traiborn_given = 0; }
                 if m == "You replace the railing with no problems." || m == "You have already fixed this railing." { self.mcannon_rails += 1; }
