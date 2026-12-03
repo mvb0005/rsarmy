@@ -1287,6 +1287,50 @@
     3222
    ]
   ],
+  "f_tower_to_fish_casket_catherby": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2843,
+    3432
+   ]
+  ],
+  "f_doric_to_fish_casket_catherby": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2843,
+    3432
+   ]
+  ],
+  "f_spawn_to_fish_casket_catherby": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2843,
+    3432
+   ]
+  ],
+  "f_fish_casket_catherby_to_spawn": [
+   0,
+   [
+    2843,
+    3432
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_thieve_lumbridge": [
    0,
    [
@@ -1604,6 +1648,39 @@
    [
     2606,
     3417
+   ]
+  ],
+  "f_fish_casket_catherby_to_dbank": [
+   0,
+   [
+    2843,
+    3432
+   ],
+   [
+    3092,
+    3243
+   ]
+  ],
+  "f_fish_casket_catherby_to_gerrant": [
+   0,
+   [
+    2843,
+    3432
+   ],
+   [
+    3014,
+    3225
+   ]
+  ],
+  "f_gerrant_to_fish_casket_catherby": [
+   0,
+   [
+    3014,
+    3225
+   ],
+   [
+    2843,
+    3432
    ]
   ],
   "f_qm_to_sarim_dock": [
