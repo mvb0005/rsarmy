@@ -330,6 +330,15 @@ class Altar(unittest.TestCase):
         last["works"] = [work("abyss-essence-pouches", [asp(self.ALT, "firerune", 1_500, "stretch")])]
         self.assertEqual([e["items"][0]["n"] for e in st.plan_house(self.ALT, last, {}, ITEMS, lv={})["deliver"]], [1_500], "the row's remainder goes whole (what is owed)")
 
+    def test_a_strong_crafter_under_its_lump_is_neither_consolidated_nor_delivered(self):
+        c = self.actx({"site": "fire", "talisman": True, "level": 89}, fire_bank={"firerune": 1_650})
+        r = st.plan_house(self.ALT, c, {}, ITEMS, lv={})
+        self.assertEqual((r["consolidate"], r["deliver"]), ([], []), "it waits at its line")
+        stale = {"from": "Ada Fire", "to": "Ned Sunstone", "items": [{"item": "firerune", "n": 1_650}], "tag": "stw-x", "at": 9_900, "base": 0, "pod": "swarm-rc", "bank": "seers"}
+        r2 = st.plan_house(self.ALT, c, {"issued": [stale]}, ITEMS, lv={})
+        self.assertEqual(r2["consolidate"], [], "a hand-over issued before the lump rule is dropped (cancelled)")
+        self.assertEqual([e["tag"] for e in r2["dropped"]], ["stw-x"])
+
     def test_a_stretch_row_that_banked_a_few_keeps_its_production_order(self):
         """2026-12-02: 191 of 18,000 fire banked, `total == 0` was false, so the Crafter order closed and the line went with it"""
         c = self.actx({"site": "fire", "talisman": True}, fire_bank={"firerune": 191})

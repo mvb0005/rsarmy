@@ -496,6 +496,9 @@ def plan_house(house, ctx, prev, items, lv=None):
     def least(it): return MIN_MOVE["keystone"] if any(r["item"] == it and r.get("kind") == "keystone" for r in rows) else MIN_MOVE["bulk"]
     strong = {a for a, (_, v) in altar_crafters(ctx).items() if (v.get("level") or 0) >= STRONG_RC}
     def lump(h): return ALTAR_LUMP if h["account"] in strong and job.get(h["account"]) == "Altar" and h["item"] in ALTAR_RUNES else 0
+    # a strong crafter's holding under its lump waits (it is neither a direct delivery nor a pile to consolidate to the steward: a 1,650-rune
+    # hand-over to Seers sent it 600 tiles from its line, 2026-12-03)
+    cand = [h for h in cand if not (lump(h) and h["n"] < min(owed.get(h["item"], 0), lump(h)))]
     direct = {h["item"]: h for h in sorted(cand, key=lambda h: h["n"])
               if owed.get(h["item"]) and h["n"] >= min(owed[h["item"]], max(least(h["item"]), lump(h)))}
     banks = banks_table(); booths = dict(banks); facts = bot_facts(ctx)
@@ -506,6 +509,7 @@ def plan_house(house, ctx, prev, items, lv=None):
     # bot up to SETTLE_S otherwise). Likewise the steward's own Architect entry for that item: a direct giver takes the slot.
     def keep_live(e):
         it = e["items"][0]["item"]
+        if e.get("to", ARCHITECT) != ARCHITECT and e["from"] in strong and job.get(e["from"]) == "Altar" and it in ALTAR_RUNES: return False   # the fed line's own
         if e.get("to", ARCHITECT) == ARCHITECT:
             return not (it in direct and e["from"] == steward and direct[it]["account"] != steward)
         if e.get("to", ARCHITECT) != ARCHITECT and e.get("bank") and reaches(e["to"], e["bank"], facts, booths): return False   # would be REFUSED: replan
@@ -612,6 +616,7 @@ def plan_house(house, ctx, prev, items, lv=None):
         for h in sorted(hs, key=lambda h: -giveable(h, job, runners) if h["account"] else 0):
             if want <= 0 or new >= MAX_NEW: break
             if h["account"] in (None, steward) or (h["account"], item) in cons_live: continue
+            if h["account"] in strong and job.get(h["account"]) == "Altar" and item in ALTAR_RUNES: continue   # the fed line delivers its own lump
             g = giveable(h, job, runners)
             if g <= 0: continue
             n = min(g, want, cap_of(item))
