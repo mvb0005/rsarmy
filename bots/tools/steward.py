@@ -654,8 +654,9 @@ def plan_house(house, ctx, prev, items, lv=None):
             # to a steward who mines essence ("not now: region Mine": 16 Talc > Ned hand-overs abandoned): the nearest one that reaches the bank
             if bank and item in HANDOVER_KEYSTONES:
                 bx = booths.get(bank, (0, 0))
+                # (the crafters are the RC pod's `bots`, not its fleet bots: their position comes from every pod's list, `pos`)
                 crafters = [(max(abs(p[0] - bx[0]), abs(p[1] - bx[1])), a) for a in house_accts
-                            if a != h["account"] and job.get(a) == "Altar" and not reaches(a, bank, facts, booths) and (p := (facts.get(a) or {}).get("pos"))]
+                            if a != h["account"] and job.get(a) == "Altar" and not reaches(a, bank, facts, booths) and (p := (facts.get(a) or {}).get("pos") or pos.get(a))]
                 if crafters: recv, why = min(crafters)[1], None
             if not recv:
                 rec["notes"].append(f"{item}: {h['account']} meets at the {bank}: {why}; no hand-over planned")

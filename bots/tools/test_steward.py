@@ -495,7 +495,7 @@ class Casket(unittest.TestCase):
         ws = [work("abyss-essence-pouches", [asp(self.ALT, "cosmic_talisman", 1, "keystone")])]
         facs = [{"metadata": {"name": CH}, "spec": {"steward": {"account": "Edda Reeve"}}},
                 {"metadata": {"name": self.ALT}, "spec": {"steward": {"account": "Ned Sunstone"}}}]
-        return {"works": ws, "factions": facs, "bots": bots, "states": {"swarm": state()}, "now": 10_000}
+        return {"works": ws, "factions": facs, "bots": bots, "states": {"swarm": state(), "swarm-rc": state()}, "now": 10_000}
 
     def test_the_charter_orders_fishers_to_the_casket_site_until_a_talisman_exists(self):
         r = st.plan_house(CH, self.ctx(), {}, ITEMS, lv={})
@@ -514,7 +514,7 @@ class Casket(unittest.TestCase):
         self.assertEqual([(e["from"], e["items"][0]["item"]) for e in r["consolidate"]], [("Iris Mason", "cosmic_talisman")])
         # an altar crafter that reaches the bank receives it (it then delivers direct), not the essence-mining steward
         c["bots"].append(bot("Ada Fire", self.ALT, "Altar", "swarm-rc-0"))
-        c["states"]["swarm"]["fleet"]["bots"].append({"name": "Ada Fire", "inv": [], "job": "x", "pos": [2940, 3370, 0]})
+        c["states"]["swarm-rc"]["bots"].append({"name": "Ada Fire", "pos": [2940, 3370, 0]})
         c["states"]["swarm"]["fleet"]["bots"].append({"name": "Iris Mason", "inv": [], "job": "x", "pos": [2843, 3432, 0]})
         r = st.plan_house(self.ALT, c, {}, ITEMS, lv={})
         self.assertEqual([(e["from"], e["to"]) for e in r["consolidate"]], [("Iris Mason", "Ada Fire")])
