@@ -333,6 +333,14 @@ class Altar(unittest.TestCase):
         self.assertEqual(r["consolidate"], [], "never to the steward in the essence mine")
         self.assertEqual([(e["from"], e.get("to"), e["items"][0]["n"]) for e in r["deliver"]], [("Ada Fire", None, 2_400)])
 
+    def test_a_duelists_runes_do_not_close_the_stretch_rows_order(self):
+        c = self.actx({"site": "fire", "talisman": True, "level": 89}, fire_bank={"firerune": 100})
+        c["bots"][2] = bot("Sol Steel", self.ALT, "Duelist", "swarm-0")
+        c["bots"][2]["status"]["bank"] = {"firerune": 5_000}   # a Duelist's drops: working stock
+        r = st.plan_house(self.ALT, c, {}, ITEMS, lv={})
+        self.assertEqual(r["stock"]["firerune"]["total"], 5_100)
+        self.assertEqual([q["n"] for q in r["requests"] if q.get("item") == "firerune"], [17_900], "5,000 held by a Duelist: the order stays whole")
+
     def test_the_owner_pods_altar_view_wins_over_another_pods_default(self):
         c = self.actx({"site": "fire", "talisman": True, "level": 89})
         c["bots"][0]["status"]["owner"] = "swarm-rc-0"

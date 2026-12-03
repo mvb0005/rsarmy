@@ -620,6 +620,10 @@ def plan_house(house, ctx, prev, items, lv=None):
         # over, so it doesn't close the production order: the fire giants pen stayed undealt behind that one scimitar (2026-12-02).
         # Only what a giver may give (or the steward/Architect already holds) counts against a keystone.
         have = total
+        if "stretch" in kinds and "keystone" not in kinds and item in ALTAR_RUNES:
+            # a Duelist's runes (drops) are working stock, no giver: they cannot pay the row, so they don't close its production order either
+            # (fire: 3,796 held read as covered while 1,159 sat with the Steels and 2,544 were collectable of 3,537 owed, 2026-12-03)
+            have = sum(h["n"] for h in hs if h["account"] in (None, steward) or giveable(h, job, runners) > 0 or (h["account"] in strong and job.get(h["account"]) == "Altar"))
         if "keystone" in kinds and "stretch" not in kinds:
             have = sum(h["n"] for h in hs if h["account"] in (None, steward) or item in direct or giveable(h, job, runners) > 0)
             have += book.get(item, 0) + sum(v.get(item, 0) for v in rbook.values())
