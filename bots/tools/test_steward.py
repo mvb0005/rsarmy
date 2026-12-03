@@ -481,6 +481,9 @@ class Altar(unittest.TestCase):
         self.assertEqual(st.potter_moves(ctx({**v, "bank_clay": None}), [], 10_000)[0], [], "bank unseen: nothing yet")
         m, n = st.potter_moves(ctx(v, stock=100), [], 10_000)
         self.assertEqual(m, []); self.assertIn("wants clay", n[0])
+        # the pack is empty (each hand-in is banked at once) but the bank view shows 2,700: that is the stock
+        c = ctx(v, stock=0); c["bots"][0]["status"]["bank"] = {"clay": 2_700}
+        self.assertEqual([e["n"] for e in st.potter_moves(c, [], 10_000)[0]], [st.CLAY_CHUNK])
         late, _ = st.potter_moves(ctx(v), moves, 10_000 + st.TAL_SETTLE_S + 1)
         self.assertNotEqual(late[0]["tag"], moves[0]["tag"], "re-issued after the settle time")
 

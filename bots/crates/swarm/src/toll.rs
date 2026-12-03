@@ -56,7 +56,9 @@ pub fn is_steward(name: &str) -> bool { STEWARD.lock().values().any(|a| a.eq_ign
 /// to an altar crafter from whoever banks it). (name, obj, notable)
 /// (+ the Ranged trainer's kit, ranger.rs: steward.py `ranger_moves` hands a shortbow and iron arrows from whoever banks them)
 pub const VIEW_EXTRA: &[(&str, u16, bool)] = &[("earth_talisman", 1440, true), ("fire_talisman", 1442, true), ("water_talisman", 1444, true),
-    ("shortbow", 841, false), ("iron_arrow", 884, false), ("bronze_arrow", 882, false)];
+    ("shortbow", 841, false), ("iron_arrow", 884, false), ("bronze_arrow", 882, false),
+    // the Quartermaster's clay (bank + notes: she banks the Diggers' notes at once, so the pack alone read 0 while 2.7k sat in her bank, 2026-12-03)
+    ("clay", 434, true)];
 pub fn bank_view(w: &crate::world::World) -> Option<std::collections::BTreeMap<String, u32>> {
     if w.main_if != Some(crate::ids::IF_BANK) { return None; }
     bank_snapshot(w)
