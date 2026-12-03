@@ -509,7 +509,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 }
                 // watchdog 1: a trade window open for 20 s is dead (partner gone, frozen, or never offering): decline it
                 if army::in_trade(&w) { let t = *trade_since.get_or_insert_with(Instant::now); if t.elapsed() > Duration::from_secs(20) {
-                    sh.lock().event(format!("{name}: watchdog: trade window open 20 s (exec {}); closing it", exec.describe()));
+                    let wp = swarm::desk::window_partner(&w); sh.lock().event(format!("{name}: watchdog: trade window open 20 s (exec {}, with {:?}); closing it", exec.describe(), wp));
                     ss.out.close_modal(); w.main_if = None; w.side_if = None; trade_since = None;
                 } } else { trade_since = None; }
                 // watchdog 2: any interface / chat unchanged for 30 s outside a dialogue or bank action is stuck (it makes

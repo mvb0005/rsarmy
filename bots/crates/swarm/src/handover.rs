@@ -429,9 +429,10 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
     if h.dumped.is_none_or(|t| t.elapsed() > WHY_EVERY) {
         h.dumped = Some(Instant::now());
         let partner = if h.giver { &h.e.to } else { &h.e.from };
-        waiting = Some(format!("{name}: {tag}: state {} step {} pack {} base {:?} checked {} stock {:?} partner pid {:?} reqs {:?} requested {:?}s ago busy {} traveling {} trading {} main_if {:?} at {:?} bank {} age {}s",
+        waiting = Some(format!("{name}: {tag}: state {} step {} pack {} base {:?} checked {} stock {:?} partner pid {:?} reqs {:?} requested {:?}s ago busy {} traveling {} trading {} main_if {:?} window {:?} named {:?} at {:?} bank {} age {}s",
             if h.giver { "giver" } else { "receiver" }, match &d { Do::Wait => "wait", Do::Travel(..) => "travel", Do::Bank(_) => "bank", Do::Request(_) => "request", Do::Offer(_) | Do::OfferOne(_) | Do::OfferX(_) | Do::Count(_) => "offer", Do::Accept(_) => "accept", _ => "end" },
-            w.inv.count(h.e.give()), h.base, h.checked, stock(w, &h.e), pid_of(w, partner), reqs, h.requested.map(|t| t.elapsed().as_secs()), exec.busy(), exec.traveling(), crate::army::in_trade(w), w.main_if,
+            w.inv.count(h.e.give()), h.base, h.checked, stock(w, &h.e), pid_of(w, partner), reqs, h.requested.map(|t| t.elapsed().as_secs()), exec.busy(), exec.traveling(), crate::army::in_trade(w), w.main_if, crate::desk::window_partner(w),
+            w.others.names.iter().filter(|(_, v)| **v == norm_name(partner)).map(|(p, _)| (*p, w.others.order.contains(p))).collect::<Vec<_>>(),
             w.pos(), at_bank(w, crate::chatmarket::bank_booth(h.e.bank)), h.since.elapsed().as_secs()));
     }
     match d {
