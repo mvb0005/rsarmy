@@ -36,6 +36,8 @@ const OPEN_MAX: u32 = 8;
 /// caskets opened and talismans banked since the pod started (status `casket`, the rate the report reads)
 static OPENED: AtomicU64 = AtomicU64::new(0);
 static BANKED: AtomicU64 = AtomicU64::new(0);
+/// per bot: the `You catch a casket.` count already logged
+static SEEN: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 
 fn is_casket_site(site: &Site) -> bool { site.kind == "fish" && site.crew.is_some() && site.tool == Some(BIG_NET) }
 fn online(s: &Shared, name: &str) -> bool { s.live.get(name).is_some_and(|l| l.online) }
@@ -105,6 +107,17 @@ pub fn prep(w: &World, site: &Site) -> Option<Vec<Action>> {
 pub fn step(m: &Member, w: &World, rt: &Routes, site: &Site, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     if !is_casket_site(site) || w.region() != Region::Surface || crate::army::in_trade(w) { return None; }
     let n = w.inv.count(CASKET);
+    // caught (the game message) vs held vs opened: where do the caskets go? (2026-12-03: ~1,600 rolls, no casket in any pack snapshot)
+    let fresh = {
+        let mut seen = SEEN.lock();
+        let i = seen.iter().position(|(k, _)| *k == m.name).unwrap_or_else(|| { seen.push((m.name.clone(), w.caskets_caught)); seen.len() - 1 });
+        let d = w.caskets_caught.saturating_sub(seen[i].1);
+        seen[i].1 = w.caskets_caught;
+        d
+    };
+    if fresh > 0 {
+        sh.lock().event(format!("CASKET {}: caught {fresh} (total {}; held {n}, free {}, Fishing {})", m.name, w.caskets_caught, w.free_slots(), w.level(crate::fleet::STAT_FISHING)));
+    }
     if n > 0 {
         let k = n.min(OPEN_MAX);
         OPENED.fetch_add(k as u64, Ordering::Relaxed);
