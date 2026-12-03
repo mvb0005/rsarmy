@@ -743,8 +743,13 @@ TAL_SETTLE_S = 30 * 60   # handover.rs MAX_TIME is 20 min: an entry not settled 
 def altar_crafters(ctx):
     """account -> (pod, view) for every altar crafter a pod reports"""
     out = {}
+    owner = {b["spec"]["account"]: sts_of((b.get("status") or {}).get("owner")) for b in ctx["bots"]}
     for pod, s in (ctx.get("states") or {}).items():
-        for a, v in ((s or {}).get("altars") or {}).items(): out[a] = (pod, v)
+        for a, v in ((s or {}).get("altars") or {}).items():
+            # every pod lists every assigned line (altar.rs status), a default view for the accounts it does not run: the owner pod's view
+            # wins (Quartz read level 0 from swarm-wood, so a "never consolidated" strong crafter's 225 runes were sent to Edgeville, 2026-12-03)
+            if a in out and owner.get(a) not in (None, pod): continue
+            out[a] = (pod, v)
     return out
 
 
