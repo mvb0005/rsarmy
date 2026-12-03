@@ -530,6 +530,10 @@ class Casket(unittest.TestCase):
         r = st.plan_house(self.ALT, c, {}, ITEMS, lv={})
         self.assertEqual([(e["from"], e["items"][0]["item"]) for e in r["consolidate"]], [("Ned Steel", "law_talisman")])
         self.assertEqual([q for q in r["requests"] if q["type"] != "ask"], [], "held and collectable: no order")
+        # the next run keeps that hand-over live (it was dropped as "a giver that is working stock now" and re-issued from the other holder every run,
+        # cancelling Ned Steel and Onyx mid-trade, 2026-12-03)
+        r2 = st.plan_house(self.ALT, {**c, "now": c["now"] + 600}, r, ITEMS, lv={})
+        self.assertEqual([e["tag"] for e in r2["issued"]], [e["tag"] for e in r["issued"]]); self.assertEqual(r2["dropped"], [])
         c["works"] = [work("castle-wars", [asp(OATH, "rune_scimitar", 1, "keystone")])]
         ro = st.plan_house(OATH, c, {}, ITEMS, lv={OATH: {"attack": (70, "Ned Steel")}})
         self.assertEqual([e for e in ro["consolidate"] if e["items"][0]["item"] == "rune_scimitar"], [], "the scimitar stays working stock")

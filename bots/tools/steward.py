@@ -532,7 +532,7 @@ def plan_house(house, ctx, prev, items, lv=None):
         if e.get("to", ARCHITECT) == ARCHITECT:
             return not (it in direct and e["from"] == steward and direct[it]["account"] != steward)
         if e.get("to", ARCHITECT) != ARCHITECT and e.get("bank") and reaches(e["to"], e["bank"], facts, booths): return False   # would be REFUSED: replan
-        return (not held_as_stock(e["from"]) or set_aside(e["from"], it) or pile(e["from"], it, job)) and it not in direct
+        return (not held_as_stock(e["from"]) or set_aside(e["from"], it) or pile(e["from"], it, job) or it in HANDOVER_KEYSTONES) and it not in direct
     dropped = [e for e in live if not keep_live(e)]
     live = [e for e in live if keep_live(e)]
     # every consolidation meets at the giver's nearest bank (an entry issued before the field had none: it read as Edgeville)
