@@ -420,6 +420,43 @@ class Altar(unittest.TestCase):
         self.assertEqual([e["tag"] for e in ps["swarm-rc"]["handover"]], [moves[0]["tag"]])
         self.assertNotIn("at", ps["swarm-rc"]["handover"][0])
 
+    def test_the_charter_asks_its_diggers_for_clay_while_the_potter_needs_it(self):
+        """no Digger site mined clay and the Quartermaster held 0 notes: the Charter's record carries an open Digger order for the clay sites,
+        and it reaches the pods' `orders` control key with the Charter as its house"""
+        def ctx(view, stock=0):
+            return {"states": {"swarm": {"fleet": {"qm": {"stock": {"clay": stock}}}}, "swarm-rc": {"potters": {"Pebble": view}}}}
+        sites = ["clay_rimmington"]
+        v = {"level": 20, "xp": 25_000, "bank_clay": 100}
+        r = st.clay_request(ctx(v), sites)
+        self.assertEqual((r["type"], r["item"], r["job"], r["skill"], r["level"], r["bots"], r["site_key"]),
+                         ("job", "clay", "Digger", "mine", 1, st.CLAY_DIGGERS, sites))
+        self.assertEqual(r["n"], (st.CLAY_XP_46 - 25_000) // st.CLAY_XP + 1 - 100, "bowls to Crafting 46, less the trainer's bank")
+        self.assertTrue(2200 < r["n"] < 2500, "~2.4k clay for Bloodstn's 25k xp (iteration 10)")
+        # covered by the Quartermaster's notes and the trainer's bank, the potter done, no trainer, or no clay site on main: no order
+        self.assertIsNone(st.clay_request(ctx(v, stock=st.CLAY_KEEP + r["n"]), sites))
+        self.assertIsNone(st.clay_request(ctx({**v, "level": 46, "xp": st.CLAY_XP_46}), sites))
+        self.assertIsNone(st.clay_request({"states": {}}, sites))
+        self.assertIsNone(st.clay_request(ctx(v), []))
+        self.assertEqual(st.clay_request(ctx({"level": 1, "bank_clay": 0}), sites)["n"], 3800, "xp unseen: the whole climb")
+        # through the Charter's plan and the control keys
+        c = {**ctx(v), "works": [], "factions": [{"metadata": {"name": CH}, "spec": {"title": "The Falador Charter", "steward": {"account": "Edda Reeve"}}}],
+             "bots": BOTS, "now": 10_000}
+        rec = st.plan_house(CH, c, {}, ITEMS, lv={})
+        got = [q for q in rec["requests"] if q["item"] == "clay"]
+        self.assertEqual([q["site_key"] for q in got], [st.CLAY_SITES])
+        oo = st.open_orders(rec)
+        self.assertEqual([(o["house"], o["job"], o["site_key"], o["bots"], o["level"], o["item"]) for o in oo],
+                         [(CH, "Digger", st.CLAY_SITES, st.CLAY_DIGGERS, 1, "clay")])
+        ps = st.control_patches({CH: rec}, {"swarm": {}}, {CH: "Edda Reeve"}, [CH])
+        self.assertEqual([(o["house"], o["site_key"]) for o in ps["swarm"]["orders"]], [(CH, st.CLAY_SITES)])
+
+    def test_the_clay_sites_are_fleet_sites_and_one_digger_a_rock(self):
+        import json
+        sites = {x["name"]: x for x in json.load(open(os.path.join(st.ROOT, "bots/data/fleet-sites.json")))["sites"]}
+        self.assertEqual(sorted(st.CLAY_SITES), sorted(n for n in sites if n.startswith("clay_")))
+        self.assertEqual(st.CLAY_DIGGERS, sum(sites[n]["cap"] for n in st.CLAY_SITES))
+        for n in st.CLAY_SITES: self.assertEqual((sites[n]["ore"], sites[n]["cert"], sites[n]["min"]), (434, 435, 1), n)
+
     def test_the_crafting_trainer_gets_clay_notes_from_the_quartermaster_once(self):
         """the ninth altar's craft trainer (swarm potter.rs) runs short of clay: the Quartermaster's notes come over by a raw hand-over"""
         def ctx(view, stock=4021):

@@ -222,6 +222,8 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub ore: Option<u16>, #[serde(default)] pub cert: Option<u16>,
     /// the ore count a Digger banks at (before a full pack: slow ores) and the notes it carries to the Quartermaster in one go
     #[serde(default)] pub flush: Option<u32>, #[serde(default)] pub haul: Option<u32>,
+    /// dealt only while an open order of the bot's house names the site (clay, iteration 12: no smelter wants it, so no ore share ever would)
+    #[serde(default)] pub order_only: bool,
     /// a regional hub ("ardougne"): the iron stays in the haul bank for local smelters, never walked to Falador
     #[serde(default)] pub hub: Option<String>,
     /// a fishing tier (the Fishing Guild; fish_tiers 2026-11-25): the spot op (1 = op1; 0 reads as 1), the tool its Fishers hold
@@ -464,7 +466,7 @@ fn best_site_with(s: &Shared, name: &str, orders: &[Order]) -> Option<Site> {
     // the stewards' open orders for this bot's house come first (order_gaps): a site with an open gap beats any band
     let ordered = order_gaps_with(s, name, orders);
     let pin = pin_site_with(s, name, orders);
-    sites().sites.iter().filter(|x| can_deal(s, name, x, freed))
+    sites().sites.iter().filter(|x| can_deal(s, name, x, freed) && (!x.order_only || ordered.get(&x.name).is_some_and(|g| *g > 0)))
         .min_by_key(|x| {
             let l = site_load(s, &x.name, name);
             let og = ordered.get(&x.name).is_some_and(|g| *g > 0) && (l < x.cap || pin.as_deref() == Some(x.name.as_str()));
@@ -857,7 +859,8 @@ fn rebalance(s: &mut Shared) {
         let order_mv = if ore_move.is_none() { order_move(s, &name, &c, &b) } else { None };
         let shifted = ore_move.is_some() || order_mv.is_some();
         // a site it may no longer be dealt (trained to 85 on a training site; the runite rocks with the keystone ore on hand)
-        let stale = !crate::minetrain::deal_ok(s, &name, &c);
+        // (an order-only site, clay, once no open order of its house needs this bot there)
+        let stale = !crate::minetrain::deal_ok(s, &name, &c) || (c.order_only && !order_gaps_with(s, &name, &orders()).get(&c.name).is_some_and(|g| *g > 0));
         if !(over || promoted || shifted || stale) { continue; }
         // the bronze smiths live on this mine's dropped copper/tin: keep 10 Diggers here until every smith has 15
         let smithy_mine = sites().smithy.as_ref().is_some_and(|sm| sm.mine == cur);
@@ -4956,6 +4959,21 @@ mod order_tests {
         let cap = sites().site(MITHRIL).unwrap().cap;
         for i in 0..cap { dig(&mut s, &format!("F{i}"), "iron-oath", 70, MITHRIL); }
         assert_eq!(best_site_with(&s, "A", &[order(CH, 9, 55, &[MITHRIL])]).unwrap().name, plain, "a full site is not dealt for an order");
+    }
+
+    /// clay (iteration 12): the potter's clay site is dealt only on the Charter's order (clay is no smelter ore: ore_gaps never picks it)
+    #[test]
+    fn clay_is_dealt_only_on_the_charters_order() {
+        load();
+        const CLAY_SITE: &str = "clay_rimmington";
+        let x = sites().site(CLAY_SITE).expect("clay site in fleet-sites.json (gen-fleet-sites.py ore_sites('clay'))");
+        assert_eq!((x.ore, x.cert, x.min, x.cap, x.order_only), (Some(434), Some(435), 1, 2, true));
+        assert!(x.haul_bank.is_some() && sites().trades.iter().any(|t| t.cert == 435), "banked and traded to the Quartermaster");
+        let mut s = Shared::default();
+        dig(&mut s, "A", CH, 70, "iron_rimmington");
+        assert_ne!(best_site_with(&s, "A", &[]).unwrap().name, CLAY_SITE, "without an order the band decides");
+        assert_eq!(best_site_with(&s, "A", &[order(CH, 2, 1, &[CLAY_SITE])]).unwrap().name, CLAY_SITE);
+        assert_ne!(best_site_with(&s, "A", &[order("iron-oath", 2, 1, &[CLAY_SITE])]).unwrap().name, CLAY_SITE, "another house's order is not ours");
     }
 
     /// order_move: only off a site with no gap of its own, and not within the dwell of the last order move

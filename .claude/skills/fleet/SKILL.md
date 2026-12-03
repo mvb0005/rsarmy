@@ -34,6 +34,7 @@ deliberately not `Miner`, so the RC army never recruits it as a ferry.
   door) → talk twice. Done = 1,300 Mining xp on a quester (the quest varp isn't sent). Then `assign_job`.
 - **Woodcutter / Digger / Fisher**: a site from `bots/data/fleet-sites.json`, least loaded per cap. While kits are in
   stock, `draft` pulls site workers without Doric back into the quester slots.
+- **Clay** (`clay_rimmington`, 2 rocks, min 1): dealt only on the Charter's steward order (`steward.py clay_request`; `order_only` in fleet-sites.json: clay is no smelter ore, so `ore_gaps` never picks it, and its Diggers go back to the bands when the order closes). Its Diggers bank clay, carry the notes to the Quartermaster (`fleet.qm.ore_in` for obj 435 rises), and the potter's hand-over (`potter_moves`) takes them from there. Check it with `scripts/swarm.sh status` (`fleet.qm.stock.clay`, `ore_in.clay`) and the army site's orders.
 - Site caps are what the resource can feed, not a flat number (gen-fleet-sites.py header): normal trees fall on every log
   (≈1 bot per 3 trees), oaks/willows ≈2 per tree, rocks 1 per rock, fishing spots 80 (tick density). `min`/`skill` gate
   a site by level (oaks 15, willows 30, iron 15). `rebalance()` (in `draft`, every 10 s, ≤4 moves) moves workers off
