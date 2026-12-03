@@ -134,6 +134,7 @@ def pile(account, item, job):
 
 
 HANDOVER_KEYSTONES = {"law_talisman", "cosmic_talisman"}
+EAST_BANKS = {"falador west", "falador east", "draynor", "edgeville", "varrock west", "varrock east"}
 
 
 def giveable(h, job, runners):
@@ -532,6 +533,7 @@ def plan_house(house, ctx, prev, items, lv=None):
         if e.get("to", ARCHITECT) == ARCHITECT:
             return not (it in direct and e["from"] == steward and direct[it]["account"] != steward)
         if e.get("to", ARCHITECT) != ARCHITECT and e.get("bank") and reaches(e["to"], e["bank"], facts, booths): return False   # would be REFUSED: replan
+        if it in HANDOVER_KEYSTONES and e.get("to", ARCHITECT) != ARCHITECT and e.get("bank") and e["bank"] not in EAST_BANKS: return False   # met at Seers, REFUSED: replan east
         return (not held_as_stock(e["from"]) or set_aside(e["from"], it) or pile(e["from"], it, job) or it in HANDOVER_KEYSTONES) and it not in direct
     dropped = [e for e in live if not keep_live(e)]
     live = [e for e in live if keep_live(e)]
@@ -639,7 +641,14 @@ def plan_house(house, ctx, prev, items, lv=None):
         # shafts in its pack against 550,000 owed waits for its bank to be visible)
         least = max(MIN_MOVE[kind], need // 20 if kind == "bulk" else 0)
         small = 0
-        for h in sorted(hs, key=lambda h: -giveable(h, job, runners) if h["account"] else 0):
+        # a keystone talisman meets on the altar crafters' side of the mountain (EAST_BANKS: a crafter's trip to Seers was REFUSED, exposed 1619 > 330),
+        # at the east bank nearest the giver, and the giver already nearest one goes first (Ned Steel at Falador, not Ivo Steel at Burthorpe)
+        kbanks = [b for b in banks if b[0] in EAST_BANKS] if item in HANDOVER_KEYSTONES else banks
+        def far(h):
+            p = pos.get(h["account"]) if h["account"] else None
+            return min((max(abs(b[1][0] - p[0]), abs(b[1][1] - p[1])) for b in kbanks), default=10**6) if p else 10**6
+        order = (lambda h: (far(h), -giveable(h, job, runners))) if item in HANDOVER_KEYSTONES else (lambda h: -giveable(h, job, runners) if h["account"] else 0)
+        for h in sorted(hs, key=order):
             if want <= 0 or new >= MAX_NEW: break
             if h["account"] in (None, steward) or (h["account"], item) in cons_live: continue
             if h["account"] in strong and job.get(h["account"]) == "Altar" and item in ALTAR_RUNES: continue   # the fed line delivers its own lump
@@ -647,7 +656,7 @@ def plan_house(house, ctx, prev, items, lv=None):
             if g <= 0: continue
             n = min(g, want, cap_of(item))
             if n < min(least, want): small += 1; continue
-            bank = STATION_BANK if h["account"] in owners else meeting_bank(pos.get(h["account"]), banks)
+            bank = STATION_BANK if h["account"] in owners else meeting_bank(pos.get(h["account"]), kbanks)
             # the receiver must reach that bank (a Thief at Lumbridge can't enter the Fishing Guild): else a house member that can
             recv, why = (steward, None) if not bank else pick_receiver(steward, h["account"], bank, house_accts, facts, booths)
             # a keystone talisman goes to an altar crafter (a DIRECT_JOBS job that delivers to the Architect itself, credited to the Altar), not
