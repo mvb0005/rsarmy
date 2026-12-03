@@ -133,3 +133,8 @@ section each, with the checkout's own copy streamed in (podrun.py); `SWARM=swarm
   host fallback.
 - The `death` class matched "Oh dear you are dead" quoted in STUCK reports' last messages; it's anchored now (2026-11-22).
 - A fix filed without `SWARM` lands in every pod's ledger; the pod without that group never confirms it (2026-11-19).
+- A data-only fix (fleet-sites.json, steward.py) is no `army up` commit but is still ledgered, with the metric as the expectation, not a
+  silence: clay (iteration 12) is `SWARM=swarm bots/tools/fixes.py add --scope job:Digger --sha <sha> --class death --at 2986,3239,16 --expect
+  "no Digger death at clay_rimmington, and fleet.qm.ore_in clay > 0 within 2 h of the deploy" --by <agent>`; read the number with
+  `scripts/swarm.sh status`, since `fixes.py check` only counts incidents. A regeneration of `bots/data/fleet-sites.json` is checked with
+  `python3 bots/tools/gen-fleet-sites.py --check` (needs the webwalk build and data: its header).

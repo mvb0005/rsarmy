@@ -702,6 +702,7 @@ def plan_house(house, ctx, prev, items, lv=None):
                                     "level": 16, "best": 99, "site_key": list(CASKET_ORDER["site_key"]), "for": CASKET_ORDER["for"]})
     rec["book"] = {k: v for k, v in book.items() if v}
     rec["rbook"] = {a: {k: n for k, n in v.items() if n} for a, v in rbook.items() if any(v.values())}
+    if house == CHARTER and (cr := clay_request(ctx)): rec["requests"].append(cr)   # (the potter's clay: the Charter's Diggers mine it)
     rec["requests"] = merge_requests(rec["requests"])
     rec["issued"] = issued
     rec["nextSeq"] = seq
@@ -873,6 +874,42 @@ def potter_moves(ctx, prev, now):
         e["bank"] = meeting_bank(pos.get(giver), banks_table()) or QM_BANK
         out.append(e)
     return out, notes
+
+
+# The Charter's Diggers mine the clay (iteration 12): the Quartermaster's clay stock is 0 (the Doric Gatherers that fed it were killed
+# 2026-11-21, and no Digger site mined clay until the generated `clay_*` fleet sites), so the trainer's hand-overs above stall. The
+# Charter's record carries an open Digger order (its own `house`, like the mithril order) while the potter still needs clay that
+# neither the Quartermaster's notes nor the trainer's bank hold: the dealer (fleet.rs order_gaps) then sends that many Diggers to the
+# clay sites, ahead of every ore band. Diggers bank clay and carry notes to the Quartermaster (`ore_in clay`), and the hand-overs go on.
+CHARTER = "falador-charter"
+CLAY_XP_46 = 67983     # Crafting 46 (the trainer's goal, the stafforb order)
+CLAY_XP = 18           # a bowl (potter.rs: the oven's 15 more are left out)
+# the fleet sites that mine clay (bots/data/fleet-sites.json, gen-fleet-sites.py ore_sites('clay'); a test pins the names) and the Diggers
+# asked for: one a rock (the sites' caps; Rimmington's pair, the only clay a 10 hp bot reaches and works safely)
+CLAY_SITES = ["clay_rimmington"]
+CLAY_DIGGERS = 2
+
+
+def clay_stock(ctx):
+    return max([((s or {}).get("fleet") or {}).get("qm", {}).get("stock", {}).get("clay", 0) for s in (ctx.get("states") or {}).values()] or [0])
+
+
+def clay_request(ctx, sites=CLAY_SITES):
+    """-> the Charter's Digger order for clay (a `job` request: item clay, its own house in the control key), or None when the potter
+    needs none (no trainer reports, its Crafting goal is reached, or the Quartermaster's notes and the trainer's bank cover what is left)"""
+    pots = potters(ctx)
+    if not pots or not sites: return None
+    # clay still to mine: what the trainers' xp to 46 asks (18 xp a bowl), less the trainers' banks and the Quartermaster's notes
+    left, banked = 0, 0
+    for a, (pod, v) in pots.items():
+        xp, lvl = v.get("xp"), v.get("level") or 0
+        if lvl >= 46: continue
+        left += (CLAY_XP_46 - xp) // CLAY_XP + 1 if xp is not None else 3800   # (xp unseen: the whole climb, potter.rs ~3,800)
+        banked += v.get("bank_clay") or 0
+    need = left - banked - max(0, clay_stock(ctx) - CLAY_KEEP)
+    if need <= 0: return None
+    return {"type": "job", "item": "clay", "job": "Digger", "bots": CLAY_DIGGERS, "site": "the clay rocks at Rimmington", "n": need,
+            "skill": "mine", "level": 1, "best": 1, "site_key": list(sites)}
 
 
 # ---------------------------------------------------------------- the Magic trainer's runes and food (swarm mage.rs)
@@ -1250,7 +1287,7 @@ def control_patches(recs, current, stewards, houses):
 NAMES = {"steel_bar": ("steel bar", "steel bars"), "mithril_ore": ("mithril ore", "mithril ore"), "mithril_bar": ("mithril bar", "mithril bars"),
          "runite_bar": ("runite bar", "runite bars"), "runite_ore": ("runite ore", "runite ore"), "swordfish": ("swordfish", "swordfish"),
          "arrow_shaft": ("arrow shaft", "arrow shafts"), "maple_logs": ("maple log", "maple logs"), "magic_logs": ("magic log", "magic logs"),
-         "magic_longbow": ("magic longbow", "magic longbows"), "yew_longbow": ("yew longbow", "yew longbows"),
+         "magic_longbow": ("magic longbow", "magic longbows"), "clay": ("clay", "clay"), "yew_longbow": ("yew longbow", "yew longbows"),
          "big_bones": ("big bone", "big bones"), "dragon_bones": ("dragon bone", "dragon bones"), "rune_scimitar": ("rune scimitar", "rune scimitars"),
          "bodyrune": ("body rune", "body runes"), "firerune": ("fire rune", "fire runes"), "earthrune": ("earth rune", "earth runes"),
          "waterrune": ("water rune", "water runes"), "lawrune": ("law rune", "law runes"), "cosmicrune": ("cosmic rune", "cosmic runes"),

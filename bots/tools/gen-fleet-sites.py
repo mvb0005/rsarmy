@@ -3,12 +3,29 @@
 route generator walks (bots/data/fleet-routes-def.json; then `scripts/gen-routes.sh fleet` → bots/data/fleet-routes.json).
 
 Sites are spread wide on purpose (user, 2026-11-16): many small groups instead of one dense area (tick cost grows
-superlinearly with players in view). Usage: python3 bots/tools/gen-fleet-sites.py
+superlinearly with players in view). Usage: python3 bots/tools/gen-fleet-sites.py [--check]
+
+Reproducibility (iteration 12). A full run walks every tree (~5k routes of `webwalk route`): ~20 min on a quiet machine, an hour under
+load. It needs (1) a webwalk binary (this tree's bots/target/release/webwalk, or $WEBWALK) built from the code the data is for (a binary
+built on another branch walks differently), (2) bots/data/webwalk generated from the content (scripts/gen-webwalk.sh; in a git worktree
+symlink the main clone's), (3) server/content (the generator finds the main clone's from a worktree), (4) the main clone's bots/data/danger.json
+(webwalk resolves `../danger.json` beside its data; this script rewrites the tree's own first, so they match on main).
+Without (1) or (2) every `webwalk route` fails and `reachable()` read that as "unreachable": a run from a bare worktree dropped every tree
+tile (cap 1, 0 locs) and the underground coal/mithril and Wilderness adamantite (22k lines). It now refuses to run instead.
+`--check` runs the generator and exits 1 (restoring danger.json, fleet-sites.json, fleet-routes-def.json) when the output differs from the
+committed files.
+2026-12-02 (iteration 12): with all of the above a regeneration of main@f6ad8540 differed by exactly the sites that gen-fleet-sites.py had
+gained and the committed data never did: the Wilderness mithril (mithril_pirates_hideout, mithril_hobgoblin_mine, ..._west; PEN_ZONES, commit
+cd44159f changed this script and not the data) and the routes of runite_wilderness (its site was in the json, its routes were not). Nothing in
+the environment explains it; the data was stale. Since then the generator and the data agree.
 """
-import json, math, os, re, subprocess
+import json, math, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '../..'))
+CHECK = '--check' in sys.argv
+OUTS = [os.path.join(ROOT, 'bots/data', f) for f in ('danger.json', 'fleet-sites.json', 'fleet-routes-def.json')]
+BEFORE = {p: open(p, 'rb').read() for p in OUTS if os.path.exists(p)} if CHECK else {}
 # the npc configs, hunt rule, attack reach and the content path come from the npc data generator
 # (bots/data/danger-npcs.json)
 import importlib.util
@@ -130,7 +147,16 @@ sites = []
 # 2026-11-19), each tree kept only if webwalk finds a walk from the spawn to a tile next to it (`webwalk route`, no coins:
 # no boats) with a trip risk ≤ TREE_RISK. Caps count reachable trees only: Draynor Manor's dead forest walls most of its
 # trees in (from its centre not even the nearest had a free side), and its 3 sites were sized for 25 bots on ~11 trees.
-WW = os.path.join(ROOT, 'bots/target/release/webwalk')
+def _webwalk():
+    """$WEBWALK or this tree's build (not the main clone's: its binary may have been built on another branch)"""
+    p = os.environ.get('WEBWALK') or os.path.join(ROOT, 'bots/target/release/webwalk')
+    if not os.path.exists(p):
+        raise SystemExit('gen-fleet-sites: no webwalk binary at ' + p + ' (cd bots && cargo build --release -p swarm --bin webwalk, or set WEBWALK=): without it every web-walked site is silently dropped')
+    print('gen-fleet-sites: webwalk', p)
+    return p
+WW = _webwalk()
+if not os.path.exists(os.path.join(ROOT, 'bots/data/webwalk/collision.bin')):
+    raise SystemExit('gen-fleet-sites: no bots/data/webwalk/collision.bin here (scripts/gen-webwalk.sh, or symlink the main clone\'s bots/data/webwalk): webwalk would fail every route and drop every web-walked site')
 TREE_RISK = 120   # fleet.rs RISKY_TRIP: above it a bot banks before the trip
 def ok_tree(x, z):
     return (not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID + WOLF_VALLEY)
@@ -143,7 +169,7 @@ def reachable(pts, coins=0):
     todo = [p for p in pts if (p, coins) not in _reach]
     def one(p):
         r = subprocess.run([WW, 'route', f'0,{SPAWN[0]},{SPAWN[1]}', f'0,{p[0]},{p[1]},1'] + (['--coins', str(coins)] if coins else []),
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=60, cwd=ROOT)
         m = re.search(r'risk (\d+)', r.stdout.splitlines()[-1] if r.stdout.strip() else '')
         return p, (int(m[1]) if m and 'FAIL' not in r.stdout else None)
     with cf.ThreadPoolExecutor(max_workers=12) as ex:
@@ -243,7 +269,7 @@ def ok_under(x, z):
     return z >= UNDER and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER)
 def ww_risk(dst, mining):
     """the trip risk from the Quartermaster to a tile next to `dst` for a bot with this Mining level (None: no safe path)"""
-    r = subprocess.run([WW, 'route', f'0,{QM_SPOT[0]},{QM_SPOT[1]}', f'0,{dst[0]},{dst[1]},1', '--level', f'mining:{mining}'], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([WW, 'route', f'0,{QM_SPOT[0]},{QM_SPOT[1]}', f'0,{dst[0]},{dst[1]},1', '--level', f'mining:{mining}'], capture_output=True, text=True, timeout=60, cwd=ROOT)
     m = re.search(r'risk (\d+)', r.stdout.splitlines()[-1] if r.stdout.strip() else '')
     return int(m[1]) if m and 'FAIL' not in r.stdout else None
 def ww_ok(dst, mining):
@@ -289,9 +315,14 @@ TRAIN = [  # (name, rocks, centre, min): the best Digger takes the 77 site first
     ('train_iron_varrock_east', [(3285, 3368), (3285, 3369), (3286, 3369)], (3286, 3368), 77),
 ]
 TRAIN_ROCKS = {p for _, rocks, _, _ in TRAIN for p in rocks}
-def ore_sites(ore, partial=False, wild=False):
+CRAFT_GUILD = (2929, 3278, 2943, 3290)   # the Crafting Guild building (brick walls at x 2943; rocks 2937-2943)
+def ore_sites(ore, partial=False, wild=False, walk=False):
     t = MINING[ore]
     at = {p: ids['loc'][n] for n in t['rocks'] for p in locs.get(ids['loc'][n], [])}
+    # walk: only rocks web walking reaches from the Quartermaster. The Crafting Guild's six clay rocks (2937-2943,3282-3285) are inside its
+    # walls (door: Crafting 40 + apron): webwalk finds no path to four, and for the two on the east wall (x 2943) it ends outside at
+    # (2944,3281), with a brick wall between that tile and the rock, so the engine would not let a Digger mine it from there
+    if walk: at = {p: i for p, i in at.items() if ww_ok(p, 99) and not (CRAFT_GUILD[0] <= p[0] <= CRAFT_GUILD[2] and CRAFT_GUILD[1] <= p[1] <= CRAFT_GUILD[3])}
     at = {p: i for p, i in at.items() if p not in TRAIN_ROCKS}
     pen = ore == 'mithril'
     # coal/mithril: a safe rock stays if its neighbour isn't; underground rocks only by the rules above
@@ -324,6 +355,7 @@ def ore_sites(ore, partial=False, wild=False):
                 # at the ore count it has after ~25 min (a full pack at iron's 20 ticks; 15 coal at 100, 5 mithril at 400) and
                 # carry a batch of 5 loads' notes to the Quartermaster, or a slow ore's notes never reach it
                 'flush': flush, 'haul': (2 if near_qm else 5) * flush}
+        if ore == 'clay': site['order_only'] = True   # dealt only on the Charter's clay order (fleet.rs best_site_with): no smelter wants clay
         # west of White Wolf Mountain: the Ardougne regional hub (user, 2026-11-17). Its iron stays in the local bank for
         # smelters at the Ardougne furnace; workers come and go by boat (BOATS below)
         # re-tool out west too (a lost pickaxe sailed Oli Glazer back east to Bob's, 2026-11-17): the Port Khazard
@@ -335,6 +367,11 @@ def ore_sites(ore, partial=False, wild=False):
             site['name'] += '_east' if c[0] > next(s for s in sites if s['name'] == site['name'])['center'][0] else '_west'
         sites.append(site)
 for ore in ('iron', 'coal', 'mithril', 'adamantite'): ore_sites(ore, partial=ore != 'iron', wild=ore in ('mithril', 'adamantite'))
+# Clay (iteration 12): the potter's Crafting 46 wants ~2.4k clay and the Quartermaster's notes are 0 (the Doric Gatherers that fed it were
+# killed 2026-11-21; no Digger site mined it). Level 1 rocks, 6-tick respawn: the sites are every clay group clear of hostile spawns, reached by web walking and
+# with a bank within 120 tiles: Rimmington's pair (the Crafting Guild's six are inside its walls, Varrock's three sit in a mugger's reach). The dealer sends Diggers there only on the Charter's clay order (steward.py clay_request:
+# clay is no smelter ore, so the ore-demand shares never deal it).
+ore_sites('clay', walk=True)
 iron_at = {p: ids['loc'][n] for n in MINING['iron']['rocks'] for p in locs.get(ids['loc'][n], [])}
 for name, rocks, centre, lvl in TRAIN:
     assert all(p in iron_at for p in rocks), f'{name}: not all iron rocks: {rocks}'
@@ -607,3 +644,10 @@ lines = {s['name']: {'via': s['cook_line']} for s in sites if s.get('cook_line')
 json.dump({'routes': routes, 'approach': approach, 'lines': lines, 'boats': BOATS}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
 for s in sites: print(f"{s['kind']:5} {s['name']:28} center {s['center']} {len(s.get('locs', []))} locs cap {s.get('cap')}")
 print(f"gather rim_mine: {len(gather['locs'])} rocks; {len(routes)} routes")
+if CHECK:
+    bad = [p for p in OUTS if open(p, 'rb').read() != BEFORE.get(p)]
+    for p in OUTS:
+        if p in BEFORE: open(p, 'wb').write(BEFORE[p])
+    if bad:
+        print('gen-fleet-sites --check: NOT reproducible, differs: ' + ', '.join(os.path.relpath(p, ROOT) for p in bad)); sys.exit(1)
+    print('gen-fleet-sites --check: reproduces the committed files')

@@ -284,6 +284,9 @@ once written stays: clear a reserve item with `0`, a list with `[]`. What each p
   content, so moving the `architect` group keeps the rows.
 
 ## Charter mining (W3, branch `charter-smithing`, 2026-11-28; swarm `minetrain.rs`)
+- **Clay for the potter (iteration 12).** The ninth altar's Crafting trainer (potter.rs) needs ~2.4k clay for Crafting 46 and the Quartermaster held none.
+  `steward.py clay_request` adds an open Digger order to the Charter's record (`job` request, item clay, `site_key` = `CLAY_SITES`, `bots` = `CLAY_DIGGERS`, level 1) while the potters' xp-to-46 (18 xp a bowl), less their banks and the QM's clay notes over `CLAY_KEEP`, is above 0.
+  It reaches the pods' `orders` control key like the mithril order (fleet.rs `order_gaps_with`, the order's own `house`) and closes itself once the clay is held; `potter_moves` then hands the notes over. A test pins the site names and one Digger a rock.
 - **The mithril ore toll.**
   - Ore demand: fleet.rs `ore_gaps` reads the Quartermaster's stock over the reserve, and weighs a reserved ore 3× its mix need
     (`TOLL_ORE_WEIGHT`). Before this, the 1,004 reserved mithril notes read as a full stock, and no Digger was sent to mithril.

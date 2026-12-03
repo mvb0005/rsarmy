@@ -56,7 +56,7 @@ one rune ore."
 | yew longbow | Fletching 70 plus a bowstring | the 75–79 band (56 Wardens) |
 | law talisman | Troll Stronghold's reward, or Dunstan after it (quest_troll.rs2, death_smithy.rs2); obj 1458, no note form | open on 2 Steels: an ask to the Oath, handed to an Altar account |
 | cosmic talisman | a casket, 8/128 (memberfish.rs2); caskets come from big-net fishing (Fishing 16) | the Altar's Fishing is 1: an ask to the Charter's fishers; 3 caskets sit unopened |
-| water orb | Charge Water Orb (Magic 56) on the water obelisk (2844,3422, through Taverley Dungeon), an unpowered orb (Crafting 46), 3 cosmic + 30 water runes | Magic: the Altar's best is 1, the world's 51 (Wren Chandl) |
+| water orb | Charge Water Orb (Magic 56) on the water obelisk (2844,3422, through Taverley Dungeon), an unpowered orb (Crafting 46: ~2.4k more clay for the potter, mined by the Charter's 2 Diggers at `clay_rimmington` on the steward's order, iteration 12), 3 cosmic + 30 water runes | Magic: the Altar's best is 1, the world's 51 (Wren Chandl) |
 
 **Re-checked against `status.bank` and the saves (2026-11-29, branch `requirements`).** The first check read packs only. The
 banks (Bot status.bank, and the login server's saves: bank, pack and worn, 1,588 accounts) showed three keystones and four
