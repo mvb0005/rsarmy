@@ -53,4 +53,5 @@ pub mod tollpile;
 pub mod travel;
 pub mod webwalk;
 pub mod wood;
+pub mod casket;
 pub mod world;

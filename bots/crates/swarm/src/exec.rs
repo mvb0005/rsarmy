@@ -749,7 +749,8 @@ impl Exec {
                 else {
                     if since_send >= Duration::from_secs(3) {
                         match w.inv.first_slot(*obj) {
-                            Some(slot) => { out.op_held1(*obj, slot); self.st.last_send = Some(now); }
+                            // (a casket's objbox is a paused chat: the item is already ours, the next open resumes it)
+                            Some(slot) => { if w.chat.is_some() { out.resume(); } out.op_held1(*obj, slot); self.st.last_send = Some(now); }
                             None => return self.fail(format!("op1 held {obj}: not held")),
                         }
                     }

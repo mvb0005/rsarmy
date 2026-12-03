@@ -446,6 +446,14 @@ if all(p in [tuple(x) for x in locs.get(ids['loc']['range'], [])] for p in [(261
     sites.append({'name': 'fish_guild_harpoon', 'kind': 'fish', 'center': [2606, 3417], 'npc': 312, 'cap': 20, 'skill': 'fish', 'min': 68, 'spots': gspots,
                   'op': 3, 'tool': obj_ids['harpoon'], 'tool_slot': 3, 'tool_price': 40, 'desk': 'fish_guild',
                   'raw': g['raw'], 'cooked': g['cooked'], 'burnt': g['burnt']})
+# The casket tier (autonomy iteration 14, swarm casket.rs): the Big Net (op1 `Net`, Fishing 16) at Catherby's memberfish spots (npc 322)
+# rolls a casket 2/256 a cast, and 1/16 of the caskets hold the cosmic talisman (the Altar's keystone). Crewed (`crew` 0 = nobody until
+# an order or control fleet.crews fills it), never dealt by best_site; Harry's shop (2834,3445) sells the net (stock slot 5) and the booths
+# 2807-2811,3442 bank the talisman.
+if 322 in npcs:
+    sites.append({'name': 'fish_casket_catherby', 'kind': 'fish', 'center': [2843, 3432], 'npc': 322, 'cap': 8, 'skill': 'fish', 'min': 16,
+                  'spots': spot_positions(322), 'op': 1, 'tool': obj_ids['big_net'], 'tool_slot': 5, 'tool_price': 30, 'crew': 0,
+                  'shop': [576, 5, 2834, 3445], 'bank': [2213, 2809, 3442]})
 # thieving (pickpocket men/women: 8 xp, 3 coins, level 1): the 12 spawns within 40 tiles of the Lumbridge respawn, since
 # a death is the thief's heal (fleet.rs Job::Thief). Several thieves can pick one npc; cap by tick density for a start.
 people = [ids['npc'][n] for n in ('man', 'man2', 'man3', 'woman', 'woman2', 'woman3')]

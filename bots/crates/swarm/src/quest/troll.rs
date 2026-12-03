@@ -276,14 +276,18 @@ pub const TROLLHEIM_ROCKS_E: Do = hop!(3748, 2910, 3687, (0, 2909, 3687), (2911,
 
 pub const STRONGHOLD_IN: Do = hop!(3771, 2839, 3689, (0, 2840, 3690), (2837, 10090));
 pub const STRONGHOLD_OUT: Do = hop!(3774, 2838, 10090, (2, 2837, 10090), (2840, 3690));
-/// troll_stronghold_stairstop 2,2843,10108 (angle north: −2, −1 level) and up again by the stairs 1,2842,10108 (+3, +1)
-pub const DOWN_TO_1: Do = hop!(3789, 2843, 10108, (2, 2841, 10107), (2841, 10108), 0);
+/// troll_stronghold_stairstop 2,2843,10108 (angle north: −2, −1 level) and up again by the stairs 1,2842,10108 (+3, +1).
+/// Its `forceapproach=north` turns with the angle: a stairstop at angle north is operated from the EAST side only
+/// (2845,10108 / 2845,10109: where the stairs up land, +3), not the west or south. Standing at 2841,10107 the server's
+/// path to the loc ended with "I can't reach that!" (Ivo, Ned Steel, 2026-12-02: 6 timeouts, 'QUEST troll STUCK').
+pub const DOWN_TO_1: Do = hop!(3789, 2843, 10108, (2, 2845, 10108), (2841, 10108), 0);
 pub const UP_TO_2: Do = hop!(3788, 2842, 10108, (1, 2841, 10108), (2845, 10108));
 /// the prison door 1,2848,10107 (angle west: its tile is the east side); the key on the first opening
 pub const PRISON_DOOR_IN: Do = hop!(3780, 2848, 10107, (1, 2847, 10107), (2848, 10107), 0);
 pub const PRISON_DOOR_OUT: Do = hop!(3780, 2848, 10107, (1, 2848, 10107), (2847, 10107), 0);
 /// troll_stronghold_stairstop 1,2852,10107 (angle west: 0, −2, −1 level) and up by the stairs 0,2852,10106 (0, +3, +1)
-pub const DOWN_TO_0: Do = hop!(3789, 2852, 10107, (1, 2851, 10107), (2852, 10105));
+/// (angle west: forceapproach north stays north: operated from the north side, 2852,10109 / 2853,10109 where the stairs up land)
+pub const DOWN_TO_0: Do = hop!(3789, 2852, 10107, (1, 2852, 10109), (2852, 10105));
 pub const UP_TO_1: Do = hop!(3788, 2852, 10106, (0, 2852, 10105), (2852, 10109));
 /// troll_stronghold_exit 0,2823,10048 → 2827,3646 (the secret door's outside)
 pub const BACK_EXIT: Do = hop!(3761, 2823, 10048, (0, 2823, 10050), (2827, 3646));
@@ -531,6 +535,22 @@ mod tests {
         assert_eq!(refuge(&at(2888, 3702, 0)), Some((0, 2865, 3673)));
         assert_eq!(super::super::survive::refuge(&at(2850, 3680, 0), Some((0, 2898, 3567))), (0, 2865, 3673));
         assert_eq!(refuge(&at(2896, 3530, 0)), None, "Burthorpe: the stage's own safe spot");
+    }
+
+    /// the stairs-down hops stand where the engine lets the loc be operated (the generated transports' approach tiles,
+    /// which come from reachedLoc with forceapproach): the first version stood west of the stairstop and never got down
+    #[test]
+    fn the_stairstop_hops_stand_on_the_approach_side() {
+        let Ok(t) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/webwalk/transports.json")) else { return };
+        let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+        for (hop, loc, x, z) in [(DOWN_TO_1, 3789u16, 2843, 10108), (DOWN_TO_0, 3789, 2852, 10107)] {
+            let Do::Locs { at, .. } = hop else { panic!() };
+            let ok = v["transports"].as_array().unwrap().iter().any(|tr| {
+                tr["loc"][0] == loc && tr["loc"][1] == x && tr["loc"][2] == z && tr["level"] == at.0
+                    && tr["edges"].as_array().unwrap().iter().any(|e| e[0] == at.1 && e[1] == at.2)
+            });
+            assert!(ok, "{loc} at {x},{z}: stand {at:?} is not an approach tile of the loc");
+        }
     }
 
     #[test]
