@@ -28,6 +28,12 @@ pub enum Cond {
     /// no longer on this floor: another level, or crossed between underground (z ≥ 6400) and the surface
     LeftFloor(u8, bool),
     Near(i32, i32, i32),
+    /// the loc this player is shown on (x, z) is no longer `id` (a per-player patch view moved on: task::farming waits
+    /// for it, or the next plan reads the stale view and re-ops a patch that already changed)
+    LocNot(i32, i32, u16),
+    /// the per-player patch view on (x, z) is this loc (shape 10, the patch's centrepiece): an action that walks a
+    /// patch through several views (raking: weeds 0, 1, 2, clear) ends on the last one, not the first change
+    PatchShows(i32, i32, u16),
     /// a game message containing this text arrived after the action started
     Msg(&'static str),
     /// a game message containing this text arrived after message number `seq` (World::msg_seq when the step was
@@ -70,6 +76,8 @@ impl Cond {
             Cond::PoisonOver => w.poison_left() == 0,
             Cond::LeftFloor(l, ug) => w.pos().is_some_and(|p| p.2 != *l || (p.1 >= 6400) != *ug),
             Cond::Near(x, z, d) => w.dist(*x, *z) <= *d,
+            Cond::LocNot(x, z, id) => w.loc_changed(*x, *z) != Some(*id),
+            Cond::PatchShows(x, z, id) => w.loc_changed_shape(*x, *z, 10) == Some(*id),
             Cond::Msg(m) => w.msg_since(since_msg, m),
             Cond::MsgAfter(seq, m) => w.msg_since(*seq, m),
             Cond::ChatOpen => w.chat.is_some(),
@@ -98,6 +106,15 @@ pub enum Action {
     OpLocOnce { op: u8, id: u16, x: i32, z: i32, timeout: u64 },
     OpLoc { op: u8, id: u16, x: i32, z: i32, until: Cond, timeout: u64, resend: u64 },
     UseOnLoc { id: u16, x: i32, z: i32, obj: u16, until: Cond, timeout: u64 },
+    /// a per-player loc (a farming patch, task::farming): op `op` on it, or use `obj` on it (OPLOCU). Every send names
+    /// the type this player is shown on the tile (World::loc_changed; `base` until a view arrived): the server drops
+    /// an op on a type it didn't show us. Tick-exact: the first send goes out at once, even mid-step (the server paths
+    /// to the patch), and the caller ends it on the effect so the next op goes on that frame (tick-perfect skill). The
+    /// fallback resend waits PATCH_RESEND with nothing changed (a stale type, a level-up box).
+    PatchOp { op: u8, obj: Option<u16>, base: u16, x: i32, z: i32, until: Cond, timeout: u64 },
+    /// one inventory-grid button (INV_BUTTON op 1-5) on component `com`'s slot holding `obj` (the tool leprechaun's
+    /// store and its side panel); resent every 3 s until `until`
+    InvButton { op: u8, obj: u16, slot: usize, com: u16, until: Cond, timeout: u64 },
     OpNpc { op: u8, ntype: u16, until: Cond, timeout: u64 },
     /// op a specific npc (by index): random-event npcs that call *our* name
     OpNpcId { op: u8, nid: u16, until: Cond, timeout: u64 },
@@ -170,7 +187,7 @@ impl Action {
     pub fn kind(&self) -> &'static str {
         match self {
             Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
-            Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::CastOnNpc { .. } => "cast_on_npc", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj", Action::UseOnObj { .. } => "use_on_obj",
+            Action::UseOnLoc { .. } => "use_on_loc", Action::PatchOp { .. } => "patch_op", Action::InvButton { .. } => "inv_button", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::CastOnNpc { .. } => "cast_on_npc", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj", Action::UseOnObj { .. } => "use_on_obj",
             Action::Dialog { .. } => "dialog", Action::Dice { .. } => "dice", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
             Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::Fletch { .. } => "fletch", Action::MakeAtLoc { .. } => "make_at_loc", Action::OpHeld { .. } => "op_held",
             Action::Wield { .. } => "wield", Action::Unwield { .. } => "unwield",
@@ -185,6 +202,9 @@ impl Action {
             Action::OpLocOnce { op, id, .. } => format!("op{op} loc {id} (once)"),
             Action::OpLoc { op, id, .. } => format!("op{op} loc {id}"),
             Action::UseOnLoc { id, obj, .. } => format!("use {obj} on loc {id}"),
+            Action::PatchOp { op, obj: None, base, x, z, .. } => format!("op{op} patch {base} at {x},{z}"),
+            Action::PatchOp { obj: Some(o), base, x, z, .. } => format!("use {o} on patch {base} at {x},{z}"),
+            Action::InvButton { op, obj, slot, com, .. } => format!("inv button {op} on {com} slot {slot} ({obj})"),
             Action::OpNpc { op, ntype, .. } => format!("op{op} npc {ntype}"),
             Action::OpNpcId { op: 3, nid, .. } => format!("pickpocket npc #{nid}"),
             Action::OpNpcId { op, nid, .. } => format!("event: op{op} npc #{nid}"),
@@ -228,7 +248,7 @@ impl Fail {
     }
     /// the resource loc of a failed loc op (op_loc / op_loc_once / use_on_loc)
     pub fn loc(&self) -> Option<(u16, i32, i32)> {
-        match self.action { Some(Action::OpLoc { id, x, z, .. } | Action::OpLocOnce { id, x, z, .. } | Action::UseOnLoc { id, x, z, .. }) => Some((id, x, z)), _ => None }
+        match self.action { Some(Action::OpLoc { id, x, z, .. } | Action::OpLocOnce { id, x, z, .. } | Action::UseOnLoc { id, x, z, .. } | Action::PatchOp { base: id, x, z, .. }) => Some((id, x, z)), _ => None }
     }
 }
 impl From<String> for Fail { fn from(why: String) -> Self { Fail::new(why, None) } }
@@ -302,6 +322,9 @@ pub struct Exec {
 }
 
 const MOVE_RESEND: Duration = Duration::from_secs(4);
+/// a patch op's fallback resend (Action::PatchOp): this long since the send and since anything changed (position,
+/// inventory, xp: a rake loop adds a weed every 4 ticks), so a live op is never re-clicked
+const PATCH_RESEND: Duration = Duration::from_secs(5);
 /// slack past an action's own timeout before the wrapper calls it wedged
 const DEADLINE_MARGIN_S: u64 = 30;
 /// finished actions without progress before `livelock()` reports
@@ -426,6 +449,7 @@ impl Exec {
     fn deadline(&self, a: &Action) -> Duration {
         let s = match a {
             Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::CastOnNpc { timeout, .. } | Action::UseOnNpc { timeout, .. }
+            | Action::PatchOp { timeout, .. } | Action::InvButton { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::UseOnObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
             | Action::UseOnHeld { timeout, .. } | Action::Fletch { timeout, .. } | Action::MakeAtLoc { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. }
@@ -661,6 +685,42 @@ impl Exec {
                             None => return self.fail(format!("use {obj}: not in inventory")),
                         }
                     }
+                    Status::Running
+                }
+            }
+            Action::PatchOp { op, obj, base, x, z, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) {
+                    let shown = w.loc_changed_shape(*x, *z, 10);
+                    let last: Vec<&str> = w.recent.iter().rev().take(3).map(|(_, m)| m.as_str()).collect();
+                    return self.fail(format!("patch op{op} {obj:?} on {base} at {x},{z} (shown {shown:?}, {} sends, main {:?}, chat {:?}): timed out at {:?} (last msgs {last:?})", self.st.sends, w.main_if, w.chat, w.pos()));
+                }
+                else {
+                    let first = self.st.sends == 0;
+                    let quiet = self.prog_at.is_none_or(|t| t.elapsed() >= PATCH_RESEND);
+                    if first || (since_send >= PATCH_RESEND && quiet && still >= Duration::from_millis(1200)) {
+                        // patch bases are centrepieces (shape 10); the tile's farmland decor (22) is not the patch
+                        let id = w.loc_changed_shape(*x, *z, 10).filter(|id| *id != u16::MAX).unwrap_or(*base);
+                        // a level-up box (a new Farming level) blocks the op: dismiss it first, as UseOnLoc does
+                        if !first && w.chat.is_some() && w.chat != self.st.chat_cleared { out.resume(); out.close_modal(); self.st.chat_cleared = w.chat; }
+                        match obj {
+                            Some(o) => match w.inv.first_slot(*o) {
+                                Some(slot) => out.op_loc_u(id, *x, *z, (*x, *z), *o, slot, run),
+                                None => return self.fail(format!("use {o} on patch {base}: not in inventory")),
+                            },
+                            None => out.op_loc_from(*op, id, *x, *z, (*x, *z), run),
+                        }
+                        self.st.sends += 1;
+                        self.st.last_send = Some(now);
+                    }
+                    Status::Running
+                }
+            }
+            Action::InvButton { op, obj, slot, com, until, timeout } => {
+                if until.eval(w, self.st.msg0) { Status::Done }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("inv button {op} on {com} slot {slot}: timed out")); }
+                else {
+                    if since_send >= Duration::from_secs(3) { out.inv_button(*op, *obj, *slot, *com); self.st.last_send = Some(now); }
                     Status::Running
                 }
             }

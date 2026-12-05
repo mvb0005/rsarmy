@@ -1098,27 +1098,32 @@ def read_interfaces(later):
         bt = c['button'] = b.g1()
         c['clientcode'] = b.g2()
         c['width'], c['height'] = b.g2(), b.g2()
-        b.g1()
+        alpha = b.g1()
+        if alpha:
+            c['alpha'] = alpha
         if b.g1():
-            b.g1()
-        for _ in range(b.g1()):
-            b.g1()
-            b.g2()
-        for _ in range(b.g1()):
-            n = b.g2()
-            b.p += 2 * n
+            c['overlayer'] = b.g1()
+        comps = [(b.g1(), b.g2()) for _ in range(b.g1())]
+        scripts = [[b.g2() for _ in range(b.g2())] for _ in range(b.g1())]
+        if comps:
+            # CS1: script i is true when comparator i (1 =, 2 <, 3 >, 4 !=; ours as in IfType.ts) holds against value i
+            c['comparators'] = comps
+            c['scripts'] = scripts
+        elif scripts:
+            c['scripts'] = scripts
         if t == 0:
-            b.g2()
-            b.g1()
+            c['scroll'] = b.g2()
+            c['hide'] = b.g1()
             c['children'] = []
+            c['childxy'] = []
             for _ in range(b.g2()):
                 c['children'].append(b.g2())
-                b.g2()
-                b.g2()
+                c['childxy'].append((b.g2(), b.g2()))
         if t == 1:
             b.p += 3
         if t == 2:
-            b.p += 6
+            c['draggable'], c['interactable'], c['usable'], c['swappable'] = b.g1(), b.g1(), b.g1(), b.g1()
+            c['marginx'], c['marginy'] = b.g1(), b.g1()
             for _ in range(20):
                 if b.g1() == 1:
                     b.g2()
@@ -1128,16 +1133,16 @@ def read_interfaces(later):
                         graphics.add(g)
             c['iops'] = [b.gjstr() for _ in range(5)]
         if t == 3:
-            b.g1()
+            c['fill'] = b.g1()
         if t in (1, 4):
-            b.p += 3
+            c['center'], c['font'], c['shadowed'] = b.g1(), b.g1(), b.g1()
         if t == 4:
             c['text'] = b.gjstr()
             c['text2'] = b.gjstr()
         if t in (1, 3, 4):
-            b.g4()
+            c['colour'] = b.g4()
         if t in (3, 4):
-            b.p += 12
+            c['activecolour'], c['overcolour'], c['activeovercolour'] = b.g4(), b.g4(), b.g4()
         if t == 5:
             c['graphic'] = b.gjstr()
             c['graphic2'] = b.gjstr()
@@ -2306,6 +2311,10 @@ def box_locs(imp, mx, mz, box, level, apply, to=None, terrain=False):
                         replaced += 1
                         continue
             out.append(line)
+        # a square whose LOC section is the last one (no NPC/OBJ after it): the rows go at the end
+        if sec == '==== LOC ====':
+            out.extend(f'{r["level"]} {r["x"]} {r["z"]}: ' + loc_tail(r['id'], r['shape'], r['angle'])
+                       for r in rows if r['id'] is not None)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(sort_jm2('\n'.join(out)))
         with open(imp.c.meta_path(f'box_{tmx}_{tmz}_from_{mx}_{mz}_{box[0]}_{box[1]}'), 'w') as f:

@@ -50,6 +50,8 @@ pub struct World {
     pub bank: Inv,
     /// worn equipment (wornitems:wear)
     pub worn: Inv,
+    /// every other inventory grid the server transmits, by component (the tool leprechaun's store, task::farming)
+    pub grids: HashMap<u16, Inv>,
     /// the bank has been opened this session (so `bank` holds real counts)
     pub bank_seen: bool,
     /// IF_SETOBJECT: component → obj shown in it (strange box shapes)
@@ -258,10 +260,12 @@ impl World {
             prot::server::UPDATE_INV_FULL => {
                 self.inv.apply_full(body, ids::COM_INVENTORY);
                 self.inv_alias_full(body);
+                if body.len() >= 2 { let com = u16::from_be_bytes([body[0], body[1]]); self.grids.entry(com).or_default().apply_full(body, com); }
             }
             prot::server::UPDATE_INV_PARTIAL => {
                 self.inv.apply_partial(body, ids::COM_INVENTORY);
                 self.inv_alias_partial(body);
+                if body.len() >= 2 { let com = u16::from_be_bytes([body[0], body[1]]); self.grids.entry(com).or_default().apply_partial(body, com); }
             }
             prot::server::MESSAGE_GAME => {
                 let m = b().gjstr();
@@ -339,6 +343,12 @@ impl World {
     /// the loc the server last put on this tile (changed or deleted: u16::MAX), if it changed one since the map loaded
     pub fn loc_changed(&self, x: i32, z: i32) -> Option<u16> {
         self.locs.get(&(x, z)).and_then(|v| v.last()).map(|(_, id)| *id)
+    }
+
+    /// the same for one loc shape only (a tile can hold a wall, a ground decor and a centrepiece: a change to one must
+    /// not read as the other)
+    pub fn loc_changed_shape(&self, x: i32, z: i32, shape: u8) -> Option<u16> {
+        self.locs.get(&(x, z)).and_then(|v| v.iter().rev().find(|(s, _)| *s == shape)).map(|(_, id)| *id)
     }
 
     /// nearest visible ground stack of any of `wanted`: (x, z, obj, count)
