@@ -1,6 +1,49 @@
 # Spectate dashboard (overseer/web): page + world map served here, /spectate/* JSON proxied to world-0.
 # Separate from the engine so `scripts/spectate-web.sh` can ship dashboard changes without restarting the world.
 # Host port 8899 -> NodePort 30899 is in minikube --ports (127.0.0.1 and the Tailscale IP).
+# The site's read-only view of the army (overseer/web/kube.mjs): one poller lists Bots, Factions and Works every 15 s and
+# serves trimmed JSON at /api/{houses,works,bots}. Every object here is named spectate-web (scripts/spectate-web.sh checks).
+# They come before the Deployment: apply goes in file order, and the pod needs its ServiceAccount.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+rules:
+  - apiGroups: [rsarmy.dev]
+    resources: [bots, factions, works]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+subjects: [{kind: ServiceAccount, name: spectate-web, namespace: rsarmy}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: spectate-web}
+---
+# The site's host-pushed files (overseer/web/media.mjs): scene videos, steward records, the chronicle. Its own volume, so
+# video churn never touches the board's database. The hostpath provisioner doesn't enforce the size; media.mjs keeps the
+# newest videos within MEDIA_KEEP_GB (8), under this request.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: spectate-web-media
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 10Gi}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,12 +52,20 @@ metadata:
   labels: {app: spectate-web, app.kubernetes.io/part-of: rsarmy}
 spec:
   replicas: 1
+  # the Muster Board's SQLite file lives on a ReadWriteOnce volume: never two pods at once
+  strategy: {type: Recreate, rollingUpdate: null}
   selector: {matchLabels: {app: spectate-web}}
   template:
     metadata:
       labels: {app: spectate-web}
     spec:
       enableServiceLinks: false
+      # read-only access to the army's CRs (Bots, Factions, Works) for the Houses / Works / Bots pages (kube.mjs)
+      serviceAccountName: spectate-web
+      securityContext: {fsGroup: 1000}
+      volumes:
+        - {name: board, persistentVolumeClaim: {claimName: spectate-web}}
+        - {name: media, persistentVolumeClaim: {claimName: spectate-web-media}}
       containers:
         - name: web
           image: rsarmy/spectate-web:dev
@@ -22,12 +73,42 @@ spec:
           env:
             - {name: PORT, value: "8899"}
             - {name: WORLD_URL, value: "http://world-0.world.rsarmy.svc.cluster.local:8888"}
+            # the Muster Board (overseer/web/board.mjs): its database, and the key that lets the Architect and the poster
+            # write (Secret spectate-web, key board-token, made by hand; without it the board is read-only)
+            - {name: BOARD_DB, value: /data/board.db}
+            - name: BOARD_TOKEN
+              valueFrom: {secretKeyRef: {name: spectate-web, key: board-token, optional: true}}
+            # one key per role (overseer/web/keys.mjs), all optional keys of the same Secret: architect (everything, and
+            # moderation), poster (the board's posters), media (uploads). board-token above stays accepted for everything
+            # until the callers have moved (docs/OVERSEER.md "Keys").
+            - name: ARCHITECT_TOKEN
+              valueFrom: {secretKeyRef: {name: spectate-web, key: architect-token, optional: true}}
+            - name: POSTER_TOKEN
+              valueFrom: {secretKeyRef: {name: spectate-web, key: poster-token, optional: true}}
+            - name: MEDIA_TOKEN
+              valueFrom: {secretKeyRef: {name: spectate-web, key: media-token, optional: true}}
+            - {name: MEDIA_DIR, value: /media}
+            - {name: MEDIA_KEEP_GB, value: "8"}
+          volumeMounts:
+            - {name: board, mountPath: /data}
+            - {name: media, mountPath: /media}
           ports: [{containerPort: 8899, name: http}]
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
           resources:
-            requests: {cpu: 50m, memory: 64Mi}
-            limits: {memory: 192Mi}
+            # history.mjs keeps every bot's history in memory (players.json): 115 MB RSS once every bot was read
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 256Mi}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: spectate-web
+  namespace: rsarmy
+  labels: {app.kubernetes.io/part-of: rsarmy}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
 ---
 apiVersion: v1
 kind: Service

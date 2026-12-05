@@ -1,0 +1,37 @@
+# The ops jobs and the recorder (docs/K8S.md "Ops jobs"): least privilege, namespace rsarmy only, nothing cluster-wide.
+# - bots: read, plus patch (steward.py labels each steward rsarmy.dev/role=steward)
+# - works: read, plus patch on works/status (works.py sync: paid, delivered, stagesPosted)
+# - factions: read
+# - pods: get/list (works.py finds the swarm pods by label); pods/exec only on the three swarm pods, for the Architect's
+#   tally (works.py), `scripts/swarm.sh state|ctl` (steward.py, record.py watch). RBAC can't tell a read `ctl` from a
+#   write: exec is exec. The writes come only from `steward.py --apply`, which the CronJob doesn't pass (yet).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: ops}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: ops}
+rules:
+  - apiGroups: [rsarmy.dev]
+    resources: [bots]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [rsarmy.dev]
+    resources: [works, factions]
+    verbs: [get, list, watch]
+  - apiGroups: [rsarmy.dev]
+    resources: [works/status]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    resourceNames: [swarm-0, swarm-rc-0, swarm-wood-0]
+    verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ops}
+subjects: [{kind: ServiceAccount, name: ops}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ops}

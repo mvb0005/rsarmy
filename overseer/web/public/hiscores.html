@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Hiscores</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+        .tools .btn { display: inline-flex; gap: 5px; align-items: center; }
+        .cols { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); align-items: start; }
+        @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+        .tbl td { white-space: nowrap; }
+        .tbl a { text-decoration: none; font-weight: 600; }
+        .rank { color: var(--faint); width: 36px; }
+        .gains { display: grid; gap: 12px; }
+        .gain { border-top: 3px solid var(--hcol); padding: 10px 12px; }
+        .gain h3 { margin: 0 0 6px; font-size: 13.5px; display: flex; gap: 6px; align-items: center; }
+        .gr { display: grid; grid-template-columns: 92px minmax(0, 1fr) 54px; gap: 3px 8px; align-items: center; font-size: 12.5px; }
+        .gr .n { text-align: right; color: var(--muted); }
+        .best { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 6px; }
+        .best .b { background: var(--surface-2); border-radius: 5px; padding: 5px 8px; font-size: 12.5px; cursor: pointer; }
+        .best .b:hover { outline: 1px solid var(--accent); }
+        .best .b .s { color: var(--muted); font-size: 11.5px; }
+        .best .b a { text-decoration: none; font-weight: 600; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div class="page-head">
+        <h1>Hiscores</h1>
+        <span class="sub">The army's best, skill by skill, from each bot's last read.</span>
+        <span class="right" id="cover"></span>
+    </div>
+    <div class="tools">
+        <select id="skill" aria-label="skill"><option value="">Overall</option></select>
+        <span id="houses"></span>
+        <span class="faint" style="font-size:12px" id="count"></span>
+    </div>
+    <div class="cols">
+        <section class="card pad"><div class="scroll" style="overflow-x:auto"><table class="tbl" id="tbl"></table></div></section>
+        <div style="display:grid;gap:14px">
+            <section class="card pad"><h2 class="kicker">The best in each skill</h2><div class="best" id="best"></div></section>
+            <section><h2 class="kicker">XP gained by skill, last <select id="span" aria-label="window"><option value="24">24 h</option><option value="48">48 h</option><option value="720">30 days</option></select></h2><div class="gains" id="gains"></div></section>
+        </div>
+    </div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, HOUSES } = RS;
+    const params = new URLSearchParams(location.search);
+    let data = null, hist = [], onlyHouse = params.get('house') ?? '';
+    const SKILLS = ['Attack', 'Defence', 'Strength', 'Hitpoints', 'Ranged', 'Prayer', 'Magic', 'Cooking', 'Woodcutting', 'Fletching', 'Fishing', 'Firemaking', 'Crafting', 'Smithing', 'Mining', 'Herblore', 'Agility', 'Thieving', 'Runecraft'];
+    const total = p => Object.values(p.sk).reduce((a, [l]) => a + l, 0);
+    const txp = p => Object.values(p.sk).reduce((a, [, x]) => a + x, 0);
+
+    function render() {
+        if (!data) return;
+        const sel = document.getElementById('skill');
+        const skills = [...new Set([...SKILLS, ...data.players.flatMap(p => Object.keys(p.sk))])].filter(s => data.players.some(p => p.sk[s]));
+        if (sel.options.length === 1) { sel.insertAdjacentHTML('beforeend', skills.map(s => `<option>${esc(s)}</option>`).join('')); sel.value = params.get('skill') ?? ''; }
+        const skill = sel.value;
+        document.getElementById('houses').innerHTML = `<button class="btn ${onlyHouse ? '' : 'on'}" data-h="">every house</button> ` + HOUSES.map(h => `<button class="btn ${onlyHouse === h.id ? 'on' : ''}" data-h="${h.id}">${RS.mark(h.key)} ${esc(h.short)}</button>`).join(' ');
+        const ps = data.players.filter(p => !onlyHouse || p.house === onlyHouse);
+        const key = skill ? p => [p.sk[skill]?.[0] ?? 0, p.sk[skill]?.[1] ?? 0] : p => [total(p), txp(p)];
+        const rows = ps.map(p => ({ p, k: key(p) })).sort((a, b) => b.k[0] - a.k[0] || b.k[1] - a.k[1]).slice(0, 100);
+        document.getElementById('count').textContent = `${ps.length} bots ranked`;
+        document.getElementById('tbl').innerHTML = `<thead><tr><th>#</th><th>name</th><th>house</th><th class="r">${skill ? 'level' : 'total'}</th><th class="r">xp</th><th class="r">combat</th></tr></thead><tbody>${rows.map((r, i) => `<tr>
+            <td class="rank num">${i + 1}</td><td><a href="${RS.botHref(r.p.name)}">${esc(r.p.name)}</a></td>
+            <td>${r.p.house ? `${RS.mark(r.p.house)} ${esc(house(r.p.house)?.short ?? '')}` : '<span class="faint">–</span>'}</td>
+            <td class="r num">${r.k[0]}</td><td class="r num">${kfmt(r.k[1])}</td><td class="r num faint">${r.p.cb ?? ''}</td></tr>`).join('')}</tbody>`;
+        // the best in each skill (of the shown house)
+        document.getElementById('best').innerHTML = skills.map(s => {
+            const top = ps.filter(p => p.sk[s]).sort((a, b) => b.sk[s][1] - a.sk[s][1])[0];
+            return top ? `<div class="b" data-s="${esc(s)}"><div class="s">${esc(s)}</div>${RS.mark(top.house ?? 'chronicle')} <a href="${RS.botHref(top.name)}">${esc(top.name)}</a> <b class="num">${top.sk[s][0]}</b></div>` : '';
+        }).join('');
+        // xp gained by skill per house over the window (history sg, summed); one bar series per titled house card
+        const since = Date.now() - Number(document.getElementById('span').value) * 3600_000;
+        const pts = hist.filter(p => p.t >= since && p.sg);
+        document.getElementById('gains').innerHTML = HOUSES.filter(h => !onlyHouse || h.id === onlyHouse).map(h => {
+            const sum = {};
+            for (const p of pts) for (const [s, v] of Object.entries(p.sg[h.id] ?? {})) sum[s] = (sum[s] ?? 0) + v;
+            const top = Object.entries(sum).sort((a, b) => b[1] - a[1]).slice(0, 6);
+            const max = Math.max(1, ...top.map(x => x[1]));
+            return `<div class="card gain" style="--hcol:var(--h-${h.key})"><h3>${RS.mark(h.key)} ${esc(h.name)}</h3>${top.length ? `<div class="gr">${top.map(([s, v]) => `<span>${esc(s)}</span>
+                <div class="meter"><i style="width:${100 * v / max}%;--fill:var(--hcol)"></i></div><span class="n num">${kfmt(v)}</span>`).join('')}</div>` : '<div class="faint" style="font-size:12px">nothing measured yet: gains are counted as the skill reader re-reads each bot</div>'}</div>`;
+        }).join('');
+    }
+    document.getElementById('houses').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (b) { onlyHouse = b.dataset.h; save(); render(); } });
+    document.getElementById('best').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b && !e.target.closest('a')) { document.getElementById('skill').value = b.dataset.s; save(); render(); } });
+    ['skill', 'span'].forEach(id => document.getElementById(id).addEventListener('input', () => { save(); render(); }));
+    function save() {
+        const p = new URLSearchParams();
+        if (document.getElementById('skill').value) p.set('skill', document.getElementById('skill').value);
+        if (onlyHouse) p.set('house', onlyHouse);
+        history.replaceState(null, '', p.toString() ? `?${p}` : location.pathname);
+    }
+
+    async function load() {
+        const [d, h] = await Promise.all([getJSON('/api/hiscores').catch(() => null), getJSON('/api/history?span=30d&sg=1').catch(() => null)]);
+        if (d) data = d;
+        if (h) hist = h.points;
+        document.getElementById('cover').textContent = d ? `${d.read} bots read · each re-read about every ${Math.round(d.cycleS / 60)} min` : 'the hiscores are unavailable';
+        render();
+    }
+    load();
+    setInterval(() => { if (!document.hidden) load(); }, 120000);
+</script>
+</body>
+</html>

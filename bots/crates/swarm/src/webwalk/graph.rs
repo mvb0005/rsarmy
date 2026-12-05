@@ -3,7 +3,8 @@
 //! danger layer (hostile spawns, planning no-go boxes, the wilderness) and what a bot can use (`Caps`).
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 
 use super::map::{expand, pack, Map};
 use super::pathfinder::Flags;
@@ -238,10 +239,11 @@ pub struct Danger {
 /// For a sturdy bot a box holds only while a spawn inside it weighs BOX_WEIGHT and attacks it.
 /// Karamja (2026-11-26): the two jungle-spider nests on the walks to the nature ruins (danger.json npc 62; 8 of crafter 2's
 /// 10-hp haulers died in them in 40 min): west of the Musa Point path (spawns 2796-2799, 3104-3116) and south of the
-/// Brimhaven dock (2767-2768, 3204-3210), each spawn box ±6.
-pub const AVOID: [(i32, i32, i32, i32); 10] = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327),
+/// Brimhaven dock (2767-2768, 3204-3210), each spawn box ±6. A third nest sits north of the landing approach (spawns
+/// 2844-2853, 3054-3063; fleeing a snake pushed Quartz into it, 2026-11-27): ±6 again, which ends 21 tiles north of the landing.
+pub const AVOID: [(i32, i32, i32, i32); 11] = [(3205, 3348, 3250, 3392), (2990, 3260, 3027, 3297), (3279, 3266, 3318, 3327),
     (3134, 3467, 3160, 3493), (3141, 3498, 3172, 3523), (3224, 3497, 3235, 3506), (3007, 3490, 3043, 3532), (2940, 3520, 3400, 3967),
-    (2790, 3098, 2805, 3122), (2761, 3198, 2774, 3216)];
+    (2790, 3098, 2805, 3122), (2761, 3198, 2774, 3216), (2838, 3048, 2859, 3069)];
 
 impl Danger {
     pub fn load(path: &Path) -> Danger {
@@ -294,7 +296,7 @@ impl Danger {
     pub fn view(&self, c: &Caps) -> Arc<View> {
         let key = self.key(c);
         match key { 1 => return self.fragile.clone(), 0 => return self.none.clone(), _ => {} }
-        if let Some(v) = self.views.lock().unwrap().get(&key) { return v.clone(); }
+        if let Some(v) = self.views.lock().get(&key) { return v.clone(); }
         let mut grid = Grid::new();
         let mut boxes = vec![c.fragile; AVOID.len()];
         for &[sx, sz, r, id] in &self.spawns {
@@ -312,7 +314,7 @@ impl Danger {
             }
         }
         let v = Arc::new(View { empty: grid.is_empty() && !boxes.iter().any(|b| *b), grid, boxes, key });
-        self.views.lock().unwrap().insert(key, v.clone());
+        self.views.lock().insert(key, v.clone());
         v
     }
 }

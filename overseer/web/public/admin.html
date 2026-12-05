@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Site admin</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
+        .kv { font-size: 13px; }
+        .st { display: inline-flex; gap: 4px; align-items: baseline; font-size: 12.5px; }
+        .log { font-size: 13px; }
+        .log .r { display: grid; grid-template-columns: 120px 70px minmax(0, 1fr) auto; gap: 8px; padding: 5px 0; border-top: 1px dashed var(--line); align-items: baseline; }
+        .log .r:first-child { border-top: 0; }
+        @media (max-width: 640px) { .log .r { grid-template-columns: minmax(0, 1fr) auto; } .log .r .w { grid-column: 1 / -1; } }
+        .log a { font-weight: 600; text-decoration: none; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div class="page-head">
+        <h1>Site admin</h1>
+        <span class="sub">The site's health: its feeds, storage, keys and moderation log. Read-only; unhiding needs the board key in this browser.</span>
+        <span class="right" id="age"></span>
+    </div>
+    <div id="msg"></div>
+    <div class="cards" id="cards"><div class="empty">Checking…</div></div>
+    <section class="card pad" style="margin-top:14px"><h2 class="kicker">Moderation log (board and scenes)</h2><div class="log" id="log" class="faint">–</div></section>
+</main>
+<script>
+    const { esc, kfmt, getJSON, ago, age } = RS;
+    let KEY = ''; try { KEY = localStorage.getItem('muster-key') || ''; } catch { }
+    const mb = b => b == null ? '–' : b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} kB`;
+    // a feed's freshness in words and a symbol (never colour alone): fresh within `ok` s, stale within `bad` s
+    function fresh(iso, okS, badS, what = 'pushed') {
+        if (!iso) return `<span class="st bad">✕ never ${what}</span>`;
+        const s = (Date.now() - Date.parse(iso)) / 1000;
+        return s <= okS ? `<span class="st ok">● ${what} ${ago(iso)}</span>` : s <= badS ? `<span class="st warn">▲ ${what} ${ago(iso)}</span>` : `<span class="st bad">✕ ${what} ${ago(iso)}</span>`;
+    }
+    const card = (title, body) => `<section class="card pad"><h2 class="kicker">${title}</h2><div class="kv">${body}</div></section>`;
+
+    function render(a) {
+        const m = a.media ?? {}, h = a.history ?? {}, b = a.board ?? {}, k = a.kube ?? {};
+        const live = m.live ?? {};
+        document.getElementById('cards').innerHTML = [
+            card('The site', `<span>up</span><span>${age(a.uptimeS)} <span class="faint">since ${esc(new Date(a.started).toLocaleString())}</span></span>
+                <span>memory</span><span>${a.rssMB} MB <span class="faint">(limit 256 MB)</span></span><span>world</span><span>${esc(a.world)}</span>
+                <span>web-walk paths</span><span>${a.paths?.ageS == null ? '<span class="st warn">▲ none since start</span>' : `${age(a.paths.ageS)} old`}</span>`),
+            card('Keys', `<span>configured</span><span>${(a.keys?.roles ?? []).map(r => `<span class="pill">${esc(r)}</span>`).join(' ') || '<span class="st bad">✕ none: read-only</span>'}</span>
+                <span>old key uses</span><span>${a.keys?.legacyUses?.n ?? 0}${a.keys?.legacyUses?.last ? ` <span class="faint">last ${ago(a.keys.legacyUses.last)}</span>` : ''}</span>
+                <span>this browser</span><span>${KEY ? 'holds a board key' : '<span class="faint">no key (log in on the board)</span>'}</span>`),
+            card('The army\'s records (kube.mjs)', `<span>last list</span><span>${k.error ? `<span class="st bad">✕ ${esc(k.error)}</span>` : k.ageS == null ? '–' : k.ageS < 60 ? `<span class="st ok">● ${k.ageS}s old</span>` : `<span class="st warn">▲ ${age(k.ageS)} old</span>`}</span>
+                <span>bots / factions / works</span><span class="num">${k.bots ?? '–'} / ${k.factions ?? '–'} / ${k.works ?? '–'}</span>`),
+            card('History (history.mjs)', `<span>last sample</span><span>${fresh(h.lastSample, 120, 600, 'taken')}</span>
+                <span>points</span><span class="num">${h.points?.p5 ?? 0} five-minute · ${h.points?.p60 ?? 0} hourly · ${h.points?.pday ?? 0} daily</span>
+                <span>events</span><span class="num">${h.events ?? 0}</span><span>players tracked</span><span class="num">${h.players ?? 0}</span><span>skills read</span><span class="num">${h.skillsRead ?? 0} bots</span>
+                <span>file</span><span>${mb(h.fileBytes)}${h.savedAt ? ` <span class="faint">saved ${ago(h.savedAt)}</span>` : ''}</span>`),
+            card('Pushed feeds (what the jobs send, wherever they run)', `<span>recorder: live scene</span><span>${fresh(live.scenes, 120, 3600)}</span>
+                <span>works sync: delivery log</span><span>${fresh(live.deliveries, 1500, 7200)}</span>
+                <span>chronicle</span><span>${m.chronicle ? `${m.chronicle.chapters} chapters, ${fresh(m.chronicle.at, 7 * 86400, 30 * 86400, 'changed')}` : '<span class="st bad">✕ never pushed</span>'}</span>
+                ${Object.entries(m.stewards ?? {}).map(([hh, t]) => `<span>steward ${RS.mark(hh)} ${esc(RS.house(hh)?.short ?? hh)}</span><span>${fresh(t, 1500, 7200)}</span>`).join('')}`),
+            card('Scenes storage', `<span>videos</span><span class="num">${m.videos ?? 0}${m.hidden ? ` <span class="faint">(${m.hidden} hidden)</span>` : ''}</span>
+                <span>used</span><span>${mb(m.usedBytes)} of ${m.keepGB ?? '?'} GB kept <div class="meter" style="margin-top:4px"><i style="width:${Math.min(100, 100 * (m.usedBytes ?? 0) / ((m.keepGB ?? 1) * 1024 ** 3))}%"></i></div></span>
+                <span>newest</span><span>${m.newest ? `<a href="/scenes#${encodeURIComponent(m.newest.name)}">${esc(m.newest.name)}</a> <span class="faint">${ago(m.newest.at)}</span>` : '–'}</span>`),
+            card('The Muster Board', `<span>version</span><span class="num">${b.version ?? '–'}</span><span>threads / posts</span><span class="num">${b.threads ?? '–'} / ${b.posts ?? '–'}</span>
+                <span>hidden</span><span class="num">${b.hiddenThreads ?? 0} threads · ${b.hiddenPosts ?? 0} posts</span><span>members</span><span class="num">${b.members ?? '–'}</span>
+                <span>database</span><span>${mb(b.dbBytes)}</span>`)
+        ].join('');
+    }
+
+    async function renderLog() {
+        const [bl, ml] = await Promise.all([getJSON('/board/api/modlog').catch(() => []), getJSON('/media/api/modlog').catch(() => [])]);
+        // the latest state per item decides whether "unhide" is offered
+        const rows = [...bl.map(r => ({ ...r, src: 'board' })), ...ml.map(r => ({ ...r, src: 'scene' }))].sort((a, b) => b.at.localeCompare(a.at));
+        const lastOf = new Map();
+        for (const r of rows) { const id = r.src === 'board' ? `b:${r.thread}:${r.post ?? ''}` : `v:${r.video}`; if (!lastOf.has(id)) lastOf.set(id, r); }
+        document.getElementById('log').innerHTML = rows.length ? rows.slice(0, 200).map(r => {
+            const id = r.src === 'board' ? `b:${r.thread}:${r.post ?? ''}` : `v:${r.video}`;
+            const what = r.src === 'board' ? `<a href="/board#t-${esc(r.thread)}">${esc(r.title || r.thread)}</a>${r.post != null ? ` · post #${r.post} by ${esc(r.author ?? '?')}` : ' (the thread)'}` : `scene <a href="/scenes#${encodeURIComponent(r.video)}">${esc(r.video)}</a>`;
+            const undo = KEY && lastOf.get(id) === r && r.action === 'hide' ? `<button class="btn" data-id="${esc(id)}" type="button">unhide</button>` : '';
+            return `<div class="r"><span class="faint">${esc(new Date(r.at).toLocaleString())}</span><span>${r.action === 'hide' ? '▼ hide' : '▲ unhide'}</span>
+                <span class="w">${what}${r.reason ? ` <span class="faint">“${esc(r.reason)}”</span>` : ''} <span class="faint">(${esc(r.role ?? '?')} key)</span></span>${undo}</div>`;
+        }).join('') : '<span class="faint">Nothing has been hidden.</span>';
+    }
+    document.getElementById('log').addEventListener('click', async e => {
+        const b = e.target.closest('[data-id]');
+        if (!b) return;
+        const [kind, a, post] = b.dataset.id.split(':');
+        const [url, body] = kind === 'b' ? ['/board/api/hide', { thread: a, ...(post !== '' ? { post: Number(post) } : {}), hidden: false }] : ['/media/api/hide', { video: a, hidden: false }];
+        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + KEY }, body: JSON.stringify(body) });
+        if (!r.ok) alert('Not taken: ' + ((await r.json().catch(() => ({}))).error ?? r.status));
+        renderLog();
+    });
+
+    async function load() {
+        try {
+            const a = await getJSON('/api/admin');
+            render(a);
+            document.getElementById('msg').innerHTML = '';
+            document.getElementById('age').textContent = `checked ${new Date().toLocaleTimeString()}`;
+        } catch (e) { document.getElementById('msg').innerHTML = `<div class="banner bad">${esc(e.message)}</div>`; }
+        renderLog();
+    }
+    load();
+    setInterval(() => { if (!document.hidden) load(); }, 30000);
+</script>
+</body>
+</html>

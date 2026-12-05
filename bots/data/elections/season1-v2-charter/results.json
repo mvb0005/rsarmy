@@ -1,0 +1,50 @@
+{
+ "poll": "season1-v2-charter",
+ "at": "2026-11-27T07:48:19+00:00",
+ "ballots": 490,
+ "by_house": {
+  "falador-charter": 239,
+  "greenwardens": 105,
+  "iron-oath": 22,
+  "ninth-altar": 124
+ },
+ "factions": [
+  {
+   "faction": "falador-charter",
+   "winner": "blast-furnace",
+   "totals": {
+    "blast-furnace": 1874,
+    "construction": 1131,
+    "clan-chat": 1270
+   },
+   "fives": {
+    "blast-furnace": 148,
+    "construction": 8,
+    "clan-chat": 28
+   },
+   "avg_by_house": {
+    "falador-charter": {
+     "blast-furnace": 4.26,
+     "construction": 2.09,
+     "clan-chat": 3.3
+    },
+    "greenwardens": {
+     "blast-furnace": 2.3,
+     "construction": 3.68,
+     "clan-chat": 1.46
+    },
+    "iron-oath": {
+     "blast-furnace": 3.86,
+     "construction": 1.32,
+     "clan-chat": 2.5
+    },
+    "ninth-altar": {
+     "blast-furnace": 4.27,
+     "construction": 1.75,
+     "clan-chat": 2.21
+    }
+   },
+   "own_house_pick": "blast-furnace"
+  }
+ ]
+}

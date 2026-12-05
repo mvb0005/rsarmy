@@ -506,27 +506,27 @@ pub fn status(w: &World) -> Vec<(&'static str, String)> {
 }
 
 /// shop npc → when an exec Shop last failed "out of stock" (Bob's 5 bronze pickaxes against 20 training Steels)
-static SHOP_OUT: std::sync::LazyLock<std::sync::Mutex<HashMap<u16, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+static SHOP_OUT: std::sync::LazyLock<parking_lot::Mutex<HashMap<u16, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
 const SHOP_OUT_FOR: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 /// note an executor failure "shop at npc N: out of stock"
 pub fn note_failure(why: &str) {
     if let Some(n) = why.strip_prefix("shop at npc ").and_then(|r| r.strip_suffix(": out of stock")).and_then(|n| n.parse::<u16>().ok()) {
-        SHOP_OUT.lock().unwrap().insert(n, std::time::Instant::now());
+        SHOP_OUT.lock().insert(n, std::time::Instant::now());
     }
 }
 /// this shop ran out within SHOP_OUT_FOR (restocks are slow: skip it meanwhile)
-pub fn shop_out(npc: u16) -> bool { SHOP_OUT.lock().unwrap().get(&npc).is_some_and(|t| t.elapsed() < SHOP_OUT_FOR) }
+pub fn shop_out(npc: u16) -> bool { SHOP_OUT.lock().get(&npc).is_some_and(|t| t.elapsed() < SHOP_OUT_FOR) }
 /// A shop restocks one of each item every INV_STOCKRATE ticks (100 ticks = 60 s, engine World.ts, aligned to the world
 /// tick): one sold out within this long is waited out at the counter, not re-bought into the repeat guard. Wydin keeps 1
 /// chocolate bar; with Tia Turner buying it first, Mira Tanner tried 6 times in seconds and gave Plague City up (2026-11-20)
 pub const RESTOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(62);
 /// this shop ran out within RESTOCK_WAIT: wait for the restock
-pub fn restocking(npc: u16) -> bool { SHOP_OUT.lock().unwrap().get(&npc).is_some_and(|t| t.elapsed() < RESTOCK_WAIT) }
+pub fn restocking(npc: u16) -> bool { SHOP_OUT.lock().get(&npc).is_some_and(|t| t.elapsed() < RESTOCK_WAIT) }
 
 /// tests that read or write SHOP_OUT (Bob's stock) hold this: marking Bob empty raced squire's
 /// steel_trains_toward_the_quest, which then saw "Cooking" instead of the pickaxe buy (1 run in 5)
 #[cfg(test)]
-pub(crate) static SHOP_OUT_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static SHOP_OUT_TEST: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 #[cfg(test)]
 mod room_tests {
@@ -553,9 +553,9 @@ mod shop_out_tests {
     /// an empty Bob: training skips Mining for Cooking (no pickaxe to buy), and the bars wait for the Mining
     #[test]
     fn empty_pickaxe_shop_moves_training_on() {
-        let _g = super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = super::SHOP_OUT_TEST.lock();
         struct Restock;
-        impl Drop for Restock { fn drop(&mut self) { super::SHOP_OUT.lock().unwrap().remove(&519); } }
+        impl Drop for Restock { fn drop(&mut self) { super::SHOP_OUT.lock().remove(&519); } }
         let _r = Restock;
         use crate::world::World;
         let mut w = World::default();
@@ -875,6 +875,11 @@ pub fn plan(run: &mut Run, w: &World, rt: &HashMap<String, Route>) -> Plan {
     }
     if !extra.is_empty() && !pocket {
         let booth = bank::nearest(w);
+        // junk is no reason to cross White Wolf Mountain: the exec guard refuses a fragile bot's walk, the plan repeats, and Wyn Steel
+        // stood at Burthorpe 77 min (the troll quest, 2026-12-01). Carry it until the quest's own steps take us across.
+        if bank_across_mountain(w, booth) {
+            return act(run, w, rt, &q.title, d);
+        }
         let Some(mut v) = to_booth(run, w, rt, booth) else {
             return Plan::Stuck(format!("{}: no way to bank extra quest junk", q.title));
         };
@@ -1569,15 +1574,16 @@ pub fn loc_stages(loc: u16) -> Vec<u16> {
 /// content, his dialogue only says "I still need more"). A process restart loses it: collecting falls back to 25.
 pub mod carry {
     use std::collections::HashMap;
-    use std::sync::{LazyLock, Mutex};
+    use std::sync::LazyLock;
+    use parking_lot::Mutex;
     use crate::world::World;
     static C: LazyLock<Mutex<HashMap<String, u32>>> = LazyLock::new(Default::default);
     pub fn save(name: &str, w: &World) {
-        let mut c = C.lock().unwrap();
+        let mut c = C.lock();
         if c.get(name).copied().unwrap_or(0) != w.traiborn_given { c.insert(name.to_string(), w.traiborn_given); }
     }
     pub fn restore(name: &str, w: &mut World) {
-        if let Some(n) = C.lock().unwrap().get(name).copied() { w.traiborn_given = n; }
+        if let Some(n) = C.lock().get(name).copied() { w.traiborn_given = n; }
     }
 }
 
@@ -1743,6 +1749,7 @@ pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     if waterfall::in_pocket(w) || prince::in_cell(w) || elena::in_pocket(w) || ball::in_property(w) || priestperil::in_pocket(w) || biohazard::in_pocket(w) { return None; }
     let x = room_for_withdraw(w, obj)?;
     let booth = bank::nearest(w);
+    if bank_across_mountain(w, booth) { return None; }
     let (px, pz, pl) = w.pos()?;
     let goal = crate::webwalk::graph().and_then(|g| g.loc_goal(booth.0, 0, booth.1, booth.2).map(|goal| (g, goal)));
     let mut v = match goal {
@@ -1754,8 +1761,16 @@ pub fn room_trip(w: &World, obj: u16) -> Option<Vec<Action>> {
     Some(v)
 }
 
+/// A fragile bot (the exec guard's `routes::guarded`) whose straight line to `booth` enters White Wolf Mountain: the walk would be refused.
+pub fn bank_across_mountain(w: &World, booth: bank::Booth) -> bool {
+    crate::routes::guarded(w) && w.pos().is_some_and(|p| crate::routes::segment_enters_mountain((p.0, p.1), (booth.1, booth.2)))
+}
+
 /// To a bank booth: Draynor as before (east of its booth, within 3); any other booth by its loc reach.
 pub fn to_booth(run: &Run, w: &World, rt: &HashMap<String, Route>, booth: bank::Booth) -> Option<Vec<Action>> {
+    // no way: a fragile bot at Burthorpe is refused the walk to Falador's bank every think (exec guard), the planner re-plans it, and
+    // the bot stands there (Wyn Steel, Fletching training's knife withdraw, 69 refusals in 2 min after the junk-trip fix, 2026-12-01)
+    if !run.teleport && bank_across_mountain(w, booth) { return None; }
     if booth == crate::ids::LOC_BANK_BOOTH_DRAYNOR { return go(run, w, rt, (0, booth.1 + 1, booth.2), 3); }
     go_loc(run, w, rt, booth.0, (0, booth.1, booth.2), 3)
 }
@@ -2083,7 +2098,7 @@ mod tests {
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "in stock: shop");
         note_failure("shop at npc 557: out of stock");
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Wait), "just sold out: wait for the restock");
-        SHOP_OUT.lock().unwrap().insert(557, std::time::Instant::now() - RESTOCK_WAIT);
+        SHOP_OUT.lock().insert(557, std::time::Instant::now() - RESTOCK_WAIT);
         assert!(matches!(plan(&mut run, &w, &HashMap::new()), Plan::Act(v) if matches!(v.last(), Some(Action::Shop { .. }))), "restocked: shop again");
     }
 
@@ -2113,6 +2128,21 @@ mod tests {
         let mut t = None;
         for h in 0..6 { assert!(!super::food_stall(&mut t, Some(&d), |_| h), "progress resets"); }
     }
+
+    #[test]
+    fn no_bank_trip_across_the_mountain_for_a_fragile_bot() {
+        // Wyn Steel at Burthorpe, Falador's west booth: the walk's first leg enters White Wolf Mountain (2026-12-01)
+        let falador: bank::Booth = (crate::ids::LOC_BANK_BOOTH_DRAYNOR.0, 2946, 3367);
+        let mut w = World::default();
+        w.inv.slots = vec![None; 28];
+        w.me.pos = Some((2856, 3525, 0));
+        assert!(bank_across_mountain(&w, falador), "Burthorpe to Falador crosses it");
+        assert!(to_booth(&Run::new(&FAKE), &w, &HashMap::new(), falador).is_none());
+        assert!(room_trip(&w, 1).is_none() || w.free_slots() > 0);
+        w.me.pos = Some((2946, 3380, 0));
+        assert!(!bank_across_mountain(&w, falador), "at Falador it doesn't");
+    }
+    static FAKE: Quest = Quest { id: "cook", step: |_, _| Do::Wait { done: Done::Chat, timeout: 5 } };
 
     #[test]
     fn buy_without_the_price_gets_coins_first() {

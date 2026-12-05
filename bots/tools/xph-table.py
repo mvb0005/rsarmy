@@ -52,7 +52,8 @@ A = dict(
     BURY_T=2.0,         # ticks per bone buried (bury_bone.rs2 p_delay(0)=1, plus the click)                          ASSUMED
     BONES_H=60,         # bones a fleet combatant drops per hour (a kill a minute: combat-model.py kill 30-60 s)       ASSUMED
     BREW_T=2.0,         # ticks per herblore mix (no delay in herblore.rs2: one click per mix)                       ASSUMED
-    RC_CYCLE=8.2,       # ticks per 28-essence craft when trade-fed (MEASURED: docs/BODY.md / CURRICULUM crafter cycle)
+    RC_CYCLE=7.0,       # ticks per trade-fed craft: land + craft in one tick, then p_delay(3), request, accept, confirm (army::IDEAL_CYCLE; MEASURED 2026-12-01)
+    RC_LOAD=27,         # essence per load: the rune stack takes the 28th slot (every RATE line says 27)                content
     FIRE_T=4.0,         # ticks per tinderbox attempt (firemaking.rs2 %action_delay + 4)                              content
     ATK_T=4.0,          # melee/ranged attack speed in ticks                                                           ASSUMED (scimitar / shortbow)
     HIT_P=0.8,          # chance to hit a weak-defence monster                                                         ASSUMED (combat-model.py CAL 0.8)
@@ -389,11 +390,11 @@ def build_runecraft():
     for r in dbrows('runecraft_table'):
         nm = (one(r, 'name') or '').strip(); lvl = int(one(r, 'level')); xp = float(one(r, 'experience')) / 10.0; mem = one(r, 'members') == '1'
         if nm == 'Death': continue         # enter_coord == altar_coord: not reachable in this content (Mourning's End is not in 274)
-        rate = lambda L, xp=xp: TICKS_H / A['RC_CYCLE'] * A['INV'] * xp
+        rate = lambda L, xp=xp: TICKS_H / A['RC_CYCLE'] * A['RC_LOAD'] * xp
         fl = 'run' if nm == 'Body' else 'no'      # essence is supplied, but talismans/altars are only built for body (RC army)
         add('runecraft', f'Craft {nm} runes (trade-fed crafter)', lvl, f'{nm} altar', f'{nm} talisman, Rune Mysteries' + ('; members' if mem else ''), rate, fl,
-            f'essence supply: {TICKS_H/A["RC_CYCLE"]*A["INV"]:.0f} ess/h (~10 essence miners per crafter)', 'content+measured',
-            supply=lambda L: f'{TICKS_H/A["RC_CYCLE"]*A["INV"]:.0f} essence/h',
+            f'essence supply: {TICKS_H/A["RC_CYCLE"]*A["RC_LOAD"]:.0f} ess/h (~10 essence miners per crafter)', 'content+measured',
+            supply=lambda L: f'{TICKS_H/A["RC_CYCLE"]*A["RC_LOAD"]:.0f} essence/h',
             note='RC army (Runelord crafts body)' if fl == 'run' else 'no input: talisman supply / altar route not built')
 
 # ---- magic ------------------------------------------------------------------------------------------------------

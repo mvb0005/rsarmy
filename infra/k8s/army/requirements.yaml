@@ -1,0 +1,118 @@
+# Season 1 requirements: who owns each toll row and each feature build, and what blocks it. Hand-edited by the Architect's
+# keeper (Claude) or the orchestrator; read by bots/tools/requirements.py (docs/factions/REQUIREMENTS.md, the site's
+# live/requirements.json). NOT a Kubernetes object: never `kubectl apply` this file.
+#
+# A feature unlocks when its toll is paid AND its build has shipped and been approved (docs/factions/RELEASE.md).
+# Each row: owner (an agent or a tool, with its scope), blocker (what stops it, if anything), next (overrides the computed
+# next step). A row with neither owner nor blocker prints as UNOWNED. Leave owner empty rather than guess.
+#
+# tolls: key "<work>/<house>/<item>", one per aspect in infra/k8s/army/works.yaml.
+# The default owner of a row the stewards can pay from stock is the steward planner (bots/tools/steward.py, the CronJob
+# `steward`); it is listed only where a row needs more than that.
+tolls:
+  castle-wars/falador-charter/steel_bar:
+    owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "the toll pile (charter-smithing, tollpile.rs): furnace Smiths hand bars over a 300 ferry floor to the Quartermaster at qm_in, and the steward has the Quartermaster deliver direct (PILE_JOBS); ~8k from the furnace banks plus Zed Cooper's set-aside. Needs the swarm deploy; watch TOLLPILE"
+  slayer/falador-charter/steel_bar:
+    owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "the toll pile (charter-smithing, tollpile.rs): furnace Smiths hand bars over a 300 ferry floor to the Quartermaster at qm_in, and the steward has the Quartermaster deliver direct (PILE_JOBS); ~8k from the furnace banks plus Zed Cooper's set-aside. Needs the swarm deploy; watch TOLLPILE"
+  blast-furnace/falador-charter/steel_bar:
+    owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "the toll pile (charter-smithing, tollpile.rs): furnace Smiths hand bars over a 300 ferry floor to the Quartermaster at qm_in, and the steward has the Quartermaster deliver direct (PILE_JOBS); ~8k from the furnace banks plus Zed Cooper's set-aside. Needs the swarm deploy; watch TOLLPILE"
+  blast-furnace/falador-charter/mithril_ore:
+    owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "charter-smithing: ore demand reads the stock over the reserve and weighs owed ore 3x, the Quartermaster delivers its ore direct; ~1,060 more to mine. The Wilderness mithril sites (pirates' hideout, hobgoblin mine) are NOT merged yet (gen-fleet-sites.py PEN_ZONES is there, the sites json lacks them: regenerate in an env that reproduces main)"
+  blast-furnace/falador-charter/runite_bar:
+    owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "needs 1 runite ore (Mining 85: the Varrock east training site, minetrain.rs, ETA ~70 h for Bram Miller) and a Smithing 85 smelt: only Zed Cooper (an anvil Smith), a user decision on a one-off furnace trip (STEWARDS.md 'Charter mining')"
+  blast-furnace/iron-oath/big_bones:
+    owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
+    next: "payable from stock (Bo Chandl 11,856): the ops image must carry steward.py's loot rule (the live run counts 3,342), and Tuff (HP 10, 0 coins) can't reach the Ardougne meeting; proposed Oath steward Ora Steel (505 banked, delivers from her own bank at once)"
+  farming/greenwardens/maple_logs:
+    owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
+    next: "deploy swarm-wood: the trees_maple crew (6, control fleet.crews) cuts and banks at Seers' (wood.rs); a holder of 500+ delivers direct (steward DIRECT_ITEMS). Watch WOOD lines and status.bank maple_logs"
+  farming/greenwardens/magic_logs:
+    owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
+    next: "deploy swarm-wood: the trees_magic crew (2) banks each load at Seers'; a holder of any delivers direct (a keystone is worth a trip at 1)"
+  farming/greenwardens/magic_longbow:
+    owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
+    next: "Fletching 83 -> 85 for the Bowyer (Rhea Hewer, ~497k xp) by the fletching funnel (wood.rs funnel_step, steward.py fletch_moves): noted log hand-overs to its bank at Seers', where it fletches a pack at a time nonstop (magic shortbows 83.3 xp first, then maples 58.3); then it fletches one reserved magic log, strings it with a bowstring spun on the yew trip, banks it and delivers direct"
+  slayer/iron-oath/dragon_bones:
+    owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
+    next: "the dragons pen (hunts.rs, branch oath-hunts): 3 Steels at Prayer 37+ flick Protect from Magic at the Wilderness-37 green dragons; 3 kills = 3 bones, loot to the hobgoblins' runner, banked at Edgeville; deploy the swarm image"
+  abyss-essence-pouches/ninth-altar/firerune:
+    owner: "W1 rune line (Opus agent, branch rune-line): generic N-altar crafter line (audit F14) + talisman supply"
+    next: "no fire talisman exists (saves 2026-11-28): the wizards pen (farm.rs, 2 Steels, bearded dark wizards 2/128) drops it and steward.py talisman_moves hands it over; then control altars {<account>: fire}. Quartz (RC 77, 3 a essence, 56k essence banked) ~7 h solo; a trainee from 14 ~13 h"
+  abyss-essence-pouches/ninth-altar/earthrune:
+    owner: "W1 rune line (Opus agent, branch rune-line): generic N-altar crafter line (audit F14) + talisman supply"
+    next: "ready now: 172 earth talismans in the Steels' banks (Ula 46, Sol 35); set control altars {<account>: earth} and steward.py hands one over. A trainee (air 1 -> 9, ~200 essence) ~4 h solo; Quartz (3 a essence) ~2 h"
+  abyss-essence-pouches/ninth-altar/waterrune:
+    owner: "W1 rune line (Opus agent, branch rune-line): generic N-altar crafter line (audit F14) + talisman supply"
+    next: "no water talisman exists: the wizards pen drops it (2/128); then control altars {<account>: water}, bank Draynor. Quartz (5 a essence) ~5 h; a trainee from 5 ~8 h"
+  abyss-essence-pouches/falador-charter/mithril_bar:
+    owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "the toll pile takes the furnace Smiths' mithril over 40 each; 735 held against 500 kept + 390 owed, so the ore reserve leaves 155 ore for the smelters (steward BAR_ORE); delivered once the pile holds 390"
+  abyss-essence-pouches/ninth-altar/law_talisman:
+    owner: "W5 quester agent (branch quest-troll): finish Troll Stronghold, hand a law talisman to an Altar account"
+    next: "a Steel completes Troll Stronghold (open on 2) and hands the talisman to an Altar account; architect.rs ITEMS needs law_talisman (1458, no note)"
+  abyss-essence-pouches/ninth-altar/cosmic_talisman:
+    owner: "W6 altar keystones (Opus agent, branch altar-keystones): Magic 56 + water orb; big-net caskets for the cosmic talisman"
+    next: "big-net fishing for caskets (8/128 a cosmic talisman), handed to an Altar account; architect.rs ITEMS needs cosmic_talisman (1454, note 1455)"
+  castle-wars/falador-charter/runite_ore:
+    owner: "W3 charter smithing (Opus agent, branch charter-smithing): toll pile, Wilderness mithril, Mining 85, runite ore and bar"
+    next: "Mining 85 training (the pin sends the best Digger to train_iron_varrock_east, min 77), then the runite_wilderness site (3060,3884, cap 1) banks each ore to the Quartermaster, who delivers the first direct"
+  castle-wars/greenwardens/yew_longbow:
+    owner: "W2 wood & bows (Opus agent, branch wood-bows): yew/maple/magic tiers with banking, bowstrings, fletching line"
+    next: "the Bowyer (Rhea Hewer: Crafting 10 done) spins flax at the Falador wheel (east side: forceapproach), strings one of the 700 banked unstrung yew longbows, banks it; it delivers direct"
+  castle-wars/ninth-altar/water_orb:
+    owner: "W6 altar keystones (Opus agent, branch altar-keystones): Magic 56 + water orb; big-net caskets for the cosmic talisman"
+    next: "Magic 1 -> 56 on the Altar's own runes, an unpowered orb (Crafting 46 or a trade), Charge Water Orb at the obelisk; architect.rs ITEMS needs water_orb (571, note 572)"
+  castle-wars/iron-oath/rune_scimitar:
+    owner: "W4 oath hunts (Opus agent, branch oath-hunts): green dragons, fire giants, big-bones hand-off to Tuff"
+    next: "the fire giants pen (hunts.rs, branch oath-hunts): 3 Steels at Prayer 43 flick Protect from Melee in the deep Wilderness dungeon; 1/128 a kill (not 3/128), ~128 kills, a few hours; loot to the hobgoblins' runner; deploy the swarm image"
+
+# builds: one per feature. branches: the sub-repo branches the feature lives on (server/<repo>, worktrees wt/<repo>-<branch>);
+# testworld: the tw-<name> Deployment (scripts/testworld.sh); spec: the research spec; exit: its exit criterion, in short.
+builds:
+  blast-furnace:
+    owner: "feature owner (Opus agent, 2026-11-28): content to the exit criterion on its test world; bot automation after"
+    title: The Blast Furnace (under Falador)
+    work: blast-furnace
+    spec: docs/factions/features/blast-furnace.md
+    branches: {content: blast-furnace}
+    testworld: blast-furnace
+    exit: "one 8-bot furnace team runs 300 ticks from existing jobs; mean tick <= 139.3 ms, p99 <= 256; >= 1,000 steel bars at 1 coal each; beats the same bots as Falador furnace Smiths"
+  farming:
+    owner: "feature owner (Opus agent, 2026-11-28): content to the exit criterion on its test world; bot automation after"
+    title: Farming
+    work: farming
+    spec: docs/factions/features/farming.md
+    branches: {content: farming, engine: farming}
+    depends: [stats-18-19]
+    testworld: farming
+    exit: "on tw-farming a scripted test of every patch action passes; personal crops per account and across a restart; a Warden bot does 10 unattended farm runs; Farming in the skill tab, total level and hiscores"
+  slayer:
+    owner: "feature owner (Opus agent, 2026-11-28): content to the exit criterion on its test world; bot automation after"
+    title: Slayer
+    work: slayer
+    spec: docs/factions/features/slayer.md
+    branches: {content: slayer, engine: slayer}
+    depends: [stats-18-19]
+    testworld: slayer
+    exit: "all 20 Steels run Slayer >= 1 h on world-0, each completes a Vannaka task (SLAYER lines, Slayer xp in saves); ticks.sh 300 within noise of the 2026-11-26 baseline"
+  abyss-essence-pouches:
+    owner: "feature owner (Opus agent, 2026-11-28): content to the exit criterion on its test world; bot automation after"
+    title: The Abyss and essence pouches
+    work: abyss-essence-pouches
+    spec: docs/factions/features/abyss-pouches.md
+    branches: {content: abyss, engine: abyss}
+    testworld: abyss-pouches
+    exit: "on tw-abyss-pouches a scripted test (miniquest, pouches, obstacles, rifts, the Mage's shop) passes; a bot runs the miniquest then 20 unattended Abyss laps for each of 3 rune types"
+  castle-wars:
+    owner: "feature owner (Opus agent, 2026-11-28): content to the exit criterion on its test world; bot automation after"
+    title: Castle Wars
+    work: castle-wars
+    spec: docs/factions/features/castle-wars.md
+    branches: {content: castle-wars}
+    testworld: castle-wars
+    exit: "benchmark ladder 10v10 -> 20v20 -> 30v30, one 20-min game each; cap = largest step with mean <= ~154 ms and p99 < 600 ms; one full game at the cap with a capture and tickets paid"

@@ -21,7 +21,8 @@
 //!   Brimhaven ↔ Ardougne put the west (Ardougne, Yanille) behind a boat instead of White Wolf Mountain.
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::exec::{Action, Cond};
@@ -76,7 +77,7 @@ static DEATHS: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
 /// to the Wizards' Tower when stuck). Returns the HELP event line at most once per 5 min per bot (the caller logs it).
 pub fn help(name: &str, pos: Option<(i32, i32, u8)>, why: &str) -> Option<String> {
     static LAST: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
-    let mut g = LAST.lock().unwrap();
+    let mut g = LAST.lock();
     let m = g.get_or_insert_with(HashMap::new);
     if m.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(300)) { return None; }
     m.insert(name.into(), Instant::now());
@@ -84,9 +85,9 @@ pub fn help(name: &str, pos: Option<(i32, i32, u8)>, why: &str) -> Option<String
 }
 
 /// deaths in the last hour (webwalk's avoid layer: tiles near `DEATHS_BLOCK` of them are no-go)
-pub fn recent_deaths() -> Vec<(i32, i32)> { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() }
+pub fn recent_deaths() -> Vec<(i32, i32)> { let mut d = DEATHS.lock(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() }
 
-pub fn death_at(x: i32, z: i32) { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.push((x, z, Instant::now())); }
+pub fn death_at(x: i32, z: i32) { let mut d = DEATHS.lock(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.push((x, z, Instant::now())); }
 
 /// danger spawns bucketed by 32×32 for the risk sampler: (x, z, reach)
 fn danger() -> &'static HashMap<(i32, i32), Vec<(i32, i32, i32)>> {
@@ -131,11 +132,84 @@ pub fn safe_hold(p: (i32, i32), margin: i32) -> Option<(i32, i32)> {
     None
 }
 
+/// how far (walking steps) an escape searches for a clear tile
+pub const ESCAPE_STEPS: u32 = 40;
+
+/// Where a bot standing in a hostile spawn's reach steps out to: the nearest tile BY WALKING (the server's collision, doors
+/// as the map has them) outside every spawn's reach plus `margin`, within `max_steps`. None: `p` is clear already.
+/// Some(None): no clear tile within reach of a walk (hold; a Travel there would be refused too).
+/// The straight-line nearest (safe_hold) can be across a cliff: Ivo Hewer and Hal Fisher at 2848,3528 on White Wolf
+/// Mountain were sent to 2848,3531, three tiles north and a 291-tile walk away, and web walking refused that "escape" as
+/// exposed (391 > 330), 742 relogs (2026-11-28). The bot walks out by the server's own path (a plain click): an escape is
+/// never refused for the danger it starts in. Without map data: safe_hold's straight-line answer.
+pub fn escape_tile(p: (i32, i32), margin: i32, max_steps: u32) -> Option<Option<(i32, i32)>> {
+    if spawns_near(p, margin) == 0 { return None; }
+    let Some(g) = crate::webwalk::graph() else { return Some(safe_hold(p, margin)) };
+    Some(escape_on(&g.map, p, margin, max_steps))
+}
+
+/// escape_tile's search on a collision map (BFS over the server's walking rule: the first clear tile reached is the nearest)
+pub fn escape_on<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, p: (i32, i32), margin: i32, max_steps: u32) -> Option<(i32, i32)> {
+    const DIRS: [(i32, i32); 8] = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)];
+    let mut seen: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::from([p]);
+    let mut q = std::collections::VecDeque::from([(p, 0u32)]);
+    while let Some(((x, z), d)) = q.pop_front() {
+        // a tile the exec's mountain guard would refuse a click to is no way out (the click is never sent)
+        if (x, z) != p && spawns_near((x, z), margin) == 0 && !crate::routes::segment_enters_mountain(p, (x, z)) && roomy(m, (x, z), 0) { return Some((x, z)); }
+        if d >= max_steps { continue; }
+        for (dx, dz) in DIRS {
+            let t = (x + dx, z + dz);
+            if seen.contains(&t) || !crate::webwalk::pathfinder::can_travel(m, 0, x, z, dx, dz, 0) { continue; }
+            seen.insert(t);
+            q.push_back((t, d + 1));
+        }
+    }
+    None
+}
+
+/// a clear tile big enough to leave by: its clear area (walking, never through reach) holds ESCAPE_ROOM tiles. The nearest
+/// clear tile from 2848,3528 (2837,3531, 16 steps) is a pocket walled by the band: every trip out of it, even to the tree
+/// 6 tiles off, was exposed 483 > 330, the same trap one step over. Its clear area is 58 tiles; the strip the bots came in by
+/// (2872,3524, rendered safe from 2875,3497) is 379, the open ground east of the band thousands (measured 2026-11-28).
+const ESCAPE_ROOM: usize = 300;
+fn roomy<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, t: (i32, i32), margin: i32) -> bool { clear_area(m, t, margin, ESCAPE_ROOM) >= ESCAPE_ROOM }
+/// the clear tiles reachable from `t` without entering reach (+margin), counted up to `cap`
+fn clear_area<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, t: (i32, i32), margin: i32, cap: usize) -> usize {
+    const DIRS: [(i32, i32); 8] = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)];
+    let mut seen: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::from([t]);
+    let mut q = std::collections::VecDeque::from([t]);
+    while let Some((x, z)) = q.pop_front() {
+        if seen.len() >= cap { return seen.len(); }
+        for (dx, dz) in DIRS {
+            let n = (x + dx, z + dz);
+            if seen.contains(&n) || spawns_near(n, margin) > 0 || !crate::webwalk::pathfinder::can_travel(m, 0, x, z, dx, dz, 0) { continue; }
+            seen.insert(n);
+            q.push_back(n);
+        }
+    }
+    seen.len()
+}
+
+/// Would a click toward `to` (the server's path: a loc target, or a tile) walk a bot from a clear `from` into a hostile spawn's
+/// reach? false when `from` is in reach already (it's leaving, or the whole site is in reach) or without map data.
+/// The trees north of White Wolf Mountain are calm, but the server walks a bot from 2872,3524 to them along the reach-22 band
+/// (2848,3528), where Ivo Hewer and Hal Fisher stuck (2026-11-28).
+pub fn walk_exposed(from: (i32, i32), to: crate::webwalk::pathfinder::Target) -> bool {
+    if spawns_near(from, 0) > 0 { return false; }
+    let Some(g) = crate::webwalk::graph() else { return false };
+    walk_exposed_on(&g.map, from, to)
+}
+pub fn walk_exposed_on<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, from: (i32, i32), to: crate::webwalk::pathfinder::Target) -> bool {
+    thread_local! { static PF: std::cell::RefCell<crate::webwalk::pathfinder::PathFinder> = std::cell::RefCell::new(crate::webwalk::pathfinder::PathFinder::new()); }
+    let wps = PF.with(|pf| pf.borrow_mut().find_path(m, 0, from, to, true, 25));
+    crate::webwalk::pathfinder::walk_tiles(from, &wps).into_iter().any(|t| spawns_near(t, 0) > 0)
+}
+
 static FAILS: Mutex<Option<HashMap<String, Vec<Instant>>>> = Mutex::new(None);
 
 /// Record a leg timeout on `route` (exec.rs failure "<route>: leg N to x,z timed out").
 pub fn route_failed(route: &str) {
-    let mut g = FAILS.lock().unwrap();
+    let mut g = FAILS.lock();
     let v = g.get_or_insert_with(HashMap::new).entry(route.to_string()).or_default();
     v.retain(|t| t.elapsed() < BLOCK_FOR);
     v.push(Instant::now());
@@ -145,7 +219,7 @@ pub fn route_failed(route: &str) {
 pub fn failed_route(why: &str) -> Option<&str> { why.split_once(": leg ").map(|(r, _)| r) }
 
 fn blocked() -> std::collections::HashSet<String> {
-    let mut g = FAILS.lock().unwrap();
+    let mut g = FAILS.lock();
     let m = g.get_or_insert_with(HashMap::new);
     m.retain(|_, v| { v.retain(|t| t.elapsed() < BLOCK_FOR); !v.is_empty() });
     m.iter().filter(|(_, v)| v.len() >= BLOCK_FAILS).map(|(k, _)| k.clone()).collect()
@@ -163,7 +237,7 @@ static GRAPH: Mutex<Option<(usize, Arc<Graph>)>> = Mutex::new(None);
 
 fn graph(rt: &HashMap<String, Route>) -> Arc<Graph> {
     let key = rt as *const _ as usize ^ rt.len();
-    let mut g = GRAPH.lock().unwrap();
+    let mut g = GRAPH.lock();
     if let Some((k, gr)) = g.as_ref() { if *k == key { return gr.clone(); } }
     let mut edges = vec![];
     for (name, r) in rt {
@@ -205,7 +279,7 @@ fn graph(rt: &HashMap<String, Route>) -> Arc<Graph> {
 pub fn route_safe(rt: &HashMap<String, Route>, name: &str) -> bool {
     let g = graph(rt);
     let bad = blocked();
-    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
+    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
     let deadly = |e: &Edge| deaths.len() >= DEATHS_BLOCK && e.samples.iter().any(|q| deaths.iter().filter(|d| cheb(*q, **d) <= DEATH_R).count() >= DEATHS_BLOCK);
     g.edges.iter().find(|e| e.name == name).is_none_or(|e| e.risk <= MAX_RISK && !bad.contains(&e.name) && !deadly(e))
 }
@@ -222,7 +296,7 @@ pub fn plan_trip(rt: &HashMap<String, Route>, w: &World, dest: (i32, i32), arriv
     if cheb(me, dest) <= FINAL { return Some(Trip { actions: vec![Action::WalkNear(dest.0, dest.1, arrive.min(2))], cost: cheb(me, dest), risk: 0 }); }
     let g = graph(rt);
     let bad = blocked();
-    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock().unwrap(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
+    let deaths: Vec<(i32, i32)> = { let mut d = DEATHS.lock(); d.retain(|e| e.2.elapsed() < DEATH_FOR); d.iter().map(|e| (e.0, e.1)).collect() };
     let deadly = |e: &Edge| deaths.len() >= DEATHS_BLOCK && e.samples.iter().any(|q| deaths.iter().filter(|d| cheb(*q, **d) <= DEATH_R).count() >= DEATHS_BLOCK);
     // both legs' fares from the mainland east (every trip west takes two boats: 30-59 coins would strand a bot on
     // Karamja); past Port Sarim (Karamja, Ardougne) one fare is the next boat (Jo Miller held at Brimhaven with 41)
@@ -281,6 +355,48 @@ mod tests {
         let t = super::safe_hold((2916, 3335), 1).expect("2916,3335 is in reach");
         assert_eq!(super::spawns_near(t, 1), 0, "{t:?}");
         assert!((t.0 - 2916).abs().max((t.1 - 3335).abs()) <= 12, "{t:?}");
+    }
+
+
+    /// audit F12 (Ivo Hewer and Hal Fisher, 2026-11-28): from 2848,3528 the straight-line nearest clear tile (2848,3531) is a
+    /// 291-tile walk; the escape is the nearest clear tile by walking, a short plain walk away, and never into the mountain box
+    #[test]
+    fn escape_walks_out_of_the_white_wolf_band() {
+        let Some(g) = crate::webwalk::graph() else { eprintln!("SKIPPED: no webwalk collision.bin"); return };
+        let p = (2848, 3528);
+        assert_eq!(super::safe_hold(p, 1), Some((2848, 3531)), "the old answer: across the cliff");
+        let t = super::escape_tile(p, 1, super::ESCAPE_STEPS).expect("in reach").expect("a way out within 40 steps");
+        assert_eq!(super::spawns_near(t, 1), 0, "{t:?}");
+        assert!(!crate::routes::segment_enters_mountain(p, t), "{t:?}: the exec guard would refuse the click");
+        // the server's own path there is short (a plain click, no web walking)
+        let wps = crate::webwalk::pathfinder::PathFinder::new().move_click(&g.map, 0, p, t);
+        let tiles = crate::webwalk::pathfinder::walk_tiles(p, &wps);
+        assert_eq!(tiles.last(), Some(&t), "the server walks all the way: {wps:?}");
+        assert!(tiles.len() <= 40, "{} tiles to {t:?}", tiles.len());
+        println!("escape {p:?} → {t:?}: {} tiles", tiles.len());
+        // and no new trap: a fragile woodcutter there (hp 10) gets a trip to a bank under the risk cap (2837,3531, the nearest
+        // clear tile, was a pocket: every trip out exposed 483)
+        assert_ne!(t, (2837, 3531));
+        let caps = crate::webwalk::graph::Caps { fragile: true, hp: 10, combat: 3, ..Default::default() };
+        let r = crate::webwalk::render::Search::new(g).render(g, (0, t.0, t.1), &crate::webwalk::render::Goal::near(0, 2947, 3367, 3), &caps, &Default::default());
+        assert!(r.is_ok(), "from {t:?}: {:?}", r.err());
+        assert_eq!(super::escape_tile((2950, 3300), 1, 40), None, "clear: stay");
+    }
+
+    /// the hop that put them there: from a clear tile by the mountain's north trees, a click on a calm tree north of the band
+    /// walks the reach-22 band (2848,3528); one beside us does not
+    #[test]
+    fn a_calm_tree_behind_the_band_is_an_exposed_walk() {
+        use crate::webwalk::pathfinder::Target;
+        let Some(g) = crate::webwalk::graph() else { eprintln!("SKIPPED: no webwalk collision.bin"); return };
+        let from = (2872, 3524);
+        assert_eq!(super::spawns_near(from, 0), 0);
+        let exposed: Vec<(i32, i32)> = [(2860, 3533), (2852, 3531), (2849, 3534), (2866, 3540), (2871, 3535)].into_iter()
+            .filter(|&(x, z)| super::walk_exposed_on(&g.map, from, Target::tile(x, z))).collect();
+        println!("exposed from {from:?}: {exposed:?}");
+        assert!(!exposed.is_empty(), "some tree north of the band is reached through it");
+        assert!(!super::walk_exposed_on(&g.map, from, Target::tile(2871, 3525)), "the tree beside us");
+        assert!(!super::walk_exposed((2848, 3528), Target::tile(2871, 3525)), "a bot inside the reach is leaving: never exposed");
     }
 
     use super::*;

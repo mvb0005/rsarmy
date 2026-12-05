@@ -57,6 +57,10 @@ spec:
                 position: {type: array, items: {type: integer}}
                 fails: {type: integer}
                 lastError: {type: string}
+                bank:
+                  type: object
+                  description: "toll items held (works.yaml item name -> bank + pack, notes and unnoted summed) at the last open bank; the steward planner's stock"
+                  additionalProperties: {type: integer}
                 lastIncident:
                   type: object
                   properties:

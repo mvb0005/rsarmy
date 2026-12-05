@@ -42,11 +42,18 @@ TUI = ROOT / ".tui"
 # (class, severity, regex on the message after the "Name: " prefix); first match wins. Severity: 5 = lost items, a
 # death or a bot that can't recover; 3 = a bot stuck in a loop; 1 = slow; 0.1 = benign noise.
 CLASSES = [
+    # the pod-level login alarm (swarm::login_watch): every bot of the pod waits on a dead login path. Never quiet-
+    # suppressed (the 2026-11-28 outage began right after a start: 504 bots, 13 min, no alarm; audit F9)
+    ("login-down",     5,   r"^LOGIN DOWN: "),
     ("freeze",         5,   r"FREEZE:"),
     ("supply-lost",    5,   r"SUPPLY LOST"),
     ("death",          5,   r"^DIED near|^\"?Oh dear you are dead"),  # anchored: STUCK reports quote "Oh dear…" in their msgs
     ("recover-help",   5,   r"RECOVER HELP"),
+    ("panic",          4,   r"PANIC \(.*\); restarting the bot"),   # rcarmy's spawn_bot supervisor; before any class its text may hit
     ("relog-loop",     4,   r"session ended: too many failures"),
+    # the login path (gated_connect's 30 s cap; the server closing the socket): per bot quiet-suppressed after a
+    # reload, but a pod-wide wave of them is never (main: LOGIN_WAVE_BOTS)
+    ("login-timeout",  2,   r"login timed out after \d+ s|read login response: .*(unexpected end of file|early eof)"),
     ("wedged",         4,   r"FAIL wedged"),
     ("quest-stuck",    3,   r"QUEST \S+ STUCK"),
     # a Slayer Steel holding a task it can neither work nor hand to Turael, or one Turael refused (slayer.rs: none by
@@ -59,7 +66,9 @@ CLASSES = [
     ("desk-fail",      2,   r"closed without the load|timed out \(\d+ s\)"),
     ("path-unsafe",    2,   r"no safe path"),
     ("path",           2,   r"webwalk: no path|webwalk: leg|leg \d+ to .* timed out"),
-    ("bank",           2,   r"bank: |the bank has no"),
+    # the failure, not the plan: "QUEST <id> bank: [ops]", "FOOD from own bank: …", "FOOD bank: N notes in" and
+    # "LOOT RUNNER bank: depositing" are info lines (Mae Steel's Death Plateau plan scored 6,063 bank hits, audit F11)
+    ("bank",           2,   r"FAIL bank: |the bank has no"),
     ("shop",           1,   r"shop at npc"),
     ("dialogue",       2,   r"dialogue (timed out|options did not match)"),
     ("flee-short",     0.1, r"flee ended short"),
@@ -87,6 +96,15 @@ STALL_DEFAULT = 900
 CLASS_RE = [(k, s, re.compile(p)) for k, s, p in CLASSES]
 SEV = {k: s for k, s, _ in CLASSES}
 NAME = re.compile(r"^((?:TRAVEL |RATE )?[A-Z][\w']*(?: [A-Z][\w']*)?): ")
+# a pod's own lines (no bot): NAME would read "LOGIN DOWN" as a bot's name
+POD_LINE = re.compile(r"^LOGIN (DOWN|UP)\b")
+POD = "(pod)"
+def who_body(msg, bot=None):
+    """(who, the message after its "Name: " prefix): a pod line is the pod's; TRAVEL/RATE lines are the bot's."""
+    if POD_LINE.match(msg): return POD, msg
+    m = NAME.match(msg)
+    if m: return m.group(1).replace("TRAVEL ", "").replace("RATE ", ""), msg[m.end():]
+    return bot, msg
 DESK = re.compile(r"desk (\S+): (?:trade with )?([A-Z][\w']*(?: [A-Z][\w']*)?)")
 
 def klass(msg):
@@ -154,6 +172,8 @@ def last_reload(db, now, before=None):
     return r[-1] if r else (None, None)
 
 QUIET_S = 180
+# login timeouts from this many distinct bots inside one quiet period are an outage, not reload noise
+LOGIN_WAVE_BOTS = 5
 def ago(now, t): return f"{(now - t) / 60:.0f} min ago"
 
 DIED = re.compile(r"^(?P<who>[A-Z][\w']*(?: [A-Z][\w']*)?): DIED near (?:Some\(\((?P<x>-?\d+), (?P<z>-?\d+), \d+\)\)|None) \((?P<rest>.*)\)$")
@@ -285,12 +305,25 @@ def main():
 
     groups = collections.defaultdict(lambda: {"n": 0, "bots": set(), "newest": (0, "", "")})
     travels = collections.defaultdict(list)
+    def add(t, who, k, place, body, msg):
+        job, site = jobs.get(who, ("pod" if who == POD else "?", ""))
+        if a.job and job.lower() != a.job.lower(): return
+        if a.bot and a.bot.lower() not in who.lower(): return
+        if a.cls and k != a.cls: return
+        qm = re.search(r"QUEST (\S+) STUCK", body)
+        if qm: place = "quest " + qm.group(1)
+        if not place: place = site
+        detail = norm(re.sub(r"^.*?FAIL ", "", body))
+        if k == "quest-stuck": detail = norm(body.split("Why:", 1)[-1].strip())
+        g = groups[(job, k, place, detail)]
+        g["n"] += 1; g["bots"].add(who)
+        if t >= g["newest"][0]: g["newest"] = (t, who, msg)
+    # login timeouts inside a quiet period, held back per quiet period: a few bots are reload noise, a pod-wide wave is
+    # an outage and is reported (the 2026-11-28 outage began inside one: audit F9)
+    held = collections.defaultdict(list)
     for t, bot, msg in db.execute("SELECT t, bot, msg FROM events WHERE t BETWEEN ? AND ?", (t0, t1)):
-        body = msg
-        m = NAME.match(msg)
-        who = bot
-        if m: who = m.group(1).replace("TRAVEL ", "").replace("RATE ", ""); body = msg[m.end():]
-        tm = TRAVEL_RE.match(body) if m and msg.startswith("TRAVEL ") else None
+        who, body = who_body(msg, bot)
+        tm = TRAVEL_RE.match(body) if msg.startswith("TRAVEL ") and NAME.match(msg) else None
         if tm and who not in paused:
             sx, sz, gx, gz = map(int, tm.groups())
             travels[who].append((t, (sx, sz), (gx, gz), msg))
@@ -303,19 +336,13 @@ def main():
         if who in paused: continue
         # a hot reload resets the desks' partners mid-trade: their windows sit until a watchdog closes them (fish desk,
         # 10 bots in one burst, 2026-11-19), so those count as reload noise like the relogs
+        if k == "login-timeout" and in_quiet(t):
+            held[max(q for q in quiet if 0 <= t - q < QUIET_S)].append((t, who, k, place, body, msg)); continue
         if k in ("relog-loop", "login", "wait", "wedged", "trade-watchdog", "ui-stuck", "desk-fail") and in_quiet(t): continue
-        job, site = jobs.get(who, ("?", ""))
-        if a.job and job.lower() != a.job.lower(): continue
-        if a.bot and a.bot.lower() not in who.lower(): continue
-        if a.cls and k != a.cls: continue
-        qm = re.search(r"QUEST (\S+) STUCK", body)
-        if qm: place = "quest " + qm.group(1)
-        if not place: place = site
-        detail = norm(re.sub(r"^.*?FAIL ", "", body))
-        if k == "quest-stuck": detail = norm(body.split("Why:", 1)[-1].strip())
-        g = groups[(job, k, place, detail)]
-        g["n"] += 1; g["bots"].add(who)
-        if t >= g["newest"][0]: g["newest"] = (t, who, msg)
+        add(t, who, k, place, body, msg)
+    for rows in held.values():
+        if len({r[1] for r in rows}) >= LOGIN_WAVE_BOTS:
+            for r in rows: add(*r)
 
     # ping-pong: from each bot's TRAVEL trips (a no-progress bot that matches is reported as this, below)
     pp = {}

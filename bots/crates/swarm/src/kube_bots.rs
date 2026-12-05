@@ -5,7 +5,8 @@
 //! **Safety:** the client is built for context `rsarmy` explicitly (or from the in-cluster config inside a pod). It
 //! never uses the kubeconfig's current context: that's the user's MTG cluster (`minikube`).
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -37,23 +38,30 @@ pub struct BotSpec {
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
+/// Every field serializes, a None as an explicit null: the writer sends the whole status as a JSON merge patch, and a
+/// merge patch removes only the keys it names with null. With `skip_serializing_if` a cleared task, lastError or
+/// lastIncident stayed on the apiserver for good (audit 2026-11-28 F8).
 #[serde(rename_all = "camelCase")]
 pub struct BotStatus {
-    #[serde(skip_serializing_if = "Option::is_none")] pub owner: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub sha: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub phase: Option<String>,
+    pub owner: Option<String>,
+    pub sha: Option<String>,
+    pub phase: Option<String>,
     /// the job it is actually running (the fleet re-jobs bots by itself; spec.job is what a person last asked for)
-    #[serde(skip_serializing_if = "Option::is_none")] pub job: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub task: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub state: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub since: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub updated: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub idle_seconds: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub hp: Option<Vec<u8>>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub position: Option<Vec<i32>>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub fails: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub last_error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")] pub last_incident: Option<Incident>,
+    pub job: Option<String>,
+    pub task: Option<String>,
+    pub state: Option<String>,
+    pub since: Option<String>,
+    pub updated: Option<String>,
+    pub idle_seconds: Option<u64>,
+    pub hp: Option<Vec<u8>>,
+    pub position: Option<Vec<i32>>,
+    pub fails: Option<u64>,
+    pub last_error: Option<String>,
+    pub last_incident: Option<Incident>,
+    /// toll items held (works.yaml items by name → bank + pack, notes and unnoted summed) as of the bot's last open bank
+    /// (toll::bank_view): the steward planner's stock (bots/tools/steward.py). Left out of the patch until a bank was seen,
+    /// so a restart doesn't null the last known counts.
+    pub bank: Option<std::collections::BTreeMap<String, u64>>,
 }
 #[derive(Deserialize, Serialize, Clone, Debug, Default, JsonSchema, PartialEq)]
 pub struct Incident { pub class: String, pub at: String, pub detail: String }
@@ -132,19 +140,52 @@ pub fn summary(l: &crate::army::Live, job: Job, paused: bool, incident: Option<&
         since: (l.since > 0).then(|| rfc3339(l.since)),
         updated: None, idle_seconds: None, hp: None, position: None, fails: None, last_error: None,
         last_incident: incident.cloned(),
+        bank: l.bank.as_ref().map(|b| b.iter().map(|(k, n)| (k.clone(), *n as u64)).collect()),
     }
 }
+/// a bank count as the write key sees it: 2 significant figures, so a gatherer's every deposit is no new write (no patch churn;
+/// the exact counts ride along with the next write)
+pub fn coarse(n: u64) -> u64 { let mut m = 1; while n / m >= 100 { m *= 10; } n / m * m }
+fn bank_key(s: &BotStatus) -> Vec<(String, u64)> { s.bank.iter().flatten().map(|(k, n)| (k.clone(), coarse(*n))).collect() }
 
 /// The bits of a summary that, when they change, justify a write (not the ever-changing numbers).
-fn key(s: &BotStatus) -> (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) {
-    (s.phase.clone(), s.task.clone(), s.last_incident.as_ref().map(|i| i.class.clone()), s.owner.clone(), s.job.clone())
+type Key = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Vec<(String, u64)>);
+fn key(s: &BotStatus) -> Key {
+    (s.phase.clone(), s.task.clone(), s.last_incident.as_ref().map(|i| i.class.clone()), s.owner.clone(), s.job.clone(), bank_key(s))
+}
+/// the status merge patch: every field (a None clears it), except a bank never seen, which keeps the stored one
+pub fn status_patch(st: &BotStatus) -> serde_json::Value {
+    let mut patch = serde_json::json!({ "status": st });
+    if st.bank.is_none() { if let Some(o) = patch["status"].as_object_mut() { o.remove("bank"); } }
+    // a MERGE patch keeps every key it does not name: an item that fell to zero (so left the view) stayed in the stored bank for ever, and the
+    // steward planned from stock that was gone (Tuff's 300 big bones, Ada Slate's 405 earth runes, Gwen Miller's dragon bone: 73 empty errands,
+    // 2026-12-02). Every item the view can show and this one lacks is nulled, which deletes it.
+    if let Some(b) = &st.bank {
+        let mut m: serde_json::Map<String, serde_json::Value> = crate::architect::ITEMS.iter().map(|(n, _, _)| *n).chain(crate::toll::VIEW_EXTRA.iter().map(|(n, _, _)| *n))
+            .map(|n| (n.to_string(), serde_json::Value::Null)).collect();
+        for (k, n) in b { m.insert(k.clone(), (*n).into()); }
+        patch["status"]["bank"] = serde_json::Value::Object(m);
+    }
+    patch
 }
 
-/// incidents per bot from the spectate feed's last triage run (.tui/triage.json, written each minute)
+/// a triage run older than this is not current: its incidents are dropped (and the bots' lastIncident clears)
+pub const INCIDENT_MAX_AGE_S: u64 = 1800;
+
+/// incidents per bot from this pod's last triage run (.tui/triage.json, written each minute by the pod's feed sidecar)
 fn incidents(path: &str) -> HashMap<String, Incident> {
     let Ok(t) = std::fs::read_to_string(path) else { return HashMap::new() };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else { return HashMap::new() };
-    let at = rfc3339(v["t"].as_u64().unwrap_or(0));
+    incidents_from(&t, crate::army::epoch())
+}
+
+/// The incidents of one triage.json, as of `now`. A run with no time, older than INCIDENT_MAX_AGE_S or from the
+/// future is stale: none (swarm-rc and swarm-wood had no feed and showed 2026-11-20's incidents as current for a week,
+/// audit 2026-11-28 F8).
+fn incidents_from(text: &str, now: u64) -> HashMap<String, Incident> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return HashMap::new() };
+    let t = v["t"].as_u64().unwrap_or(0);
+    if t == 0 || now.saturating_sub(t) > INCIDENT_MAX_AGE_S || t > now + 300 { return HashMap::new(); }
+    let at = rfc3339(t);
     let mut out = HashMap::new();
     for c in v["clusters"].as_array().into_iter().flatten() {
         for b in c["bots"].as_array().into_iter().flatten().filter_map(|b| b.as_str()) {
@@ -169,17 +210,17 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
             }
         };
         let api = api(&c);
-        let mut written: HashMap<String, (Instant, (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>))> = HashMap::new();
+        let mut written: HashMap<String, (Instant, Key)> = HashMap::new();
         let mut last_list = Instant::now() - Duration::from_secs(60);
         let mut names: HashMap<String, String> = HashMap::new(); // account → Bot name
         loop {
             if last_list.elapsed() >= Duration::from_secs(10) {
                 last_list = Instant::now();
                 // every group's Bots: ours drive paused/job/status; the others' accounts are foreign (never logged in here)
-                let all = ["rc", "fleet", "steels", "supply", "wood"].map(String::from).to_vec();
+                let all = ["rc", "fleet", "steels", "supply", "wood", "architect"].map(String::from).to_vec();
                 match list(&c, &all).await {
                     Ok(every) => {
-                        let mut s = sh.lock().unwrap();
+                        let mut s = sh.lock();
                         let first = s.kube.is_none();
                         let k = s.kube.get_or_insert_with(|| KubeView { groups: groups.clone(), ..Default::default() });
                         k.group_of = every.iter().map(|(a, b)| (a.clone(), b.spec.group.clone())).collect();
@@ -196,6 +237,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                         let label = |b: &Bot, l: &str| b.metadata.labels.as_ref().and_then(|m| m.get(l)).cloned();
                         k.shunned.retain(|a| bots.get(a).is_some_and(|b| label(b, oath::LABEL_FACTION).as_deref() == Some(oath::FACTION)
                             || label(b, oath::LABEL_OATH).is_some()));
+                        k.faction = bots.iter().filter_map(|(a, b)| label(b, oath::LABEL_FACTION).map(|f| (a.clone(), f))).collect();
                         k.unbanked = bots.iter().filter(|(a, b)| !k.shunned.contains(*a) && label(b, oath::LABEL_FACTION).as_deref() == Some(oath::FACTION))
                             .map(|(a, _)| a.clone()).collect();
                         k.sworn = bots.iter().filter(|(a, b)| !k.shunned.contains(*a) && label(b, oath::LABEL_OATH).as_deref() == Some(oath::FACTION))
@@ -214,13 +256,13 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                 }
             }
             // shuns (oath.rs): the labels dropped on the Bot, the reason kept in an annotation
-            let shun: Vec<(String, String)> = { let mut s = sh.lock().unwrap(); s.kube.as_mut().map(|k| std::mem::take(&mut k.shun)).unwrap_or_default() };
+            let shun: Vec<(String, String)> = { let mut s = sh.lock(); s.kube.as_mut().map(|k| std::mem::take(&mut k.shun)).unwrap_or_default() };
             for (acct, why) in shun {
                 let Some(name) = names.get(&acct) else { continue };
                 let p = oath::shun_patch(&why, &rfc3339(crate::army::epoch()));
                 if let Err(e) = api.patch(name, &PatchParams::default(), &Patch::Merge(&p)).await {
                     eprintln!("[rcarmy] kube: shun {name}: {e}");
-                    let mut s = sh.lock().unwrap();
+                    let mut s = sh.lock();
                     s.event(format!("{acct}: kube: shun patch failed ({e}); retrying"));
                     if let Some(k) = s.kube.as_mut() { k.shun.push((acct, why)); }
                     break;
@@ -229,7 +271,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
             // status: the changed ones first, throttled
             let inc = incidents(&triage_path);
             let todo: Vec<(String, BotStatus)> = {
-                let s = sh.lock().unwrap();
+                let s = sh.lock();
                 s.roster.iter().filter(|m| !m.retired && names.contains_key(&m.name)).filter_map(|m| {
                     let l = s.live.get(&m.name)?;
                     let paused = s.paused.contains(&m.name);
@@ -241,7 +283,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
             };
             for (acct, mut st) in todo {
                 let Some(name) = names.get(&acct) else { continue };
-                let l = { let s = sh.lock().unwrap(); s.live.get(&acct).cloned() };
+                let l = { let s = sh.lock(); s.live.get(&acct).cloned() };
                 if let Some(l) = l {
                     let now = crate::army::epoch();
                     st.updated = Some(rfc3339(now));
@@ -252,7 +294,7 @@ pub fn spawn(sh: Arc<Mutex<Shared>>, groups: Vec<String>, owner: String, triage_
                     st.last_error = (!l.last_error.is_empty()).then(|| l.last_error.chars().take(160).collect());
                 }
                 let k = key(&st);
-                let patch = serde_json::json!({ "status": st });
+                let patch = status_patch(&st);
                 match api.patch_status(name, &PatchParams::default(), &Patch::Merge(&patch)).await {
                     Ok(_) => { written.insert(acct, (Instant::now(), k)); }
                     Err(e) => { eprintln!("[rcarmy] kube: status {name}: {e}"); break; }
@@ -278,6 +320,8 @@ pub struct KubeView {
     pub group_of: HashMap<String, String>,
     /// accounts whose Bot is in another group: logged out and never logged in here (one owner per account)
     pub foreign: HashSet<String>,
+    /// every Bot's house in our groups (label rsarmy.dev/faction), by account: works.py credits a giver's goods to it
+    pub faction: HashMap<String, String>,
     /// the Unbanked (label rsarmy.dev/faction=unbanked), Oathbreaker included (oath.rs)
     pub unbanked: HashSet<String>,
     /// sworn to the Unbanked's oath (label rsarmy.dev/oath=unbanked): they never bank or note
@@ -328,6 +372,50 @@ mod tests {
         let name = flint.metadata.name.clone().unwrap();
         let p = serde_json::json!({ "status": { "updated": rfc3339(crate::army::epoch()) } });
         api(&c).patch_status(&name, &PatchParams::default(), &Patch::Merge(&p)).await.expect("status patch");
+    }
+
+    /// Bot status `bank` (the steward planner's stock): left out until a bank was seen, coarse in the write key
+    #[test]
+    fn bank_in_status_without_churn() {
+        let st = BotStatus { phase: Some("Busy".into()), ..Default::default() };
+        assert!(status_patch(&st)["status"].as_object().unwrap().get("bank").is_none(), "never seen: the stored bank stays");
+        assert!(status_patch(&st)["status"]["task"].is_null(), "the other fields still clear");
+        let mut l = crate::army::Live::default();
+        l.bank = Some([("steel_bar".to_string(), 12_345u32)].into_iter().collect());
+        let a = summary(&l, Job::Smith, false, None, "swarm-0");
+        assert_eq!(status_patch(&a)["status"]["bank"]["steel_bar"], 12_345);
+        assert!(status_patch(&a)["status"]["bank"]["big_bones"].is_null() && status_patch(&a)["status"]["bank"].as_object().unwrap().contains_key("big_bones"), "a vanished item is nulled: the merge patch deletes it");
+        assert_eq!((coarse(12_345), coarse(99), coarse(1_049)), (12_000, 99, 1_000));
+        l.bank = Some([("steel_bar".to_string(), 12_399u32)].into_iter().collect());
+        assert_eq!(key(&a), key(&summary(&l, Job::Smith, false, None, "swarm-0")), "a deposit of 54 bars: no new write");
+        l.bank = Some([("steel_bar".to_string(), 13_000u32)].into_iter().collect());
+        assert_ne!(key(&a), key(&summary(&l, Job::Smith, false, None, "swarm-0")));
+    }
+
+    #[test]
+    fn a_cleared_field_is_sent_as_null() {
+        // a merge patch removes only the keys it names with null: a cleared task / incident / error must be named
+        let st = BotStatus { phase: Some("Busy".into()), ..Default::default() };
+        let p = serde_json::json!({ "status": st });
+        for k in ["task", "lastError", "lastIncident", "since", "position"] {
+            assert!(p["status"].as_object().unwrap().get(k).is_some_and(|v| v.is_null()), "{k} must be an explicit null: {p}");
+        }
+        assert_eq!(p["status"]["phase"], "Busy");
+        // the apiserver's copy (nulls removed) still reads back
+        let back: BotStatus = serde_json::from_value(serde_json::json!({ "phase": "Idle" })).unwrap();
+        assert_eq!(back.phase.as_deref(), Some("Idle"));
+        assert!(back.last_incident.is_none());
+    }
+
+    #[test]
+    fn stale_triage_is_not_current() {
+        let feed = |t: u64| format!(r#"{{"t": {t}, "clusters": [{{"rank": 1, "class": "path", "job": "Miner", "place": "x", "detail": "d", "bots": ["Ann"]}}]}}"#);
+        let now = 1_800_000_000;
+        assert_eq!(incidents_from(&feed(now - 60), now).get("Ann").map(|i| i.class.as_str()), Some("path"));
+        assert!(incidents_from(&feed(now - INCIDENT_MAX_AGE_S - 1), now).is_empty(), "older than 30 min");
+        assert!(incidents_from(&feed(0), now).is_empty(), "no time");
+        assert!(incidents_from(r#"{"down": "ARMY DOWN"}"#, now).is_empty(), "the feed's down payload");
+        assert!(incidents_from("not json", now).is_empty());
     }
 
     #[test]

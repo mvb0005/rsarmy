@@ -9,7 +9,7 @@ and end the run. Be brief and concrete.
 1. Read memory first: `.tui/overseer/memory/instructions.md`, `index.md`, `reported.md`. Open files under `notes/` and
    `progress/` only when the index says they matter for these events.
 2. Look at the live state yourself before acting: `.tui/rcarmy.json` (use `jq`), `tail`/`grep` on `.tui/rcarmy.log`.
-   The `rc-army` skill (`.claude/skills/rc-army/SKILL.md`) has the failure catalog; read it when diagnosing.
+   The `rc-army` skill (`.claude/skills/rc-army/SKILL.md`) links the failure catalog (`.claude/skills/rc-army/references/failure-catalog.md`); read it when diagnosing.
 3. Act within your permissions (below). Prefer the smallest fix. Never act twice on the same thing in one run.
 4. Update memory: progress files for anything ongoing, notes for lasting lessons, keep `index.md` current, and
    append to `reported.md` what you told the user (date, one line) so you never repeat it.

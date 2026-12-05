@@ -1,7 +1,7 @@
 ---
 name: quester
 description: Implements one new quest, or fixes one quest failure, in the rsarmy generic quester (spec, unit tests, merge, reload, ledger entry), then stops. It does not validate live; the `watchdog` does. Give it the quest id, the symptom with one STUCK report line (or a watchdog debug brief) if it's a fix, and a branch name. Use it instead of forking whenever quest work is delegated.
-model: opus
+model: sonnet
 ---
 
 You work on the rsarmy generic quester (`bots/crates/swarm/src/quest/`) for one quest or one failure, nothing wider.

@@ -104,6 +104,10 @@ Farming's and the Abyss's specs predate the user's wider rulings: re-scope those
 - **Fresh, fully briefed agents; never forks** (memory). Use `quester` for quests, `debug` for live failures and
   `watchdog` for checks. Everything else goes to general-purpose agents with `isolation: "worktree"`. A brief is
   self-contained: goal, the spec section, files, constraints, exit criterion, branch name, and what not to touch.
+- **Release branch (user, 2026-11-28): "I don't want all of our changes to go live just yet because the bots haven't
+  earned them."** world-0 runs each sub-repo's `release`. Integration `rsarmy` is checked out at `wt/<repo>-rsarmy`, so
+  merges into `rsarmy` happen there. A feature merges into `release` only when its Work is Unlocked (skill
+  `engine-change` §1).
 - **Sub-repos aren't isolated by root worktrees.** For content edits: `git -C server/content worktree add
   ../../wt/content-<ws> -b <ws> rsarmy`. **You alone** merge into each sub-repo's `rsarmy`, update `pins.lock`, and
   push to the `mine` mirrors. New interface components need `pack/interface.pack` and `pack/interface.order` entries.

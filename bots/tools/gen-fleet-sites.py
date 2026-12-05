@@ -3,12 +3,29 @@
 route generator walks (bots/data/fleet-routes-def.json; then `scripts/gen-routes.sh fleet` → bots/data/fleet-routes.json).
 
 Sites are spread wide on purpose (user, 2026-11-16): many small groups instead of one dense area (tick cost grows
-superlinearly with players in view). Usage: python3 bots/tools/gen-fleet-sites.py
+superlinearly with players in view). Usage: python3 bots/tools/gen-fleet-sites.py [--check]
+
+Reproducibility (iteration 12). A full run walks every tree (~5k routes of `webwalk route`): ~20 min on a quiet machine, an hour under
+load. It needs (1) a webwalk binary (this tree's bots/target/release/webwalk, or $WEBWALK) built from the code the data is for (a binary
+built on another branch walks differently), (2) bots/data/webwalk generated from the content (scripts/gen-webwalk.sh; in a git worktree
+symlink the main clone's), (3) server/content (the generator finds the main clone's from a worktree), (4) the main clone's bots/data/danger.json
+(webwalk resolves `../danger.json` beside its data; this script rewrites the tree's own first, so they match on main).
+Without (1) or (2) every `webwalk route` fails and `reachable()` read that as "unreachable": a run from a bare worktree dropped every tree
+tile (cap 1, 0 locs) and the underground coal/mithril and Wilderness adamantite (22k lines). It now refuses to run instead.
+`--check` runs the generator and exits 1 (restoring danger.json, fleet-sites.json, fleet-routes-def.json) when the output differs from the
+committed files.
+2026-12-02 (iteration 12): with all of the above a regeneration of main@f6ad8540 differed by exactly the sites that gen-fleet-sites.py had
+gained and the committed data never did: the Wilderness mithril (mithril_pirates_hideout, mithril_hobgoblin_mine, ..._west; PEN_ZONES, commit
+cd44159f changed this script and not the data) and the routes of runite_wilderness (its site was in the json, its routes were not). Nothing in
+the environment explains it; the data was stale. Since then the generator and the data agree.
 """
-import json, math, os, re, subprocess
+import json, math, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '../..'))
+CHECK = '--check' in sys.argv
+OUTS = [os.path.join(ROOT, 'bots/data', f) for f in ('danger.json', 'fleet-sites.json', 'fleet-routes-def.json')]
+BEFORE = {p: open(p, 'rb').read() for p in OUTS if os.path.exists(p)} if CHECK else {}
 # the npc configs, hunt rule, attack reach and the content path come from the npc data generator
 # (bots/data/danger-npcs.json)
 import importlib.util
@@ -130,23 +147,34 @@ sites = []
 # 2026-11-19), each tree kept only if webwalk finds a walk from the spawn to a tile next to it (`webwalk route`, no coins:
 # no boats) with a trip risk ≤ TREE_RISK. Caps count reachable trees only: Draynor Manor's dead forest walls most of its
 # trees in (from its centre not even the nearest had a free side), and its 3 sites were sized for 25 bots on ~11 trees.
-WW = os.path.join(ROOT, 'bots/target/release/webwalk')
+def _webwalk():
+    """$WEBWALK or this tree's build (not the main clone's: its binary may have been built on another branch)"""
+    p = os.environ.get('WEBWALK') or os.path.join(ROOT, 'bots/target/release/webwalk')
+    if not os.path.exists(p):
+        raise SystemExit('gen-fleet-sites: no webwalk binary at ' + p + ' (cd bots && cargo build --release -p swarm --bin webwalk, or set WEBWALK=): without it every web-walked site is silently dropped')
+    print('gen-fleet-sites: webwalk', p)
+    return p
+WW = _webwalk()
+if not os.path.exists(os.path.join(ROOT, 'bots/data/webwalk/collision.bin')):
+    raise SystemExit('gen-fleet-sites: no bots/data/webwalk/collision.bin here (scripts/gen-webwalk.sh, or symlink the main clone\'s bots/data/webwalk): webwalk would fail every route and drop every web-walked site')
 TREE_RISK = 120   # fleet.rs RISKY_TRIP: above it a bot banks before the trip
 def ok_tree(x, z):
     return (not any(x0 - 12 <= x <= x1 + 12 and z0 - 12 <= z <= z1 + 12 for x0, z0, x1, z1 in AVOID + WOLF_VALLEY)
             and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER))
 _reach = {}
-def reachable(pts):
-    """{pt: risk} for the trees webwalk can walk next to from the spawn (in parallel; cached across calls)"""
+def reachable(pts, coins=0):
+    """{pt: risk} for the trees webwalk can walk next to from the spawn (in parallel; cached across calls). `coins`: the
+    fares a woodcutter carries (the western tiers: the boats over to Karamja and Ardougne, 2 x 30)"""
     import concurrent.futures as cf
-    todo = [p for p in pts if p not in _reach]
+    todo = [p for p in pts if (p, coins) not in _reach]
     def one(p):
-        r = subprocess.run([WW, 'route', f'0,{SPAWN[0]},{SPAWN[1]}', f'0,{p[0]},{p[1]},1'], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([WW, 'route', f'0,{SPAWN[0]},{SPAWN[1]}', f'0,{p[0]},{p[1]},1'] + (['--coins', str(coins)] if coins else []),
+                           capture_output=True, text=True, timeout=60, cwd=ROOT)
         m = re.search(r'risk (\d+)', r.stdout.splitlines()[-1] if r.stdout.strip() else '')
         return p, (int(m[1]) if m and 'FAIL' not in r.stdout else None)
     with cf.ThreadPoolExecutor(max_workers=12) as ex:
-        for p, risk in ex.map(one, todo): _reach[p] = risk
-    return {p: _reach[p] for p in pts if _reach.get(p) is not None and _reach[p] <= TREE_RISK}
+        for p, risk in ex.map(one, todo): _reach[(p, coins)] = risk
+    return {p: _reach[(p, coins)] for p in pts if _reach.get((p, coins)) is not None and _reach[(p, coins)] <= TREE_RISK}
 # Trees, not sites (user, 2026-11-20: "find some cuttable, safe trees and assign the bot to them. Sites are less
 # important"): one catalog per tier of every tree webwalk can walk next to safely. A woodcutter claims the nearest free one
 # from wherever it stands (swarm::claims, fleet.rs gather_op) and web-walks to it when it's far; the tier "site" only
@@ -157,18 +185,44 @@ NORMAL_TREES = ('tree', 'lighttree', 'tree2', 'tree3', 'lighttree2', 'deadtree1'
 # trees web walking reaches that the engine doesn't: the Draynor market willow at (3062,3251) is approachable only from
 # inside a sealed 4-tile pocket (the old willow_market pin, engine-checked 2026-11-17)
 DROP_TREES = {(3062, 3251)}
-def tree_tier(names, name, per_tree, lvl, center):
+def tree_tier(names, name, per_tree, lvl, center, coins=0, extra=None):
     at = {p: ids['loc'][t] for t in names if t in ids['loc'] for p in locs.get(ids['loc'][t], []) if p[1] < 6400 and ok_tree(*p) and p not in DROP_TREES}
-    reach = reachable(list(at))
+    reach = reachable(list(at), coins)
     trees = sorted(reach)
-    print(f'{name}: {len(at)} safe candidates, {len(trees)} reachable (risk <= {TREE_RISK})')
+    print(f'{name}: {len(at)} safe candidates, {len(trees)} reachable (risk <= {TREE_RISK}{f", {coins} coins" if coins else ""})')
     sites.append({'name': name, 'kind': 'wc', 'spread': True, 'center': list(center), 'locs': [[at[p], p[0], p[1]] for p in trees],
-                  'cap': max(1, round(len(trees) * per_tree)), 'skill': 'wc', 'min': lvl})
+                  'cap': max(1, round(len(trees) * per_tree)), 'skill': 'wc', 'min': lvl, **(extra or {})})
 # normal trees fall on every log and come back in 120-199 ticks: one cutter keeps ~3 busy, so a claim per tree and a cap
 # of a third; oaks and willows fall 1 in 8 logs, back in 30 ticks: 2 per tree
 tree_tier(NORMAL_TREES, 'trees_normal', 1 / 3, 1, SPAWN)
 tree_tier(('oaktree',), 'trees_oak', 2, 15, SPAWN)
 tree_tier(('willowtree',), 'trees_willow', 2, 30, SPAWN)
+# The toll tiers (W2 wood & bows, 2026-11-28: the Greenwardens' maple stretch, magic-log and longbow keystones). Their level
+# and log come from trees.dbrow. Each is **crewed**, not dealt (`crew`: the default number of Woodcutters; control
+# fleet.crews overrides; fleet.rs best_site never deals one, wood.rs crews fills it), and **banks its load** (`bank_load`:
+# the logs, or the yew tier's unstrung bows, go to the nearest bank, never dropped). Maple and magic trees are all west of
+# White Wolf Mountain (Seers', the Gnome Stronghold, Tirannwn), so they are reached by the boats (`coins` 100 covers the two
+# 30-coin fares) and centred on the Seers' bank: fleet.rs can_cross_to deals them only to a bot with the fares. Maples,
+# yews and magic trees fall 1 in 8 logs (woodcut.rs2) and come back in 120 / 200 / 400 ticks: one cutter a tree.
+def tree_row(loc):
+    """(levelrequired, product obj) of the trees.dbrow row whose `tree` is this loc name"""
+    row = None
+    for line in open(os.path.join(C, 'scripts/skill_woodcutting/configs/trees.dbrow')):
+        line = line.strip()
+        if line.startswith('['): row = {}
+        elif row is not None and line.startswith('data='):
+            k, _, v = line[5:].partition(','); row.setdefault(k, v)
+            if k == 'tree' and v != loc: row = None
+        if row and 'levelrequired' in row and 'product' in row and row.get('tree') == loc:
+            objs = {n: int(i) for i, n in (l.strip().split('=', 1) for l in open(os.path.join(C, 'pack/obj.pack')) if '=' in l)}
+            return int(row['levelrequired']), objs[row['product']]
+    raise KeyError(loc)
+SEERS_BANK = (2725, 3491)
+for loc, name, center, coins, crew, fletch in (('mapletree', 'trees_maple', SEERS_BANK, 100, 6, False),
+                                               ('yewtree', 'trees_yew', SPAWN, 100, 2, True),
+                                               ('magictree', 'trees_magic', SEERS_BANK, 100, 2, False)):
+    lvl, log = tree_row(loc)
+    tree_tier((loc,), name, 1, lvl, center, coins, {'log': log, 'crew': crew, 'bank_load': True, 'fletch': fletch})
 # mining (drop). Rimmington is the Quartermaster's ore site, not a drop site.
 def rock_sites(names, prefix, top, lvl):
     rock_at = {p: ids['loc'][n] for n in names for p in locs.get(ids['loc'][n], [])}
@@ -215,7 +269,7 @@ def ok_under(x, z):
     return z >= UNDER and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER)
 def ww_risk(dst, mining):
     """the trip risk from the Quartermaster to a tile next to `dst` for a bot with this Mining level (None: no safe path)"""
-    r = subprocess.run([WW, 'route', f'0,{QM_SPOT[0]},{QM_SPOT[1]}', f'0,{dst[0]},{dst[1]},1', '--level', f'mining:{mining}'], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([WW, 'route', f'0,{QM_SPOT[0]},{QM_SPOT[1]}', f'0,{dst[0]},{dst[1]},1', '--level', f'mining:{mining}'], capture_output=True, text=True, timeout=60, cwd=ROOT)
     m = re.search(r'risk (\d+)', r.stdout.splitlines()[-1] if r.stdout.strip() else '')
     return int(m[1]) if m and 'FAIL' not in r.stdout else None
 def ww_ok(dst, mining):
@@ -240,12 +294,40 @@ DWARF_MINE = (2960, 9780, 3080, 9900)
 def in_wild(x, z): return 2944 <= x < 3392 and 3520 <= z < 6400
 def ok_wild(x, z):
     return in_wild(x, z) and not any(abs(x - dx) <= r and abs(z - dz) <= r for dx, dz, r in DANGER)
-def ore_sites(ore, partial=False, wild=False):
+# Mithril in the Wilderness (W3 charter smithing, 2026-11-28: the mithril ore toll; user: the Wilderness is first-class, deaths are
+# OK): the pirates' hideout rocks pass the rules above. The 19 rocks of the hobgoblin mine sit inside the Iron Oath's hobgoblin pen
+# (farm.rs HOBGOBLINS zone), where six Steels camp and kill the hobgoblins, so DANGER and the TREE_RISK cap are waived there (webwalk
+# risk 161-291 from the Quartermaster, under the walk's MAX_RISK 330). Capped at PEN_CAP Diggers until a live run shows they mine
+# rather than flee (a Digger leaves any npc that hits it: events.rs flee_attackers).
+PEN_ZONES = [(3064, 3734, 3116, 3782)]
+PEN_CAP = 6
+MAX_RISK = 330
+def in_pen(x, z): return any(x0 <= x <= x1 and z0 <= z <= z1 for x0, z0, x1, z1 in PEN_ZONES)
+def pen_ok(x, z):
+    risk = ww_risk((x, z), 99)
+    return in_pen(x, z) and risk is not None and risk <= MAX_RISK
+# Mining training (W3, 2026-11-28; swarm minetrain.rs): the runite rocks need Mining 85, the Charter's best was 77 at ~3k xp/h on
+# the guild coal (one Digger per rock, banked). Each training site is a 3-4 rock iron spot that one Digger works rock to rock as each
+# respawns (no home rock), the ore dropped (iron: 132k notes in stock): ~25k xp/h with a rune pickaxe. The rocks leave the ore
+# sites. Varrock east's are in a giant rat's reach (level 3), all of them, so task::gather works them anyway. The Fight Arena's rocks stay the hub's ore site (iteration 6:
+# main wins; the 76 sites were dropped).
+TRAIN = [  # (name, rocks, centre, min): the best Digger takes the 77 site first (fleet.rs best_site band)
+    ('train_iron_varrock_east', [(3285, 3368), (3285, 3369), (3286, 3369)], (3286, 3368), 77),
+]
+TRAIN_ROCKS = {p for _, rocks, _, _ in TRAIN for p in rocks}
+CRAFT_GUILD = (2929, 3278, 2943, 3290)   # the Crafting Guild building (brick walls at x 2943; rocks 2937-2943)
+def ore_sites(ore, partial=False, wild=False, walk=False):
     t = MINING[ore]
     at = {p: ids['loc'][n] for n in t['rocks'] for p in locs.get(ids['loc'][n], [])}
+    # walk: only rocks web walking reaches from the Quartermaster. The Crafting Guild's six clay rocks (2937-2943,3282-3285) are inside its
+    # walls (door: Crafting 40 + apron): webwalk finds no path to four, and for the two on the east wall (x 2943) it ends outside at
+    # (2944,3281), with a brick wall between that tile and the rock, so the engine would not let a Digger mine it from there
+    if walk: at = {p: i for p, i in at.items() if ww_ok(p, 99) and not (CRAFT_GUILD[0] <= p[0] <= CRAFT_GUILD[2] and CRAFT_GUILD[1] <= p[1] <= CRAFT_GUILD[3])}
+    at = {p: i for p, i in at.items() if p not in TRAIN_ROCKS}
+    pen = ore == 'mithril'
     # coal/mithril: a safe rock stays if its neighbour isn't; underground rocks only by the rules above
     near_bank = lambda x, z: any(max(abs(b[1] - x), abs(b[2] - (z - UNDER))) <= 120 for b in IRON_BOOTHS)
-    is_wild = lambda x, z: wild and ok_wild(x, z) and ww_ok((x, z), 99)
+    is_wild = lambda x, z: wild and ((ok_wild(x, z) and ww_ok((x, z), 99)) or (pen and pen_ok(x, z)))
     if partial: at = {p: i for p, i in at.items() if ((ok_under(*p) and near_bank(*p) and ww_ok(p, 99)) if p[1] >= UNDER else (ok_tile(*p) or is_wild(*p)))}
     left = set(at)
     while left:
@@ -265,21 +347,46 @@ def ore_sites(ore, partial=False, wild=False):
         # a bank within 100 tiles of the Quartermaster: notes every 2 loads (5 loads of coal at the guild is ~75 min a Digger)
         near_qm = max(abs(b[1] - QM_SPOT[0]), abs(b[2] - QM_SPOT[1])) <= 100
         # (an underground site is named after its bank above: the guild's centre is nearest Falador's park label)
-        site = {'name': ore + '_' + slug(place(b[1], b[2]) + ' underground' if under else place(*c)), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
-                'cap': len(grp), 'skill': 'mine', 'min': entry_level(c, t['lvl']) if under else t['lvl'], 'haul_bank': list(b),  # one Digger per rock (fleet.rs home_rank)
+        penned = wild_grp and all(in_pen(x, z) for x, z in grp)
+        site = {'name': ore + '_' + slug(place(b[1], b[2]) + ' underground' if under else ('hobgoblin mine' if penned else place(*c))), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
+                'cap': min(len(grp), PEN_CAP) if penned else len(grp), 'skill': 'mine', 'min': entry_level(c, t['lvl']) if under else t['lvl'], 'haul_bank': list(b),  # one Digger per rock (fleet.rs home_rank)
                 'ore': obj_ids[t['out']], 'cert': obj_ids['cert_' + t['out']],
                 # a Digger sits on its own rock and gets one ore per respawn (mine.dbrow rock_respawnrate ticks, 0.6 s each): bank
                 # at the ore count it has after ~25 min (a full pack at iron's 20 ticks; 15 coal at 100, 5 mithril at 400) and
                 # carry a batch of 5 loads' notes to the Quartermaster, or a slow ore's notes never reach it
                 'flush': flush, 'haul': (2 if near_qm else 5) * flush}
+        if ore == 'clay': site['order_only'] = True   # dealt only on the Charter's clay order (fleet.rs best_site_with): no smelter wants clay
         # west of White Wolf Mountain: the Ardougne regional hub (user, 2026-11-17). Its iron stays in the local bank for
         # smelters at the Ardougne furnace; workers come and go by boat (BOATS below)
         # re-tool out west too (a lost pickaxe sailed Oli Glazer back east to Bob's, 2026-11-17): the Port Khazard
         # shopkeeper (khazardshop stock 1 = bronze pickaxe), coins from the hub bank
         if c[0] < 2800 and ore != 'iron': continue  # the hub's couriers and smelters take iron only
         if c[0] < 2800: site.update({'hub': 'ardougne', 'shop': [555, 0, 2641, 3171], 'bank': list(b)})
+        # (the hobgoblin mine's rocks are two groups: a second site of one name gets its side)
+        if any(s['name'] == site['name'] for s in sites):
+            site['name'] += '_east' if c[0] > next(s for s in sites if s['name'] == site['name'])['center'][0] else '_west'
         sites.append(site)
-for ore in ('iron', 'coal', 'mithril', 'adamantite'): ore_sites(ore, partial=ore != 'iron', wild=ore == 'adamantite')
+for ore in ('iron', 'coal', 'mithril', 'adamantite'): ore_sites(ore, partial=ore != 'iron', wild=ore in ('mithril', 'adamantite'))
+# Clay (iteration 12): the potter's Crafting 46 wants ~2.4k clay and the Quartermaster's notes are 0 (the Doric Gatherers that fed it were
+# killed 2026-11-21; no Digger site mined it). Level 1 rocks, 6-tick respawn: the sites are every clay group clear of hostile spawns, reached by web walking and
+# with a bank within 120 tiles: Rimmington's pair (the Crafting Guild's six are inside its walls, Varrock's three sit in a mugger's reach). The dealer sends Diggers there only on the Charter's clay order (steward.py clay_request:
+# clay is no smelter ore, so the ore-demand shares never deal it).
+ore_sites('clay', walk=True)
+iron_at = {p: ids['loc'][n] for n in MINING['iron']['rocks'] for p in locs.get(ids['loc'][n], [])}
+for name, rocks, centre, lvl in TRAIN:
+    assert all(p in iron_at for p in rocks), f'{name}: not all iron rocks: {rocks}'
+    sites.append({'name': name, 'kind': 'mine', 'center': list(centre), 'locs': [[iron_at[p], p[0], p[1]] for p in rocks], 'cap': 1, 'skill': 'mine',
+                  'min': lvl, 'train': True})
+# The runite keystone (W3, 2026-11-28; minetrain.rs): the Wilderness runite rocks (level 46, east of the lava maze). Mining 85; one
+# Digger, dealt by its level band while the house holds fewer than 2 runite ore. Every ore is banked at once (flush 1: a rock respawns
+# in 2400 ticks scaled by the player count) and carried to the Quartermaster (haul 1), like the Wilderness adamantite. One rock is in
+# a deadly red spider's reach; task::gather works the calm one. (mine.dbrow's runite table runs on into the blurite and gem rows, so
+# the rocks are named here.)
+RUNE_ROCKS = sorted(p for n in ('runiterock1', 'runiterock2') for p in locs.get(ids['loc'][n], []) if in_wild(*p))
+assert RUNE_ROCKS, 'no runite rocks in the Wilderness'
+rune_at = {p: ids['loc'][n] for n in ('runiterock1', 'runiterock2') for p in locs.get(ids['loc'][n], [])}
+sites.append({'name': 'runite_wilderness', 'kind': 'mine', 'center': [3061, 3883], 'locs': [[rune_at[p], p[0], p[1]] for p in RUNE_ROCKS], 'cap': 1,
+              'skill': 'mine', 'min': 85, 'haul_bank': list(FAL_W_BOOTH), 'ore': obj_ids['runite_ore'], 'cert': obj_ids['cert_runite_ore'], 'flush': 1, 'haul': 1})
 # furnace recipes (skill_smithing/configs/smelting/smelting.struct): the bars the smelters make from the Quartermaster's
 # stock. `ore` x `n` plus `sec` x `sec_n` (coal) per bar; with 2+ coal in the pack an iron ore smelts to steel (smelting.rs2)
 def smelting_recipes():
@@ -299,6 +406,8 @@ def smelting_recipes():
 recipes = smelting_recipes()
 # the note stacks the Quartermaster trades (fleet.rs qm_trades): every mined ore's noted obj, in this order
 trades = [{'name': o, 'ore': obj_ids[MINING[o]['out']], 'cert': obj_ids['cert_' + MINING[o]['out']]} for o in ('clay', 'copper', 'iron', 'coal', 'mithril', 'adamantite')]
+# (mine.dbrow's runite table runs on into the next rows, so its 'out' is not runite ore: named here, like the runite site)
+trades.append({'name': 'runite', 'ore': obj_ids['runite_ore'], 'cert': obj_ids['cert_runite_ore']})
 # fishing (small net: shrimp 10 xp, anchovies 40 xp at 15). Draynor's 327 spot at 3086,3229 is next to the young dark
 # wizards: dropped by the danger filter. Catherby (members) has a bank and a range next to the spots.
 # Catherby (320) is off: every walking way in crosses White Wolf Mountain (aggressive wolves). 2026-11-17: ~100 of 81
@@ -374,6 +483,14 @@ if all(p in [tuple(x) for x in locs.get(ids['loc']['range'], [])] for p in [(261
     sites.append({'name': 'fish_guild_harpoon', 'kind': 'fish', 'center': [2606, 3417], 'npc': 312, 'cap': 20, 'skill': 'fish', 'min': 68, 'spots': gspots,
                   'op': 3, 'tool': obj_ids['harpoon'], 'tool_slot': 3, 'tool_price': 40, 'desk': 'fish_guild',
                   'raw': g['raw'], 'cooked': g['cooked'], 'burnt': g['burnt']})
+# The casket tier (autonomy iteration 14, swarm casket.rs): the Big Net (op1 `Net`, Fishing 16) at Catherby's memberfish spots (npc 322)
+# rolls a casket 2/256 a cast, and 1/16 of the caskets hold the cosmic talisman (the Altar's keystone). Crewed (`crew` 0 = nobody until
+# an order or control fleet.crews fills it), never dealt by best_site; Harry's shop (2834,3445) sells the net (stock slot 5) and the booths
+# 2807-2811,3442 bank the talisman.
+if 322 in npcs:
+    sites.append({'name': 'fish_casket_catherby', 'kind': 'fish', 'center': [2843, 3432], 'npc': 322, 'cap': 8, 'skill': 'fish', 'min': 16,
+                  'spots': spot_positions(322), 'op': 1, 'tool': obj_ids['big_net'], 'tool_slot': 5, 'tool_price': 30, 'crew': 0,
+                  'shop': [576, 5, 2834, 3445], 'bank': [2213, 2809, 3442]})
 # thieving (pickpocket men/women: 8 xp, 3 coins, level 1): the 12 spawns within 40 tiles of the Lumbridge respawn, since
 # a death is the thief's heal (fleet.rs Job::Thief). Several thieves can pick one npc; cap by tick density for a start.
 people = [ids['npc'][n] for n in ('man', 'man2', 'man3', 'woman', 'woman2', 'woman3')]
@@ -527,3 +644,10 @@ lines = {s['name']: {'via': s['cook_line']} for s in sites if s.get('cook_line')
 json.dump({'routes': routes, 'approach': approach, 'lines': lines, 'boats': BOATS}, open(os.path.join(ROOT, 'bots/data/fleet-routes-def.json'), 'w'), indent=1)
 for s in sites: print(f"{s['kind']:5} {s['name']:28} center {s['center']} {len(s.get('locs', []))} locs cap {s.get('cap')}")
 print(f"gather rim_mine: {len(gather['locs'])} rocks; {len(routes)} routes")
+if CHECK:
+    bad = [p for p in OUTS if open(p, 'rb').read() != BEFORE.get(p)]
+    for p in OUTS:
+        if p in BEFORE: open(p, 'wb').write(BEFORE[p])
+    if bad:
+        print('gen-fleet-sites --check: NOT reproducible, differs: ' + ', '.join(os.path.relpath(p, ROOT) for p in bad)); sys.exit(1)
+    print('gen-fleet-sites --check: reproduces the committed files')

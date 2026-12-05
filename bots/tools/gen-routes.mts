@@ -250,7 +250,11 @@ const APPROACH: [number, number, number, number, P][] = [
     [2213, 0, 3095, 3491, [3094, 3491]], // Edgeville bank booth
     [2457, 0, 3052, 3444, [3050, 3442]], // body ruins
     [2483, 0, 2524, 4831, [2523, 4838]], // body altar (from the arrival tile)
-    [2470, 0, 2523, 4825, [2523, 4838]]  // body exit portal
+    [2470, 0, 2523, 4825, [2523, 4838]], // body exit portal
+    // Troll Stronghold's stairs down (loc 3789, forceapproach=north turned by the angle: east at angle north, north at west, south at east):
+    // the default click on the loc's own tile walked the bot to the footprint's south side, where the engine can't operate it
+    // ("I can't reach that!" x6, Ivo/Ned Steel, 2026-12-03). The level is the loc's own (the map says 2 and 1).
+    [3789, 2, 2843, 10108, [2841, 10107]], [3789, 1, 2852, 10107, [2851, 10107]], [3789, 2, 2843, 10051, [2841, 10051]], [3789, 1, 2852, 10061, [2851, 10061]]
 ];
 const approach: Record<string, unknown> = {};
 for (const [id, level, x, z, from] of (FLEET?.approach ?? APPROACH) as [number, number, number, number, P][]) {

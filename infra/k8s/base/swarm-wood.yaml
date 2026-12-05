@@ -36,7 +36,7 @@ spec:
         - name: rcarmy
           image: rsarmy/swarm:dev
           imagePullPolicy: Never
-          args: [--host, world-0.world, --port, "43594", --web-port, "8888", --runners, "80", --kube, --groups, wood,
+          args: [--host, world-0.world, --port, "43594", --web-port, "8888", --runners, "80", --kube, --groups, "wood,architect",
                  --roster, /app/.tui/rcarmy-roster.json]
           env:
             - {name: RUST_BACKTRACE, value: "1"}
@@ -48,6 +48,19 @@ spec:
           resources:
             requests: {cpu: 500m, memory: 512Mi}
             limits: {memory: 1536Mi}
+        # the triage-only feed: this pod's .tui/triage.json each minute, for its Bot controller's lastIncident
+        # (kube_bots.rs; audit 2026-11-28 F8). It never POSTs: swarm-0's feed owns the engine's single army blob.
+        - name: feed
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          command: [python3, /app/scripts/spectate-feed.py, triage]
+          env:
+            - {name: RSARMY_IN_POD, value: "1"}
+          volumeMounts:
+            - {name: state, mountPath: /app/.tui}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
   volumeClaimTemplates:
     - metadata: {name: state}
       spec:

@@ -15,7 +15,8 @@
 //! tasks one after another (`::setvar slayer_task`, count 3) to prove their pens. The bot still reads every task and
 //! count from the game (the master's line, the gem's Check), never from a varp.
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::exec::{Action, Cond};
@@ -50,11 +51,11 @@ pub const KRYSTILIA_TASKS: &[&str] = &["bandits", "bears", "black demons", "blac
 /// Krystilia's low-Wilderness pens near Edgeville (spawn clusters from the content's jm2 NPC sections; webwalk from
 /// Edgeville bank 23-58 s, risk 0, 2026-11-27). No food: their monsters are level 13-25 and a Slayer Steel is 60+.
 pub const WILD_SKELETONS: Pen = Pen { name: "wild skeletons", npcs: &[90, 92], zone: (3005, 3581, 3028, 3605), camp: (3016, 3593), loot: 0, cap: 8,
-    bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+    bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 pub const WILD_ZOMBIES: Pen = Pen { name: "wild zombies", npcs: &[74, 75], zone: (3149, 3655, 3185, 3689), camp: (3168, 3674), loot: 0, cap: 8,
-    bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+    bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 pub const WILD_SCORPIONS: Pen = Pen { name: "wild scorpions", npcs: &[107], zone: (3022, 3552, 3065, 3584), camp: (3044, 3570), loot: 0, cap: 8,
-    bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+    bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 const _: u16 = BIG_BONES;
 
 /// The other task sites: generated from the content's jm2 NPC spawns (the largest cluster a bot can walk to; webwalk
@@ -65,63 +66,63 @@ const _: u16 = BIG_BONES;
 /// demons (no reachable Wilderness spawn), green dragons (no anti-dragon shield), trolls (Death Plateau: Steel-stat
 /// probes died 3 times unarmoured and again in adamant before 3 kills), kalphite (not on the tables: no lair route).
 /// ice giants (Vannaka): 9 spawns of icegiant
-pub const V_ICE_GIANTS: Pen = Pen { name: "slayer ice giants", npcs: &[111], zone: (2945, 3887, 2980, 3958), camp: (2953, 3902), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const V_ICE_GIANTS: Pen = Pen { name: "slayer ice giants", npcs: &[111], zone: (2945, 3887, 2980, 3958), camp: (2953, 3902), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// ice warriors (Vannaka): 26 spawns of icewarrior
-pub const V_ICE_WARRIORS: Pen = Pen { name: "slayer ice warriors", npcs: &[125], zone: (2943, 3855, 2986, 3955), camp: (2954, 3900), loot: 0, cap: 13, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const V_ICE_WARRIORS: Pen = Pen { name: "slayer ice warriors", npcs: &[125], zone: (2943, 3855, 2986, 3955), camp: (2954, 3900), loot: 0, cap: 13, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// lesser demons (Vannaka): 4 spawns of lesser_demon
-pub const V_LESSER_DEMONS: Pen = Pen { name: "slayer lesser demons", npcs: &[82], zone: (3012, 3843, 3019, 3854), camp: (3015, 3849), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const V_LESSER_DEMONS: Pen = Pen { name: "slayer lesser demons", npcs: &[82], zone: (3012, 3843, 3019, 3854), camp: (3015, 3849), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// moss giants (Vannaka): 4 spawns of mossgiant
-pub const V_MOSS_GIANTS: Pen = Pen { name: "slayer moss giants", npcs: &[112], zone: (2547, 3399, 2558, 3411), camp: (2554, 3407), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const V_MOSS_GIANTS: Pen = Pen { name: "slayer moss giants", npcs: &[112], zone: (2547, 3399, 2558, 3411), camp: (2554, 3407), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// ogres (Vannaka): 5 spawns of ogre
-pub const V_OGRES: Pen = Pen { name: "slayer ogres", npcs: &[114], zone: (2494, 3087, 2505, 3099), camp: (2500, 3092), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const V_OGRES: Pen = Pen { name: "slayer ogres", npcs: &[114], zone: (2494, 3087, 2505, 3099), camp: (2500, 3092), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// bandits (Krystilia): 10 spawns of brawling_bandit, guard_bandit
-pub const K_BANDITS: Pen = Pen { name: "slayer bandits wild", npcs: &[195, 196], zone: (3027, 3658, 3042, 3707), camp: (3036, 3684), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_BANDITS: Pen = Pen { name: "slayer bandits wild", npcs: &[195, 196], zone: (3027, 3658, 3042, 3707), camp: (3036, 3684), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// bears (Krystilia): 3 spawns of brownbear
-pub const K_BEARS: Pen = Pen { name: "slayer bears wild", npcs: &[105], zone: (3097, 3592, 3109, 3610), camp: (3100, 3602), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_BEARS: Pen = Pen { name: "slayer bears wild", npcs: &[105], zone: (3097, 3592, 3109, 3610), camp: (3100, 3602), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// black knights (Krystilia): 5 spawns of aggressive_black_knight
-pub const K_BLACK_KNIGHTS: Pen = Pen { name: "slayer black knights wild", npcs: &[179], zone: (3021, 3840, 3060, 3858), camp: (3030, 3845), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_BLACK_KNIGHTS: Pen = Pen { name: "slayer black knights wild", npcs: &[179], zone: (3021, 3840, 3060, 3858), camp: (3030, 3845), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// dark warriors (Krystilia): 7 spawns of dark_warrior
-pub const K_DARK_WARRIORS: Pen = Pen { name: "slayer dark warriors wild", npcs: &[192], zone: (3020, 3622, 3038, 3641), camp: (3030, 3632), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_DARK_WARRIORS: Pen = Pen { name: "slayer dark warriors wild", npcs: &[192], zone: (3020, 3622, 3038, 3641), camp: (3030, 3632), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// hill giants (Krystilia): 2 spawns of giant
-pub const K_HILL_GIANTS: Pen = Pen { name: "slayer hill giants wild", npcs: &[117], zone: (3298, 3647, 3310, 3663), camp: (3304, 3655), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_HILL_GIANTS: Pen = Pen { name: "slayer hill giants wild", npcs: &[117], zone: (3298, 3647, 3310, 3663), camp: (3304, 3655), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// moss giants (Krystilia): 3 spawns of mossgiant
-pub const K_MOSS_GIANTS: Pen = Pen { name: "slayer moss giants wild", npcs: &[112], zone: (3137, 3803, 3143, 3828), camp: (3140, 3818), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_MOSS_GIANTS: Pen = Pen { name: "slayer moss giants wild", npcs: &[112], zone: (3137, 3803, 3143, 3828), camp: (3140, 3818), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// rogues (Krystilia): 10 spawns of rogue
-pub const K_ROGUES: Pen = Pen { name: "slayer rogues wild", npcs: &[187], zone: (3274, 3922, 3294, 3941), camp: (3284, 3931), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_ROGUES: Pen = Pen { name: "slayer rogues wild", npcs: &[187], zone: (3274, 3922, 3294, 3941), camp: (3284, 3931), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// ice giants (Krystilia): 9 spawns of icegiant
-pub const K_ICE_GIANTS: Pen = Pen { name: "slayer ice giants wild", npcs: &[111], zone: (2945, 3887, 2980, 3958), camp: (2953, 3902), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_ICE_GIANTS: Pen = Pen { name: "slayer ice giants wild", npcs: &[111], zone: (2945, 3887, 2980, 3958), camp: (2953, 3902), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// ice warriors (Krystilia): 26 spawns of icewarrior
-pub const K_ICE_WARRIORS: Pen = Pen { name: "slayer ice warriors wild", npcs: &[125], zone: (2943, 3855, 2986, 3955), camp: (2954, 3900), loot: 0, cap: 13, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_ICE_WARRIORS: Pen = Pen { name: "slayer ice warriors wild", npcs: &[125], zone: (2943, 3855, 2986, 3955), camp: (2954, 3900), loot: 0, cap: 13, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// lesser demons (Krystilia): 4 spawns of lesser_demon
-pub const K_LESSER_DEMONS: Pen = Pen { name: "slayer lesser demons wild", npcs: &[82], zone: (3012, 3843, 3019, 3854), camp: (3015, 3849), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_LESSER_DEMONS: Pen = Pen { name: "slayer lesser demons wild", npcs: &[82], zone: (3012, 3843, 3019, 3854), camp: (3015, 3849), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 
 /// Turael's task sites (his Season 1 table; spawn clusters from the content's jm2 NPC sections, routed from Edgeville
 /// bank with a Steel's caps, 2026-11-27). Any master but Krystilia counts a kill anywhere, so his skeletons, zombies,
 /// scorpions and bears use the Wilderness pens above, his birds and goblins farm.rs's pens.
 /// spiders (Turael and Krystilia): 11 spawns of giantspider1/spider at Wilderness level 20-22 (96 ticks, risk 0)
-pub const LOW_WILD_SPIDERS: Pen = Pen { name: "slayer spiders low wild", npcs: &[59, 61], zone: (2979, 3674, 2996, 3695), camp: (2989, 3684), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const LOW_WILD_SPIDERS: Pen = Pen { name: "slayer spiders low wild", npcs: &[59, 61], zone: (2979, 3674, 2996, 3695), camp: (2989, 3684), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// cows (Turael): the Lumbridge east field inside its fence (7 spawns; farm::COWS's zone also takes the strip west of the
 /// fence, where a Slayer Steel stood "I can't reach that!" at every cow, 2026-11-27; x 3254+ keeps the strip 5+ tiles out, so a
 /// bot there takes a webwalk trip through the gate, not farm's plain walk to the camp)
-pub const T_COWS: Pen = Pen { name: "slayer cows", npcs: &[81, 397], zone: (3254, 3255, 3266, 3300), camp: (3257, 3284), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const T_COWS: Pen = Pen { name: "slayer cows", npcs: &[81, 397], zone: (3254, 3255, 3266, 3300), camp: (3257, 3284), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// bats (Turael): 8 spawns of small_bat north-east of Varrock (140 ticks, risk 0)
-pub const T_BATS: Pen = Pen { name: "slayer bats", npcs: &[412], zone: (3338, 3475, 3373, 3500), camp: (3353, 3489), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const T_BATS: Pen = Pen { name: "slayer bats", npcs: &[412], zone: (3338, 3475, 3373, 3500), camp: (3353, 3489), loot: 0, cap: 4, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// dogs (Turael): 4 spawns of guarddog in East Ardougne (457 ticks, 60 coins of fares, risk 9)
-pub const T_DOGS: Pen = Pen { name: "slayer guard dogs", npcs: &[99], zone: (2620, 3312, 2649, 3330), camp: (2641, 3320), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const T_DOGS: Pen = Pen { name: "slayer guard dogs", npcs: &[99], zone: (2620, 3312, 2649, 3330), camp: (2641, 3320), loot: 0, cap: 2, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// dwarves (Turael): 6 spawns of dwarf_normal at Ice Mountain, north of Falador (78 ticks, risk 0)
-pub const T_DWARVES: Pen = Pen { name: "slayer dwarves", npcs: &[118], zone: (2995, 3432, 3032, 3456), camp: (3015, 3445), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const T_DWARVES: Pen = Pen { name: "slayer dwarves", npcs: &[118], zone: (2995, 3432, 3032, 3456), camp: (3015, 3445), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// ghosts (Turael): 6 spawns at the Wilderness ruins, level 17-18 (112 ticks, risk 0)
-pub const T_GHOSTS: Pen = Pen { name: "slayer ghosts wild", npcs: &[103], zone: (3269, 3647, 3293, 3667), camp: (3282, 3662), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const T_GHOSTS: Pen = Pen { name: "slayer ghosts wild", npcs: &[103], zone: (3269, 3647, 3293, 3667), camp: (3282, 3662), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// monkeys (Turael): 7 spawns on Karamja by the Musa Point dock (538 ticks, 30 coins: the boat; risk 12)
-pub const T_MONKEYS: Pen = Pen { name: "slayer monkeys", npcs: &[132], zone: (2890, 3070, 2912, 3087), camp: (2902, 3080), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const T_MONKEYS: Pen = Pen { name: "slayer monkeys", npcs: &[132], zone: (2890, 3070, 2912, 3087), camp: (2902, 3080), loot: 0, cap: 3, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// rats (Turael): 23 spawns of rat/giantrat in the Lumbridge swamp (204 ticks, risk 0)
-pub const T_RATS: Pen = Pen { name: "slayer rats", npcs: &[47, 86, 87], zone: (3188, 3169, 3218, 3212), camp: (3205, 3203), loot: 0, cap: 8, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const T_RATS: Pen = Pen { name: "slayer rats", npcs: &[47, 86, 87], zone: (3188, 3169, 3218, 3212), camp: (3205, 3203), loot: 0, cap: 8, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 /// wolves (Turael): 11 spawns on White Wolf Mountain (290 ticks, risk 37)
-pub const T_WOLVES: Pen = Pen { name: "slayer white wolves", npcs: &[96, 97, 142], zone: (2828, 3492, 2868, 3518), camp: (2839, 3507), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+pub const T_WOLVES: Pen = Pen { name: "slayer white wolves", npcs: &[96, 97, 142], zone: (2828, 3492, 2868, 3518), camp: (2839, 3507), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 
 /// chaos druids (Krystilia): 11 spawns in the Edgeville Dungeon's Wilderness part, past the gate (69 ticks, risk 0)
 /// (farm::in_dungeon covers it, so recovery doesn't read the bot as lost)
-pub const K_CHAOS_DRUIDS: Pen = Pen { name: "slayer chaos druids wild", npcs: &[181], zone: (3100, 9922, 3118, 9946), camp: (3110, 9936), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "" };
+pub const K_CHAOS_DRUIDS: Pen = Pen { name: "slayer chaos druids wild", npcs: &[181], zone: (3100, 9922, 3118, 9946), camp: (3110, 9936), loot: 0, cap: 5, bones: 0, min_hp: 0, min_att: 0, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: crate::farm::NO_UNDER };
 
 /// the pens a Slayer Steel has worked end to end on tw-slayer: the first five by slayertest's unattended run, the rest by
 /// pinned probes (rcarmy "slayer_probe", 3 kills each, a Steel-stat account with adamant, 2026-11-27; times and deaths
@@ -203,10 +204,10 @@ static EVENTS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
 /// the log line, and for the lines triage and the reports need, the event too
 fn say(name: &str, msg: String, event: bool) {
     eprintln!("[rcarmy] SLAYER {name}: {msg}");
-    if event { EVENTS.lock().unwrap().push(format!("{name}: SLAYER {msg}")); }
+    if event { EVENTS.lock().push(format!("{name}: SLAYER {msg}")); }
 }
 /// rcarmy drains these into its event stream every frame (bots/tools/triage.py classes "slayer-stuck", "slayer-unsafe")
-pub fn drain_events() -> Vec<String> { std::mem::take(&mut *EVENTS.lock().unwrap()) }
+pub fn drain_events() -> Vec<String> { std::mem::take(&mut *EVENTS.lock()) }
 static PROBE: LazyLock<Mutex<HashMap<String, Vec<u32>>>> = LazyLock::new(Default::default);
 static TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// TEST WORLDS ONLY: "slayer_key_test": true sets the test-only %slayer_key_test each session (Larran's key 1 in 1)
@@ -217,25 +218,25 @@ static PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0)
 pub fn set_port(p: u16) { PORT.store(p, std::sync::atomic::Ordering::Relaxed); }
 /// the control file's "slayer" (names or a count), "slayer_test" and "slayer_probe"
 pub fn set_control(v: &serde_json::Value, test: &serde_json::Value, probe: &serde_json::Value, keytest: &serde_json::Value) {
-    if let Some(a) = v.as_array() { *NAMES.lock().unwrap() = a.iter().filter_map(|x| x.as_str().map(String::from)).collect(); *COUNT.lock().unwrap() = None; }
-    else if let Some(n) = v.as_u64() { NAMES.lock().unwrap().clear(); *COUNT.lock().unwrap() = Some(n as usize); }
-    else { NAMES.lock().unwrap().clear(); *COUNT.lock().unwrap() = None; }
+    if let Some(a) = v.as_array() { *NAMES.lock() = a.iter().filter_map(|x| x.as_str().map(String::from)).collect(); *COUNT.lock() = None; }
+    else if let Some(n) = v.as_u64() { NAMES.lock().clear(); *COUNT.lock() = Some(n as usize); }
+    else { NAMES.lock().clear(); *COUNT.lock() = None; }
     let world0 = PORT.load(std::sync::atomic::Ordering::Relaxed) == 43594;
     TEST.store(*test == true && !world0, std::sync::atomic::Ordering::Relaxed);
     KEYTEST.store(*keytest == true && !world0, std::sync::atomic::Ordering::Relaxed);
-    let mut pr = PROBE.lock().unwrap();
+    let mut pr = PROBE.lock();
     pr.clear();
     if !world0 { if let Some(m) = probe.as_object() {
         for (k, ids) in m { pr.insert(k.clone(), ids.as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as u32)).collect()).unwrap_or_default()); }
     } }
 }
 fn test_mode() -> bool { TEST.load(std::sync::atomic::Ordering::Relaxed) }
-fn probing(name: &str) -> bool { PROBE.lock().unwrap().contains_key(name) }
+fn probing(name: &str) -> bool { PROBE.lock().contains_key(name) }
 
 pub fn enabled(name: &str) -> bool {
-    if NAMES.lock().unwrap().contains(name) { return true; }
-    let Some(n) = *COUNT.lock().unwrap() else { return false };
-    FIGHTERS.lock().unwrap().iter().take(n).any(|f| f == name)
+    if NAMES.lock().contains(name) { return true; }
+    let Some(n) = *COUNT.lock() else { return false };
+    FIGHTERS.lock().iter().take(n).any(|f| f == name)
 }
 
 /// the pen serving a task, proven or not
@@ -248,16 +249,16 @@ pub fn turael_keeps(t: &Task) -> bool { TURAEL_TASKS.contains(&t.name.as_str()) 
 /// the pen serving this fighter's task (farm::pen_of asks this first, ahead of its deal and re-deals)
 pub fn pen(name: &str) -> Option<&'static Pen> {
     if !enabled(name) { return None; }
-    let st = ST.lock().unwrap();
+    let st = ST.lock();
     let t = st.get(name)?.task.as_ref()?;
     pen_for_task(t)
 }
-pub fn task(name: &str) -> Option<Task> { ST.lock().unwrap().get(name).and_then(|s| s.task.clone()) }
+pub fn task(name: &str) -> Option<Task> { ST.lock().get(name).and_then(|s| s.task.clone()) }
 
 /// rcarmy's failed action: a "no safe path" or "no path" while on a task marks its route unsafe (a reason to see Turael)
 pub fn failed(name: &str, why: &str) {
     if !enabled(name) || !(why.contains("no safe path") || why.contains("webwalk: no path")) { return; }
-    let mut all = ST.lock().unwrap();
+    let mut all = ST.lock();
     if let Some(st) = all.get_mut(name).filter(|s| s.task.is_some() && !s.unsafe_route) {
         st.unsafe_route = true;
         say(name, format!("UNSAFE route for {:?}: {why}", st.task.as_ref().map(|t| &t.name)), true);
@@ -298,9 +299,9 @@ fn master_name(m: u16) -> &'static str { match m { KRYSTILIA => "Krystilia", TUR
 /// Every frame, for every fighter: read the game's Slayer lines (messages by sequence number, so rcarmy's per-frame
 /// drain of `w.messages` doesn't hide them, and the master's chat page while the dialogue runs).
 pub fn observe(name: &str, w: &World) {
-    FIGHTERS.lock().unwrap().insert(name.to_string());
+    FIGHTERS.lock().insert(name.to_string());
     if !enabled(name) { return; }
-    let mut all = ST.lock().unwrap();
+    let mut all = ST.lock();
     let st = all.entry(name.to_string()).or_default();
     // a new session (relog, reload) starts the World's counters again: read from the start, and ask the gem first
     if w.msg_seq < st.seq || w.chat_seq < st.chat_seen { st.seq = 0; st.chat_seen = 0; st.probed = false; st.keytest_sent = false; }
@@ -424,7 +425,7 @@ fn gem_check() -> Vec<Action> { vec![Action::Wield { obj: GEM, until: Cond::Any(
 /// hand a task it can't work to Turael. None: fight (farm's pen logic, with `pen` serving the task).
 pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
     if !enabled(name) || w.region() == crate::world::Region::TutorialIsland { return None; }
-    let mut all = ST.lock().unwrap();
+    let mut all = ST.lock();
     let st = all.entry(name.to_string()).or_default();
     // the gem: 1 coin from Krystilia, next to Edgeville bank (Vannaka's Trade is op4; Action::Shop sends op3)
     if !w.has(GEM) && w.inv.count(crate::ids::COINS) >= 1 {
@@ -443,7 +444,7 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
         if !st.probed && w.inv.slots.iter().all(|s| s.is_none()) { return Some(vec![Action::Wait { until: Cond::Has(GEM), timeout: 3 }]); }
         // TEST: pin the next probe task (proving its pen); the bot reads it back from the gem
         if test_mode() || probing(name) {
-            let next = PROBE.lock().unwrap().get(name).and_then(|ids| ids.get(st.probe_at).copied());
+            let next = PROBE.lock().get(name).and_then(|ids| ids.get(st.probe_at).copied());
             if let Some(id) = next {
                 st.probe_at += 1; st.shrunk = true; st.check_due = false;
                 say(name, format!("PROBE task {id} ({} of the list)", st.probe_at), true);
@@ -496,11 +497,11 @@ pub fn plan(name: &str, w: &World) -> Option<Vec<Action>> {
 }
 
 /// 30-point skips so far
-pub fn skips(name: &str) -> u32 { ST.lock().unwrap().get(name).map(|s| s.skips).unwrap_or(0) }
+pub fn skips(name: &str) -> u32 { ST.lock().get(name).map(|s| s.skips).unwrap_or(0) }
 /// Turael swaps so far
-pub fn swaps(name: &str) -> u32 { ST.lock().unwrap().get(name).map(|s| s.swaps).unwrap_or(0) }
+pub fn swaps(name: &str) -> u32 { ST.lock().get(name).map(|s| s.swaps).unwrap_or(0) }
 /// completed tasks so far: (task, Krystilia's?)
-pub fn done(name: &str) -> Vec<(String, bool)> { ST.lock().unwrap().get(name).map(|s| s.done.iter().map(|(n, w, _)| (n.clone(), *w)).collect()).unwrap_or_default() }
+pub fn done(name: &str) -> Vec<(String, bool)> { ST.lock().get(name).map(|s| s.done.iter().map(|(n, w, _)| (n.clone(), *w)).collect()).unwrap_or_default() }
 
 #[cfg(test)]
 mod tests {

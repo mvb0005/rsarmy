@@ -19,7 +19,8 @@
 //! knock door, a back door that opens outward only once he gave us the map), the yard behind it and the stile, and
 //! Harold's room upstairs in the Toad and Chicken (a knock door). The spec walks each transition itself.
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 
 use super::boxes::Area;
 use super::{db, journal_text, Do, Done, Quest};
@@ -207,7 +208,7 @@ static PURSE: LazyLock<Mutex<HashMap<u16, (u32, u64)>>> = LazyLock::new(Default:
 /// The next bet: his purse + 1, so a win empties it (the IOU), at most MAX_BET. The purse follows the dice messages
 /// since the last call; a win that paid out (no IOU) means it held more than we thought.
 pub fn bet(w: &World) -> u32 {
-    let mut m = PURSE.lock().unwrap();
+    let mut m = PURSE.lock();
     let e = m.entry(w.pid.unwrap_or(0)).or_insert((100, 0));
     for (seq, msg) in w.recent.iter() {
         if *seq <= e.1 { continue; }

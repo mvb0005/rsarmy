@@ -215,7 +215,7 @@ fn trees_near(locs: &[[i32; 3]]) -> Vec<crate::claims::Key> {
 
 /// which Steel cuts which training tree (task::gather's claims, one Steel a tree). Quest-side: the fleet's table lives
 /// in Shared, which the quest planner doesn't see, and the fleet's cutters work their own sites, not this field.
-static CLAIMS: std::sync::LazyLock<std::sync::Mutex<crate::claims::Claims>> = std::sync::LazyLock::new(Default::default);
+static CLAIMS: std::sync::LazyLock<parking_lot::Mutex<crate::claims::Claims>> = std::sync::LazyLock::new(Default::default);
 
 /// One log from the training trees, through the fleet's gather loop (task::gather: the nearest unclaimed standing tree,
 /// web-walk beside it when out of sight). Every tree falls after one log, and before this (Do::OpLocAny, no claims)
@@ -226,7 +226,7 @@ static CLAIMS: std::sync::LazyLock<std::sync::Mutex<crate::claims::Claims>> = st
 pub fn chop_actions(who: &str, w: &World, st: &mut crate::task::gather::State) -> Vec<crate::exec::Action> {
     use crate::task::gather::{Full, Gather, Source};
     let g = Gather { task: "train", source: Source::Locs { locs: trees().to_vec(), per: 1, home: None }, full: Full::Caller };
-    let v = crate::task::gather::step(&g, who, w, st, &mut CLAIMS.lock().unwrap_or_else(|e| e.into_inner()));
+    let v = crate::task::gather::step(&g, who, w, st, &mut CLAIMS.lock());
     match v.first() {
         Some(crate::exec::Action::OpLoc { id, x, z, .. }) if w.loc_changed(*x, *z).is_some_and(|c| c != *id) => vec![],
         // a bronze axe at level 1 rolls 64..200/256 (trees.dbrow successchance), ~25% every 4 ticks: gather's 15 s (with
@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn fletching_needs_a_knife_then_an_axe_then_logs() {
         // empty_pickaxe_shop_moves_training_on marks Bob (519, axes too) sold out meanwhile: no axe to buy, None below
-        let _g = super::super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = super::super::SHOP_OUT_TEST.lock();
         let mut w = steel(&[(STAT_FLETCHING, 1)]);
         assert_eq!(train("auto:desertrescue", &w, 0), None, "no knife held or banked: nothing (no source)");
         w.bank.slots = vec![Some((KNIFE, 1))];
@@ -609,7 +609,7 @@ mod tests {
     #[test]
     fn firemaking_cuts_a_load_then_burns_it_all() {
         // empty_tinderbox_shop_skips_firemaking marks the shop sold out meanwhile
-        let _g = super::super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = super::super::SHOP_OUT_TEST.lock();
         let mut w = steel(&[(STAT_FIREMAKING, 1)]);
         assert_eq!(label("auto:seaslug", &w), "training Firemaking 1/30");
         assert_eq!(train("auto:seaslug", &w, 0).unwrap().1, Do::Buy { npc: 520, at: (0, 3209, 3247), obj: TINDERBOX, slot: 4 });
@@ -628,9 +628,9 @@ mod tests {
 
     #[test]
     fn empty_tinderbox_shop_skips_firemaking() {
-        let _g = super::super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = super::super::SHOP_OUT_TEST.lock();
         struct Restock;
-        impl Drop for Restock { fn drop(&mut self) { super::super::SHOP_OUT.lock().unwrap().remove(&520); } }
+        impl Drop for Restock { fn drop(&mut self) { super::super::SHOP_OUT.lock().remove(&520); } }
         let _r = Restock;
         let w = steel(&[(STAT_FIREMAKING, 1)]);
         super::super::note_failure("shop at npc 520: out of stock");
@@ -760,7 +760,7 @@ mod tests {
 
     #[test]
     fn crafting_kills_cows_tans_the_load_then_sews_it() {
-        let _g = super::super::SHOP_OUT_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = super::super::SHOP_OUT_TEST.lock();
         let ew = "auto:elemental_workshop";
         let mut w = steel(&[(STAT_CRAFTING, 1)]);
         let (l, d) = train(ew, &w, 0).unwrap();

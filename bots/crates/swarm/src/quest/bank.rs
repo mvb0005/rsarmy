@@ -9,7 +9,8 @@
 //! per 16×16 cell and caps key.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::ids::{LOC_BANK_BOOTH as B, LOC_BANK_BOOTH_DRAYNOR as DRAYNOR};
@@ -55,9 +56,9 @@ pub fn nearest(w: &World) -> Booth {
     let Some(g) = crate::webwalk::graph() else { return DRAYNOR };
     let caps = crate::webwalk::graph::Caps::of(w);
     let key = (level, x >> 4, z >> 4, crate::webwalk::service::caps_key(g, &caps));
-    if let Some((b, t)) = CACHE.lock().unwrap().get(&key) { if t.elapsed() < TTL { return *b; } }
+    if let Some((b, t)) = CACHE.lock().get(&key) { if t.elapsed() < TTL { return *b; } }
     let b = rank(g, (level, x, z), &caps).first().map(|e| e.0).unwrap_or(DRAYNOR);
-    CACHE.lock().unwrap().insert(key, (b, Instant::now()));
+    CACHE.lock().insert(key, (b, Instant::now()));
     b
 }
 
@@ -69,7 +70,7 @@ pub fn rank(g: &crate::webwalk::graph::Graph, from: (u8, i32, i32), caps: &crate
     let mut by_line: Vec<Booth> = BANKS.iter().map(|e| e.1).filter(|b| *b != DRAYNOR).collect();
     by_line.sort_by_key(|b| (b.1 - x).abs().max((b.2 - sz).abs()));
     let cands = std::iter::once(DRAYNOR).chain(by_line.into_iter().take(CANDIDATES));
-    let mut guard = SEARCH.lock().unwrap();
+    let mut guard = SEARCH.lock();
     let s = guard.get_or_insert_with(|| Search::new(g));
     let mut out: Vec<(Booth, u32)> = vec![];
     for b in cands {

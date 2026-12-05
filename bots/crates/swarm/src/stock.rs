@@ -12,7 +12,8 @@
 //! the steel and mithril kits the recruits will wear at Defence 5 and 20, and keep levelling toward the adamant armour (77-88),
 //! instead of idling at 67-75.
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::army::{Job, Member, Shared};
@@ -101,11 +102,13 @@ fn under(level: u8, have: &dyn Fn(u16) -> u32, mult: u32) -> Vec<(u32, usize, &'
 /// The stock's next piece for a Smith of `level`: of the pieces under target that it can smith from the bars it holds or
 /// banks (`bars`), the one furthest below its target (ties: STOCK order, so axes first). With none, the same against the raised
 /// targets (RAISE). With none of those and `xp` (the xp lead, fleet.rs xp_lead): the best-xp piece its bars make (`xp_piece`). None: nothing to make.
-pub fn pick(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool) -> Option<&'static Gear> {
+pub fn pick(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool) -> Option<&'static Gear> { pick_with(level, bars, have, xp, &|_| true) }
+/// `pick`, with the xp piece only from a bar the fleet holds over its reserves (`room`: xp_room)
+pub fn pick_with(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool, room: &dyn Fn(u16) -> bool) -> Option<&'static Gear> {
     RAISE.iter().find_map(|m| {
         under(level, have, *m).into_iter().filter(|(_, _, g)| g.smith.as_ref().is_some_and(|sm| sm.bar.is_some_and(|b| bars(b) >= sm.bars)))
             .min_by_key(|(r, i, _)| (*r, *i)).map(|(_, _, g)| g)
-    }).or_else(|| if xp { xp_piece(level, bars) } else { None })
+    }).or_else(|| if xp { xp_piece(level, &|b| if room(b) { bars(b) } else { 0 }) } else { None })
 }
 
 // ---------------------------------------------------------------- xp mode (2026-11-26, backlog 13)
@@ -121,6 +124,11 @@ pub fn bar_xp(bar: u16) -> u32 {
 }
 /// bars the fleet keeps for the stock and the book before any goes to xp (steel kits are 12 bars, an adamant set 260)
 pub const XP_RESERVE: [(u16, u32); 3] = [(crate::fleet::ADAMANT_BAR, 300), (crate::fleet::MITHRIL_BAR, 1000), (crate::fleet::STEEL_BAR, 4000)];
+/// what the fleet keeps of `bar` before any is smithed for xp: XP_RESERVE plus the toll reserve (`toll`, toll.rs: the bars owed to the
+/// Architect's Works, audit F3)
+pub fn xp_keep(bar: u16, toll: u32) -> u32 { XP_RESERVE.iter().find(|(b, _)| *b == bar).map_or(0, |(_, k)| *k) + toll }
+/// the xp lead may smith `bar` for xp: the fleet holds (`made`, every Smith's bars) more than it keeps
+pub fn xp_room(bar: u16, made: u32, toll: u32) -> bool { XP_RESERVE.iter().any(|(b, _)| *b == bar) && made > xp_keep(bar, toll) }
 /// the level of the stock's top piece: a Smith at it has nothing more to gain here
 pub fn top_level() -> u8 {
     STOCK.iter().filter_map(|(o, _, _)| gear::get(*o)?.smith.as_ref().map(|sm| sm.level)).max().unwrap_or(99)
@@ -136,9 +144,9 @@ pub fn xp_piece(level: u8, bars: &dyn Fn(u16) -> u32) -> Option<&'static Gear> {
     }).max_by_key(|(k, _)| *k).map(|(_, g)| g)
 }
 /// The bars the lead Smith's xp work wants from the courier (anvil_short), best xp first: each bar with `made` (bars the Smiths hold
-/// and bank, all of them) over its XP_RESERVE by a pack-full, with the bars of its biggest piece at `level`.
-pub fn xp_bars(level: u8, made: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
-    let mut v: Vec<(u16, u32)> = XP_RESERVE.iter().filter(|(b, keep)| made(*b) >= keep + 28).filter_map(|(b, _)| {
+/// and bank, all of them) over its XP_RESERVE plus the toll reserve (`toll`, by bar) by a pack-full, with the bars of its biggest piece at `level`.
+pub fn xp_bars(level: u8, made: &dyn Fn(u16) -> u32, toll: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
+    let mut v: Vec<(u16, u32)> = XP_RESERVE.iter().filter(|(b, _)| made(*b) >= xp_keep(*b, toll(*b)) + 28).filter_map(|(b, _)| {
         let per = STOCK.iter().filter_map(|(o, _, _)| gear::get(*o)?.smith.as_ref().filter(|sm| sm.bar == Some(*b) && sm.col > 0 && sm.level <= level).map(|sm| sm.bars)).max()?;
         Some((*b, per))
     }).collect();
@@ -170,14 +178,14 @@ pub fn bars_wanted(level: u8, have: &dyn Fn(u16) -> u32) -> Vec<(u16, u32)> {
 /// what each Smith is smithing for the stock (the anvil menu click reads it, fleet.rs smith_ui)
 static MAKING: LazyLock<Mutex<HashMap<String, u16>>> = LazyLock::new(Default::default);
 pub fn set_making(smith: &str, obj: Option<u16>) {
-    let mut m = MAKING.lock().unwrap();
+    let mut m = MAKING.lock();
     match obj { Some(o) => { m.insert(smith.to_string(), o); } None => { m.remove(smith); } }
 }
-pub fn making(smith: &str) -> Option<&'static Gear> { MAKING.lock().unwrap().get(smith).and_then(|o| gear::get(*o)) }
+pub fn making(smith: &str) -> Option<&'static Gear> { MAKING.lock().get(smith).and_then(|o| gear::get(*o)) }
 /// when a Smith last withdrew its pieces as notes for the courier
 static HANDING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// The Smith holds notes it withdrew for the courier recently: its bank steps keep them in the pack.
-pub fn keep_certs(smith: &str) -> bool { HANDING.lock().unwrap().get(smith).is_some_and(|t| t.elapsed() < HAND_HOLD) }
+pub fn keep_certs(smith: &str) -> bool { HANDING.lock().get(smith).is_some_and(|t| t.elapsed() < HAND_HOLD) }
 /// A hand-over is due: HAND_MIN pieces or more banked that the Quartermaster wants (`wanted`), none held as notes, a courier stationed at the anvils, and no
 /// withdraw in the last HAND_HOLD.
 pub fn hand_due(smith: &str, w: &World, courier_here: bool, wanted: &dyn Fn(u16) -> bool) -> bool {
@@ -185,7 +193,7 @@ pub fn hand_due(smith: &str, w: &World, courier_here: bool, wanted: &dyn Fn(u16)
 }
 /// The withdraw step of a hand-over (at the booth): every banked piece out noted; starts the HAND_HOLD clock.
 pub fn hand_ops(smith: &str, w: &World, wanted: &dyn Fn(u16) -> bool) -> Vec<BankOp> {
-    HANDING.lock().unwrap().insert(smith.to_string(), Instant::now());
+    HANDING.lock().insert(smith.to_string(), Instant::now());
     STOCK.iter().filter(|s| wanted(s.0) && w.bank.count(s.0) > 0).map(|s| BankOp::Withdraw { obj: s.0, got: s.1, noted: true, min: 1 }).collect()
 }
 /// A Smith holding stock notes at the anvils with a courier stationed there: (the courier, the load). The think runs the
@@ -198,8 +206,8 @@ pub fn handover(smith: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(Stri
     if load.is_empty() { return None; }
     let spec = crate::supply::ware_desk();
     if !w.pos().is_some_and(|(x, z, l)| l == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius) { return None; }
-    let owner = crate::supply::station_courier(&sh.lock().unwrap())?;
-    OFFER.lock().unwrap().insert(smith.to_string(), (Instant::now(), load.clone()));
+    let owner = crate::supply::station_courier(&sh.lock())?;
+    OFFER.lock().insert(smith.to_string(), (Instant::now(), load.clone()));
     Some((owner, load))
 }
 /// each Smith's stock-note load as its last hand-over think saw it (pack + offer): the courier's side reads it while the notes sit
@@ -213,7 +221,7 @@ pub fn ware_load(s: &Shared, partner: &str) -> Option<Vec<(u16, u32)>> {
     let v: Vec<(u16, u32)> = STOCK.iter().filter(|st| l.inv.iter().any(|(o, n)| *o == st.1 && *n > 0)).map(|st| (st.1, 0)).collect();
     if !v.is_empty() { return Some(v); }
     // (mid-window: the notes are in its offer; its hand-over think said so within the last 30 s)
-    OFFER.lock().unwrap().get(partner).filter(|(t, v)| t.elapsed() < Duration::from_secs(30) && !v.is_empty()).map(|(_, v)| v.clone())
+    OFFER.lock().get(partner).filter(|(t, v)| t.elapsed() < Duration::from_secs(30) && !v.is_empty()).map(|(_, v)| v.clone())
 }
 /// The Quartermaster's side of qm_in for a courier's stock notes
 pub fn qm_load(s: &Shared, partner: &str) -> Vec<(u16, u32)> {
@@ -225,8 +233,8 @@ pub fn qm_load(s: &Shared, partner: &str) -> Vec<(u16, u32)> {
 // ---------------------------------------------------------------- the courier's side
 /// couriers on a stock run → when it started
 static RUN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-pub fn on_run(name: &str) -> bool { RUN.lock().unwrap().get(name).is_some_and(|t| t.elapsed() < RUN_MAX) }
-fn end_run(name: &str) { RUN.lock().unwrap().remove(name); }
+pub fn on_run(name: &str) -> bool { RUN.lock().get(name).is_some_and(|t| t.elapsed() < RUN_MAX) }
+fn end_run(name: &str) { RUN.lock().remove(name); }
 /// The courier's stock errands (courier.rs ware_plan, with no book wares to deliver): notes from the Smiths into the Varrock
 /// west bank; with RUN_MIN banked, the run to the Quartermaster (withdraw noted at Falador west, then stand at qm_in: the think
 /// runs the desk). `bank_near_station`: the nearest bank's step, when the courier stands at the anvils. None: nothing to do.
@@ -235,7 +243,7 @@ pub fn courier_plan(m: &Member, w: &World, at_station: bool, bank: &dyn Fn(Vec<B
     let held = has_certs(w);
     let running = on_run(&m.name);
     // (notes held at the anvils go in before any axe run: stock_errand asks axe_plan first)
-    if !running { RUN.lock().unwrap().remove(&m.name); }
+    if !running { RUN.lock().remove(&m.name); }
     // 1. the origin bank: notes from the Smiths go in at Varrock west (deposit un-notes them)
     if held && !running && at_station {
         note("banking the Smiths' stock notes at Varrock west");
@@ -243,7 +251,7 @@ pub fn courier_plan(m: &Member, w: &World, at_station: bool, bank: &dyn Fn(Vec<B
     }
     let banked: u32 = if w.bank_seen { STOCK.iter().map(|s| w.bank.count(s.0)).sum() } else { 0 };
     if !running && !held && banked < RUN_MIN { return None; }
-    if !running { RUN.lock().unwrap().insert(m.name.clone(), Instant::now()); }
+    if !running { RUN.lock().insert(m.name.clone(), Instant::now()); }
     let at_qm = w.pos().is_some_and(|(x, z, l)| l == 0 && z < 6400 && (x - qm.0).abs().max((z - qm.1).abs()) <= 4);
     if !at_qm {
         note(&format!("stock run: {} pieces to the Quartermaster", banked + certs_held(w).len() as u32));
@@ -277,8 +285,8 @@ static AXE_RUN: LazyLock<Mutex<HashMap<String, AxeRun>>> = LazyLock::new(Default
 static CUTLER_FULL: Mutex<Option<Instant>> = Mutex::new(None);
 /// axes the Cutler took (since start)
 static AXES_GIVEN: Mutex<u64> = Mutex::new(0);
-pub fn axe_run(name: &str) -> bool { AXE_RUN.lock().unwrap().get(name).is_some_and(|r| r.since.elapsed() < AXE_RUN_MAX) }
-fn cutler_resting() -> bool { CUTLER_FULL.lock().unwrap().is_some_and(|t| t.elapsed() < CUTLER_REST) }
+pub fn axe_run(name: &str) -> bool { AXE_RUN.lock().get(name).is_some_and(|r| r.since.elapsed() < AXE_RUN_MAX) }
+fn cutler_resting() -> bool { CUTLER_FULL.lock().is_some_and(|t| t.elapsed() < CUTLER_REST) }
 /// The courier's axe run: at the anvils with mithril axes banked (and no other courier on one), take AXE_DROP out, walk up to the
 /// knife spot, drop them, wait RECLAIM, take back what's left. None: no run.
 pub fn axe_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, at_station: bool, bank: &dyn Fn(Vec<BankOp>) -> Option<Vec<Action>>, note: &dyn Fn(&str)) -> Option<Vec<Action>> {
@@ -287,7 +295,7 @@ pub fn axe_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, at_station: bool
     let held = w.inv.count(MITHRIL_AXE);
     let at_spot = w.pos().is_some_and(|p| p.2 == lvl && w.dist(x, z) == 0);
     let on_ground = w.objs.get(&(x, z)).map_or(0, |v| v.iter().filter(|(o, _)| *o == MITHRIL_AXE).count() as u32);
-    let mut runs = AXE_RUN.lock().unwrap();
+    let mut runs = AXE_RUN.lock();
     runs.retain(|_, r| r.since.elapsed() < AXE_RUN_MAX);
     let Some(run) = runs.get_mut(&m.name) else {
         // start: banked axes, room, the Cutler not resting, nobody else on a run
@@ -297,7 +305,7 @@ pub fn axe_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, at_station: bool
         runs.insert(m.name.clone(), AxeRun { since: Instant::now(), dropped: None });
         drop(runs);
         note(&format!("axe run: {n} mithril axes out of the bank for the Cutler"));
-        sh.lock().unwrap().event(format!("{}: STOCK axe run: {n} mithril axes for the Cutler", m.name));
+        sh.lock().event(format!("{}: STOCK axe run: {n} mithril axes for the Cutler", m.name));
         return bank(vec![BankOp::WithdrawN { obj: MITHRIL_AXE, n }]);
     };
     match run.dropped {
@@ -317,16 +325,16 @@ pub fn axe_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>, at_station: bool
             let given = n.saturating_sub(held);
             runs.remove(&m.name);
             drop(runs);
-            *AXES_GIVEN.lock().unwrap() += given as u64;
-            if given == 0 { *CUTLER_FULL.lock().unwrap() = Some(Instant::now()); }
+            *AXES_GIVEN.lock() += given as u64;
+            if given == 0 { *CUTLER_FULL.lock() = Some(Instant::now()); }
             let t = format!("axe run over: the Cutler took {given} of {n}{}", if given == 0 { "; no axe run for an hour" } else { "" });
             note(&t);
-            sh.lock().unwrap().event(format!("{}: STOCK {t}", m.name));
+            sh.lock().event(format!("{}: STOCK {t}", m.name));
             None
         }
     }
 }
-pub fn axes_given() -> u64 { *AXES_GIVEN.lock().unwrap() }
+pub fn axes_given() -> u64 { *AXES_GIVEN.lock() }
 
 /// status JSON (fleet status → `stock`): per piece, the Quartermaster's bank, the fleet's stock and the target
 pub fn status(s: &Shared) -> serde_json::Value {
@@ -334,8 +342,8 @@ pub fn status(s: &Shared) -> serde_json::Value {
         (gear::get(*o).map(|g| g.key.clone()).unwrap_or_else(|| o.to_string()), serde_json::json!({ "bank": in_bank(s, *o), "have": have(s, *o), "target": t }))
     }).collect();
     let bank: u32 = STOCK.iter().map(|(o, _, _)| in_bank(s, *o)).sum();
-    serde_json::json!({ "pieces": pieces, "bank_total": bank, "runs": RUN.lock().unwrap().keys().collect::<Vec<_>>(),
-        "axes": { "given": axes_given(), "runs": AXE_RUN.lock().unwrap().keys().collect::<Vec<_>>(), "cutler_resting": cutler_resting() } })
+    serde_json::json!({ "pieces": pieces, "bank_total": bank, "runs": RUN.lock().keys().collect::<Vec<_>>(),
+        "axes": { "given": axes_given(), "runs": AXE_RUN.lock().keys().collect::<Vec<_>>(), "cutler_resting": cutler_resting() } })
 }
 
 #[cfg(test)]
@@ -487,7 +495,7 @@ mod tests {
         w.main_if = None;
         assert_eq!(handover("Zz Smith1", &w, &sh), None, "a stale offer outside a trade is nothing");
         // the courier's side, while the notes sit in the window (the Smith's live pack shows none)
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         s.roster.push(Member { name: "Zz Smith1".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) });
         s.live.insert("Zz Smith1".into(), crate::army::Live { inv: vec![(2347, 1)], ..Default::default() });
         assert_eq!(ware_load(&s, "Zz Smith1"), Some(vec![(1120, 0)]));
@@ -539,10 +547,29 @@ mod tests {
     fn xp_bars_keep_the_reserve() {
         let (steel, mith, addy) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::ADAMANT_BAR);
         let n = |s: u32, m: u32, a: u32| move |b: u16| if b == steel { s } else if b == mith { m } else if b == addy { a } else { 0 };
-        assert_eq!(xp_bars(76, &n(33_000, 2_300, 150)), vec![(mith, 5), (steel, 5)], "mithril 1000 kept, adamant 300 kept");
-        assert_eq!(xp_bars(76, &n(4_020, 1_020, 0)), vec![], "a pack-full over the reserve, not less");
-        assert_eq!(xp_bars(76, &n(4_028, 0, 400)), vec![(addy, 2), (steel, 5)], "adamant at 76: the scimitar (2 bars)");
-        assert_eq!(xp_bars(72, &n(0, 0, 400)), vec![], "no adamant piece under 73");
+        let none = |_: u16| 0;
+        assert_eq!(xp_bars(76, &n(33_000, 2_300, 150), &none), vec![(mith, 5), (steel, 5)], "mithril 1000 kept, adamant 300 kept");
+        assert_eq!(xp_bars(76, &n(4_020, 1_020, 0), &none), vec![], "a pack-full over the reserve, not less");
+        assert_eq!(xp_bars(76, &n(4_028, 0, 400), &none), vec![(addy, 2), (steel, 5)], "adamant at 76: the scimitar (2 bars)");
+        assert_eq!(xp_bars(72, &n(0, 0, 400), &none), vec![], "no adamant piece under 73");
+        // the toll reserve (toll.rs, audit F3) adds to XP_RESERVE: 13,100 steel owed keeps 17,100 out of xp
+        let tolls = move |b: u16| if b == steel { 13_100 } else { 0 };
+        assert_eq!(xp_bars(76, &n(17_120, 2_300, 0), &tolls), vec![(mith, 5)], "steel under 4,000 + 13,100 + a pack: none for xp");
+        assert_eq!(xp_bars(76, &n(17_128, 2_300, 0), &tolls), vec![(mith, 5), (steel, 5)]);
+    }
+
+    /// the xp lead's own bars: an xp piece only from a bar the fleet holds over XP_RESERVE + the toll reserve
+    #[test]
+    fn xp_room_keeps_the_toll_reserve() {
+        let (steel, mith) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR);
+        assert!(xp_room(steel, 4_001, 0));
+        assert!(!xp_room(steel, 4_001, 13_100), "owed to the Architect");
+        assert!(xp_room(steel, 17_101, 13_100));
+        assert!(!xp_room(crate::fleet::IRON_BAR, 99_999, 0), "never iron for xp");
+        let full = |_: u16| 999;
+        let room_mith_only = |b: u16| b == mith;
+        assert_eq!(pick_with(76, &|b| if b == steel || b == mith { 99 } else { 0 }, &full, true, &room_mith_only).unwrap().key, "mithril_platebody");
+        assert!(pick_with(76, &|b| if b == steel { 99 } else { 0 }, &full, true, &room_mith_only).is_none(), "steel reserved: no xp piece");
     }
 
     /// stock pieces only go to the Quartermaster while its bank is under the raised targets (the xp pieces stay in the Smith's bank)

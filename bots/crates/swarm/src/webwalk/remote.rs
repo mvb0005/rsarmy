@@ -15,7 +15,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use super::graph::Caps;
@@ -44,7 +45,7 @@ static ACTIVE: Mutex<Option<&'static Remote>> = Mutex::new(None);
 
 /// The service this process uses, if any: set by `use_addr` (the control file's "webwalk") or env RSARMY_WEBWALK.
 pub fn active() -> Option<&'static Remote> {
-    let mut a = ACTIVE.lock().unwrap();
+    let mut a = ACTIVE.lock();
     if a.is_none() {
         if let Ok(addr) = std::env::var("RSARMY_WEBWALK") { if !addr.is_empty() { *a = Some(start(addr)); } }
     }
@@ -53,7 +54,7 @@ pub fn active() -> Option<&'static Remote> {
 
 /// Point this process at a service ("" turns it off). Called by the control poll; a new address starts a new client.
 pub fn use_addr(addr: &str) {
-    let mut a = ACTIVE.lock().unwrap();
+    let mut a = ACTIVE.lock();
     match (&*a, addr.is_empty()) {
         (_, true) => *a = None,
         (Some(r), false) if r.addr == addr => {}
@@ -76,26 +77,26 @@ fn start(addr: String) -> &'static Remote {
 }
 
 impl Remote {
-    fn down(&self) -> bool { self.down_until.lock().unwrap().is_some_and(|t| Instant::now() < t) }
+    fn down(&self) -> bool { self.down_until.lock().is_some_and(|t| Instant::now() < t) }
 
     /// None = the service is down: render locally. Otherwise the same answers as the local service.
     pub fn lookup(&self, key: &Key, from: (u8, i32, i32), goal: &Goal, caps: &Caps, avoid: &Avoid) -> Option<Lookup> {
         if self.down() { return None; }
-        if let Some(r) = self.ready.lock().unwrap().get(key) { return Some(Lookup::Ready(r.clone())); }
-        if let Some((e, t)) = self.failed.lock().unwrap().get(key) { if t.elapsed() < FAIL_TTL { return Some(Lookup::Failed(e.clone())); } }
-        if !self.inflight.lock().unwrap().insert(key.clone()) { return Some(Lookup::Pending); }
-        let _ = self.tx.lock().unwrap().send(Job::Lookup(key.clone(), from, goal.clone(), caps.clone(), avoid.clone()));
+        if let Some(r) = self.ready.lock().get(key) { return Some(Lookup::Ready(r.clone())); }
+        if let Some((e, t)) = self.failed.lock().get(key) { if t.elapsed() < FAIL_TTL { return Some(Lookup::Failed(e.clone())); } }
+        if !self.inflight.lock().insert(key.clone()) { return Some(Lookup::Pending); }
+        let _ = self.tx.lock().send(Job::Lookup(key.clone(), from, goal.clone(), caps.clone(), avoid.clone()));
         Some(Lookup::Pending)
     }
 
     /// fire and forget (a measured trip, a paint)
-    pub fn fire(&self, v: serde_json::Value) { if !self.down() { let _ = self.tx.lock().unwrap().send(Job::Fire(v)); } }
+    pub fn fire(&self, v: serde_json::Value) { if !self.down() { let _ = self.tx.lock().send(Job::Fire(v)); } }
 }
 
 fn worker(r: &'static Remote, rx: Arc<Mutex<mpsc::Receiver<Job>>>) {
     let mut conn: Option<(TcpStream, BufReader<TcpStream>)> = None;
     loop {
-        let job = { let rx = rx.lock().unwrap(); match rx.recv() { Ok(j) => j, Err(_) => return } };
+        let job = { let rx = rx.lock(); match rx.recv() { Ok(j) => j, Err(_) => return } };
         let (req, key) = match &job {
             Job::Lookup(k, from, goal, caps, avoid) => (serde_json::json!({ "op": "lookup", "from": [from.0, from.1, from.2], "goal": goal, "caps": caps, "avoid": avoid }), Some(k.clone())),
             Job::Fire(v) => (v.clone(), None),
@@ -103,18 +104,18 @@ fn worker(r: &'static Remote, rx: Arc<Mutex<mpsc::Receiver<Job>>>) {
         let reply = call(&r.addr, &mut conn, &req);
         match (reply, key) {
             (Ok(v), Some(k)) => {
-                r.inflight.lock().unwrap().remove(&k);
+                r.inflight.lock().remove(&k);
                 if let Some(rd) = v.get("ready").and_then(|x| serde_json::from_value::<Render>(x.clone()).ok()) {
-                    r.ready.lock().unwrap().insert(k, Arc::new(rd));
+                    r.ready.lock().insert(k, Arc::new(rd));
                 } else if let Some(e) = v["failed"].as_str() {
-                    r.failed.lock().unwrap().insert(k, (e.to_string(), Instant::now()));
+                    r.failed.lock().insert(k, (e.to_string(), Instant::now()));
                 } // pending (the service is still rendering): the next lookup asks again
             }
             (Ok(_), None) => {}
             (Err(e), k) => {
-                if let Some(k) = k { r.inflight.lock().unwrap().remove(&k); }
+                if let Some(k) = k { r.inflight.lock().remove(&k); }
                 conn = None;
-                let mut d = r.down_until.lock().unwrap();
+                let mut d = r.down_until.lock();
                 if d.is_none_or(|t| Instant::now() >= t) { eprintln!("[rcarmy] webwalk: service at {} unreachable ({e}); rendering locally for {} s", r.addr, DOWN_FOR.as_secs()); }
                 *d = Some(Instant::now() + DOWN_FOR);
             }
@@ -170,12 +171,12 @@ fn conn(c: TcpStream, svc: &'static Service) -> std::io::Result<()> {
             }
             Some("paint") => {
                 let src = v["source"].as_str().unwrap_or("?").to_string();
-                PAINTS.lock().unwrap().get_or_insert_with(HashMap::new).insert(src, (Instant::now(), v["paint"].clone()));
+                PAINTS.lock().get_or_insert_with(HashMap::new).insert(src, (Instant::now(), v["paint"].clone()));
                 serde_json::json!({ "ok": true })
             }
             Some("info") => {
                 let (renders, hits, joins, cached) = svc.counters();
-                let paints: HashMap<String, u64> = PAINTS.lock().unwrap().as_ref().map(|m| m.iter().map(|(k, (t, _))| (k.clone(), t.elapsed().as_secs())).collect()).unwrap_or_default();
+                let paints: HashMap<String, u64> = PAINTS.lock().as_ref().map(|m| m.iter().map(|(k, (t, _))| (k.clone(), t.elapsed().as_secs())).collect()).unwrap_or_default();
                 serde_json::json!({ "renders": renders, "hits": hits, "joins": joins, "cached": cached, "paints": paints, "graph": svc.graph().version })
             }
             _ => serde_json::json!({ "error": "unknown op" }),
@@ -209,7 +210,7 @@ fn push_paths(url: &str) {
     loop {
         std::thread::sleep(Duration::from_secs(2));
         let (mut paths, mut bots) = (serde_json::Map::new(), vec![]);
-        if let Some(m) = PAINTS.lock().unwrap().as_mut() {
+        if let Some(m) = PAINTS.lock().as_mut() {
             m.retain(|_, (t, _)| t.elapsed() < Duration::from_secs(15));
             for (_, (_, p)) in m.iter() {
                 if let Some(ps) = p["paths"].as_object() { for (k, v) in ps { paths.insert(k.clone(), v.clone()); } }

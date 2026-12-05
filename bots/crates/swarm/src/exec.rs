@@ -132,6 +132,9 @@ pub enum Action {
     /// the modal and clears it). No log used for 4 s (a level-up box, a stray click): use the knife again. Done when no
     /// `log` is left.
     Fletch { knife: u16, log: u16, menu: u16, button: u16, timeout: u64 },
+    /// the same Make X batch started by using the held `item` on a loc (soft clay on the potter's wheel, crafting.rs2 craft_pottery_interface:
+    /// a skill_multi3 menu): pick `button`, answer the count with every `item` held, then let the weak queue run. Done when no `item` is left.
+    MakeAtLoc { id: u16, x: i32, z: i32, item: u16, menu: u16, button: u16, timeout: u64 },
     /// op1 a held item (OPHELD1: read, dig); resent every 3 s until `until`
     OpHeld { obj: u16, until: Cond, timeout: u64 },
     /// wield/wear a held item (OPHELD2), e.g. ghostspeak amulet
@@ -169,7 +172,7 @@ impl Action {
             Action::Route(_) => "route", Action::Travel(_) => "travel", Action::WalkTo(..) => "walk_to", Action::WalkNear(..) => "walk_near", Action::OpLocOnce { .. } => "op_loc_once", Action::OpLoc { .. } => "op_loc",
             Action::UseOnLoc { .. } => "use_on_loc", Action::OpNpc { .. } => "op_npc", Action::OpNpcId { .. } => "op_npc_id", Action::CastOnNpc { .. } => "cast_on_npc", Action::UseOnNpc { .. } => "use_on_npc", Action::TakeObj { .. } => "take_obj", Action::UseOnObj { .. } => "use_on_obj",
             Action::Dialog { .. } => "dialog", Action::Dice { .. } => "dice", Action::Drop { .. } => "drop", Action::Wait { .. } => "wait", Action::AcceptDesign => "accept_design",
-            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::Fletch { .. } => "fletch", Action::OpHeld { .. } => "op_held",
+            Action::Shop { .. } => "shop", Action::Bank { .. } => "bank", Action::BankOps { .. } => "bank_ops", Action::Button { .. } => "button", Action::Cheat { .. } => "cheat", Action::UseOnHeld { .. } => "use_on_held", Action::Fletch { .. } => "fletch", Action::MakeAtLoc { .. } => "make_at_loc", Action::OpHeld { .. } => "op_held",
             Action::Wield { .. } => "wield", Action::Unwield { .. } => "unwield",
         }
     }
@@ -201,6 +204,7 @@ impl Action {
             Action::Cheat { cmd, .. } => format!("::{cmd}"),
             Action::UseOnHeld { obj, onto, .. } => format!("use {obj} on {onto}"),
             Action::Fletch { log, button, .. } => format!("fletch {log} ({button})"),
+            Action::MakeAtLoc { id, item, button, .. } => format!("make from {item} at loc {id} ({button})"),
             Action::OpHeld { obj, .. } => format!("op1 held {obj}"),
             Action::Wield { obj, .. } => format!("wield {obj}"),
             Action::Unwield { obj, .. } => format!("unwield {obj}"),
@@ -309,7 +313,7 @@ pub const LIVELOCK_DONES: u32 = 20;
 /// ideal link (resource gone → next op read) is handoff 0 + gate 0 + 1. One `LINK` log line per minute.
 pub mod links {
     use std::collections::BTreeMap;
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
     use std::time::{Duration, Instant};
     /// a previous Done older than this many frames isn't a chain (the bot idled in between)
     pub const CONTIGUOUS_F: u64 = 10;
@@ -318,7 +322,7 @@ pub mod links {
     static AGG: Mutex<BTreeMap<&'static str, Agg>> = Mutex::new(BTreeMap::new());
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     pub fn record(kind: &'static str, handoff: u64, gate: u64) {
-        let mut m = AGG.lock().unwrap();
+        let mut m = AGG.lock();
         let a = m.entry(kind).or_default();
         a.n += 1; a.handoff += handoff; a.gate += gate; a.hist[((handoff + gate) as usize).min(15)] += 1;
     }
@@ -332,15 +336,15 @@ pub mod links {
         m.iter().filter(|(_, a)| a.n > 0).map(|(k, a)| format!("LINK {k}: n {} · handoff {:.2}f · gate {:.2}f · total p50 {}f p90 {}f",
             a.n, a.handoff as f64 / a.n as f64, a.gate as f64 / a.n as f64, pct(a, 0.5), pct(a, 0.9))).collect()
     }
-    pub fn snapshot() -> BTreeMap<&'static str, Agg> { AGG.lock().unwrap().clone() }
+    pub fn snapshot() -> BTreeMap<&'static str, Agg> { AGG.lock().clone() }
     /// every 60 s: log the last minute's links and start a new window
     pub fn maybe_report() {
-        let mut last = LAST.lock().unwrap();
+        let mut last = LAST.lock();
         let due = last.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(60);
         if !due { return; }
         *last = Some(Instant::now());
         drop(last);
-        let m = std::mem::take(&mut *AGG.lock().unwrap());
+        let m = std::mem::take(&mut *AGG.lock());
         for l in lines(&m) { eprintln!("[rcarmy] {l}"); }
     }
 }
@@ -406,6 +410,8 @@ impl Exec {
     /// a Travel is current: its timeline wants a think on every frame (tick-exact sends)
     pub fn traveling(&self) -> bool { matches!(self.current, Some(Action::Travel(_))) }
     pub fn label(&self) -> String { self.current.as_ref().map(|a| a.label()).unwrap_or_else(|| "idle".into()) }
+    /// the current action's kind (Action::kind), None when idle
+    pub fn kind(&self) -> Option<&'static str> { self.current.as_ref().map(|a| a.kind()) }
     /// how long the current action has run (None when idle): for watchdog lines
     pub fn age(&self) -> Option<Duration> { self.current.as_ref().and(self.st.started).map(|t| t.elapsed()) }
     /// "walk to 1,2 (12 s)" / "idle": what every watchdog line should name
@@ -422,7 +428,7 @@ impl Exec {
             Action::OpLocOnce { timeout, .. } | Action::OpLoc { timeout, .. } | Action::UseOnLoc { timeout, .. } | Action::OpNpc { timeout, .. } | Action::OpNpcId { timeout, .. } | Action::CastOnNpc { timeout, .. } | Action::UseOnNpc { timeout, .. }
             | Action::Dialog { timeout, .. } | Action::Wait { timeout, .. } | Action::TakeObj { timeout, .. } | Action::UseOnObj { timeout, .. } | Action::Shop { timeout, .. }
             | Action::Bank { timeout, .. } | Action::BankOps { timeout, .. } | Action::Button { timeout, .. } | Action::Cheat { timeout, .. }
-            | Action::UseOnHeld { timeout, .. } | Action::Fletch { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. }
+            | Action::UseOnHeld { timeout, .. } | Action::Fletch { timeout, .. } | Action::MakeAtLoc { timeout, .. } | Action::OpHeld { timeout, .. } | Action::Wield { timeout, .. } | Action::Unwield { timeout, .. }
             | Action::Dice { timeout, .. } => *timeout,
             Action::WalkTo(..) => 60,
             Action::WalkNear(..) => 30,
@@ -522,6 +528,16 @@ impl Exec {
         let since_send = self.st.last_send.map(|t| now.duration_since(t)).unwrap_or(Duration::MAX);
         let run = self.run(w);
         let r = match &a {
+            // inside Aubury's essence mine web walking has no way out (the portal lands where the wizard stands: no fixed transport), so
+            // any trip to the outside would fail "no path ... 825 tiles". A bot teleported in mid-flee (mugger, Hal Gabbro / Juno Basalt /
+            // Una Feldspar 2026-12-01) or mid-hand-over (Barite, Ned Sunstone) takes the portal first, then the trip runs from the surface.
+            Action::Travel(crate::webwalk::render::Goal::Near { x, z, .. }) if w.region() == Region::Mine && !((2870..2960).contains(x) && (4790..4880).contains(z)) => {
+                self.queue.push_front(a.clone());
+                let p = crate::army::nearest_portal(w);
+                self.current = Some(Action::OpLoc { op: 1, id: p.0, x: p.1, z: p.2, until: Cond::NotRegion(Region::Mine), timeout: 40, resend: 4 });
+                self.st = St { started: Some(now), msg0: w.msg_seq, ..St::default() };
+                return Status::Running;
+            }
             Action::Travel(goal) => match crate::travel::tick(&mut self.st.travel, &self.name, goal, w, out, run && !(self.walk && w.inv.count(crate::ids::ESSENCE) > 0), self.fast) {
                 // a failed trip ends like any failed action: it stayed current and re-failed "no path" every frame (4/s),
                 // so the planner (the quest role's fare check: coins, then the trip again) never ran until the 210 s
@@ -630,7 +646,7 @@ impl Exec {
             }
             Action::UseOnLoc { id, x, z, obj, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
-                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {obj} on loc {id}: timed out at {:?}", w.pos())); }
+                else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("use {obj} on loc {id}: timed out at {:?} (heard {:?})", w.pos(), w.recent.iter().rev().take(3).map(|(_, m)| m.chars().take(60).collect::<String>()).collect::<Vec<_>>())); }
                 else {
                     // standing at the loc already (one cook after another): no need to wait out the 1.2 s stillness
                     if since_send >= Duration::from_secs(6) && (still >= Duration::from_millis(1200) || w.dist(*x, *z) <= 1) {
@@ -699,13 +715,42 @@ impl Exec {
                 }
                 Status::Running
             }
+            Action::MakeAtLoc { id, x, z, item, menu, button, timeout } => {
+                let n = w.inv.count(*item);
+                if n == 0 { return Status::Done; }
+                if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("make from {item} at loc {id}: timed out with {n} left")); }
+                if self.st.prog.is_none_or(|(c, _)| c != n as usize) { self.st.prog = Some((n as usize, now)); }
+                let still = self.st.prog.map(|(_, t)| now.duration_since(t)).unwrap_or_default();
+                if let Some(seq) = self.st.fl_count {
+                    if w.count_dialog_seq > seq { out.resume_count(n as i32); self.st.fl_count = None; self.st.last_send = Some(now); self.st.prog = Some((n as usize, now)); }
+                    else if since_send >= Duration::from_secs(3) { self.st.fl_count = None; }
+                    return Status::Running;
+                }
+                if w.chat == Some(*menu) && w.chat_seq > self.st.fl_chat && self.st.last_send.is_some() {
+                    out.if_button(*button); self.st.fl_chat = w.chat_seq; self.st.fl_count = Some(w.count_dialog_seq); self.st.last_send = Some(now);
+                    return Status::Running;
+                }
+                // first use, or the batch stalled (a level-up box ends it): the soft clay on the wheel again
+                if self.st.last_send.is_none() || (still >= Duration::from_secs(4) && since_send >= Duration::from_secs(4)) {
+                    match w.inv.first_slot(*item) {
+                        Some(slot) => {
+                            if w.chat.is_some_and(|c| c != *menu) { out.resume(); }
+                            let a = self.appr(*id, *x, *z); out.op_loc_u(*id, *x, *z, a, *item, slot, run);
+                            self.st.fl_chat = w.chat_seq; self.st.last_send = Some(now); self.st.prog = Some((n as usize, now));
+                        }
+                        None => return self.fail(format!("make from {item}: not in inventory")),
+                    }
+                }
+                Status::Running
+            }
             Action::OpHeld { obj, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("op1 held {obj}: timed out")); }
                 else {
                     if since_send >= Duration::from_secs(3) {
                         match w.inv.first_slot(*obj) {
-                            Some(slot) => { out.op_held1(*obj, slot); self.st.last_send = Some(now); }
+                            // (a casket's objbox is a paused chat: the item is already ours, the next open resumes it)
+                            Some(slot) => { if w.chat.is_some() { out.resume(); } out.op_held1(*obj, slot); self.st.last_send = Some(now); }
                             None => return self.fail(format!("op1 held {obj}: not held")),
                         }
                     }
@@ -830,7 +875,8 @@ impl Exec {
             Action::OpNpcId { op, nid, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 // a pickpocket mark we can't walk to ("I can't reach that!" three times): bar it for every job and fail now (Fen Beryl, BankFerry, 2026-11-26: the rc pod's failure path never barred it)
-                else if *op == 3 && w.msg_since(self.st.msg0, "I can't reach that") && elapsed > Duration::from_secs(6) { crate::fleet::bar_mark(*nid); return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
+                // (not while stunned: a failed pick stuns, the movecheck cancels our walk to the mark and the engine answers "I can't reach that!" for a mark beside us; five BankFerries barred both Yanille men that way, 2026-11-30)
+                else if *op == 3 && w.msg_since(self.st.msg0, "I can't reach that") && !w.msg_since(self.st.msg0, "stunned") && elapsed > Duration::from_secs(6) { crate::fleet::bar_mark(*nid); return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
                 else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { if *op == 3 { crate::fleet::bar_mark(*nid); } return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
                 else {
                     if since_send >= Duration::from_secs(3) { out.op_npc(*op, *nid); self.st.last_send = Some(now); }

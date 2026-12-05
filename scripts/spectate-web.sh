@@ -19,9 +19,10 @@ MANIFEST=infra/k8s/base/spectate-web.yaml
 k() { kubectl --context "$CTX" -n "$NS" "$@"; }
 log() { printf '\033[1;35m[spectate-web]\033[0m %s\n' "$*"; }
 
-# the manifest must only contain the dashboard (guards against someone adding world objects to it)
+# the manifest must only contain the site (guards against someone adding world objects to it): every object is
+# spectate-web, except the media volume spectate-web-media
 kinds=$(grep -E '^  name: ' "$MANIFEST" | sort -u | awk '{print $2}' | tr '\n' ' ')
-[[ "$kinds" == "spectate-web " ]] || { echo "refusing: $MANIFEST names objects other than spectate-web: $kinds" >&2; exit 1; }
+[[ "$kinds" == "spectate-web " || "$kinds" == "spectate-web spectate-web-media " ]] || { echo "refusing: $MANIFEST names objects other than spectate-web(-media): $kinds" >&2; exit 1; }
 [[ -f server/engine/data/pack/mapview/worldmap.jag ]] || { echo "missing server/engine/data/pack/mapview/worldmap.jag (boot the engine once locally to pack it)" >&2; exit 1; }
 
 if [[ "${SKIP_BUNDLE:-0}" != 1 ]]; then
@@ -62,4 +63,4 @@ for ip in 127.0.0.1 "$TS_IP"; do
         exit 1
     fi
 done
-log "dashboard: http://mvb-desktop:8899/   (map: http://mvb-desktop:8899/?view=map)"
+log "site: http://mvb-desktop:8899/   (dashboard: /spectate, map: /spectate?view=map)"

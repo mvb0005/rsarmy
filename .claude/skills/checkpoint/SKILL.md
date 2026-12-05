@@ -45,4 +45,12 @@ kubectl config current-context                        # rsarmy (the default sinc
   for real), merge it now from the shared checkout: `git pull --ff-only && git merge --no-edit <branch> && git push`. The user wants this without being asked. Never force-push `main`.
   If it isn't verified yet, leave it on the branch and say what's missing.
 
+## 6. Clean up, then end the session
+- Once merged, remove the worktree and the branch: `git worktree remove <path> && git branch -d <branch> &&
+  git push origin --delete <branch>`. A worktree with a `target/` can be 1–6 GB. 54 GB of merged worktrees piled up
+  by 2026-11-30.
+- Subagent worktrees count too: remove each one after its branch is merged.
+- If the session's topic has landed, write a short handoff (`docs/HANDOFF-<date>.md`, or the workspace
+  `context/STATUS.md`) and tell the user to start a fresh session for the next topic (CLAUDE.md "Working efficiently").
+
 Finish by telling the user what's verified, what's not, and anything that needs them (an MBP test, a decision).

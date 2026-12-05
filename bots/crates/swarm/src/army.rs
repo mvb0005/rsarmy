@@ -3,7 +3,8 @@
 //! portal out → walk back). No cheats. Roles plan from the bot's *current* region + inventory, so a bot that dies,
 //! gets kicked or restarts just re-derives what to do next.
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -37,7 +38,8 @@ pub enum Job { Crafter, /** a new RC account: does Rune Mysteries, then rcarmy m
     /** the knife collector (fleet.rs, user 2026-11-20): stands on the Varrock knife spawn, takes each knife, hands them to woodcutters at its desk */ Cutler,
     /** the second runecrafter (crafter2.rs, user 2026-11-26): crafts what its own ferry line (Feeder) trades it */ Crafter2,
     /** crafter 2's ferry (crafter2.rs): a new account's air talisman, its own bank → the crafter-2 desk in the altar; never Runelord's */ Feeder,
-    /** the Architect's delivery desk (architect.rs, Season 1): stands at the Edgeville bank, takes any trade, banks it, tallies it; belongs to no faction */ Architect }
+    /** the Architect's delivery desk (architect.rs, Season 1): stands at the Edgeville bank, takes any trade, banks it, tallies it; belongs to no faction */ Architect,
+    /** an altar crafter (altar.rs, the N-altar rune line): crafts its control "altars" site solo from its own bank */ Altar }
 
 impl Job {
     /// planned by swarm::fleet instead of the RC planner and role loops
@@ -46,7 +48,7 @@ impl Job {
     pub fn flees_attackers(self) -> bool {
         matches!(self, Job::Woodcutter | Job::Digger | Job::Fisher | Job::Smith | Job::Cook | Job::Thief | Job::Miner | Job::BankFerry
             | Job::Courier | Job::Carrier | Job::Mule | Job::HideRunner | Job::Cutler | Job::Crafter2 | Job::Feeder
-            | Job::Runner)
+            | Job::Runner | Job::Altar)
     }
     pub fn is_fleet(self) -> bool { matches!(self, Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler) }
 }
@@ -75,7 +77,7 @@ const UNDECIDED: u8 = 255;
 pub static COURIER_GOAL: std::sync::LazyLock<Mutex<HashMap<String, u8>>> = std::sync::LazyLock::new(Default::default);
 pub static DELIVER_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(MINER_DELIVER_STARVING);
 /// the crafter's desk serves ~650 trades/h; a ferry does ~45 trips/h
-pub const MAX_BANK_FERRIES: usize = 40; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
+pub const MAX_BANK_FERRIES: usize = 50; // 8-tick crafter cycle takes ~337 ess/min; one ferry round trip ≈ 2.2 min → ~27 ferries (2026-11-15)
 /// the only load anyone hands the crafter: a full inventory (28 minus the talisman)
 pub const FULL_LOAD: u32 = 27;
 /// ms after the crafter's xp frame (craft tick C) from which an op reaches it un-delayed (frame C+4 → read at C+5)
@@ -161,6 +163,9 @@ pub struct Member { pub name: String, pub job: Job, pub stage: u8,
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Live {
+    /// toll items held, bank + pack, as of the last open bank (toll::bank_view); Bot status `bank`. Not in the status JSON
+    #[serde(skip)]
+    pub bank: Option<std::collections::BTreeMap<String, u32>>,
     pub online: bool,
     pub state: String,
     pub region: String,
@@ -227,6 +232,31 @@ pub struct MainStats {
     pub f_xp: Option<u64>,
     #[serde(skip)]
     pub f_open: Option<u64>,
+    /// blind craft in flight (desk_tick): (frame we sent confirm + altar click on, the partner, our xp then). The frame
+    /// loop (rcarmy.rs) lands the trade on the next frame's xp: the essence never shows, it is crafted in the tick it lands
+    #[serde(skip)]
+    pub blind: Option<(u64, String, u32)>,
+    /// blind crafts that landed and crafted in one tick / that did not (the trade died or the click was dropped)
+    pub blind_ok: u64,
+    pub blind_fail: u64,
+    /// after a failed blind craft: the safe 8-tick path for this many more cycles (blind_skip_cycles); the streak counts failures
+    /// within BLIND_STREAK_WINDOW of the previous one
+    #[serde(skip)]
+    pub blind_skip: u32,
+    #[serde(skip)]
+    pub blind_streak: u32,
+    #[serde(skip)]
+    pub blind_fail_at: Option<Instant>,
+    #[serde(skip)]
+    pub blind_dbg: Option<Instant>,
+    /// frame of the crafter's last strange-plant pick (his op closes an open trade window), and blind crafts it killed
+    #[serde(skip)]
+    pub plant_pick_f: Option<u64>,
+    /// frame of the last random-event action (strange box open/answer, event plan, loot) and whether an event is pending (a box held, a call unanswered)
+    pub event_op_f: Option<u64>,
+    pub event_pending: bool,
+    pub blind_event: u64,
+    pub blind_plant: u64,
     /// per-trade ratings, newest last: (partner, essence, craft ticks, ticks to open, ticks to close, cycle ticks)
     #[serde(skip)]
     pub rates: VecDeque<(String, u32, u32, u32, u32, u32)>,
@@ -239,10 +269,22 @@ pub struct MainStats {
     pub best_at: u64,
 }
 
-const STREAK_FILE: &str = ".tui/rcarmy-best-streak.json";
+/// (the 8-tick ideal's best, 955, is in .tui/rcarmy-best-streak.json; streaks against the 7-tick ideal start over here)
+const STREAK_FILE: &str = ".tui/rcarmy-best-streak7.json";
 
-/// ideal ticks per crafter cycle: land → craft 1, craft → window open 5 (p_delay(3) + ops read the tick after), open → land 2
-pub const IDEAL_CYCLE: u32 = 8;
+/// ideal ticks per crafter cycle: land + craft in one tick (the blind altar click rides the crafter's confirm, desk_tick),
+/// craft → window open 5 (p_delay(3) + ops read the tick after), open → land 2. With the crafter read before his giver
+/// (a relog flipped the login order) the blind click can't be sent and the cycle is 8 (land → craft 1).
+pub const IDEAL_CYCLE: u32 = 7;
+/// Backoff after a failed blind craft. The safe path costs ~1 tick a cycle; a dead trade ~10 ticks, and a probe fails ~1-2 in 700
+/// (~0.2%, an expected 0.02 tick per probe), so a long ban is far dearer than the failure (10 min = ~85 cycles = ~85 ticks).
+/// Take the 8-tick path for BLIND_SKIP_BASE cycles, doubling for every further failure within BLIND_STREAK_WINDOW of the last
+/// (3, 6, 12, 24, 48, then BLIND_SKIP_MAX = the old 10 min at 7 ticks). A failure after a quiet window starts over at 3.
+const BLIND_SKIP_BASE: u32 = 3;
+const BLIND_SKIP_MAX: u32 = 85;
+const BLIND_STREAK_WINDOW: Duration = Duration::from_secs(600);
+/// cycles to skip for the `streak`th failure in a row (1 = first)
+pub fn blind_skip_cycles(streak: u32) -> u32 { BLIND_SKIP_BASE.saturating_mul(1u32 << streak.saturating_sub(1).min(8)).min(BLIND_SKIP_MAX) }
 
 impl MainStats {
     /// a load landed (crafter's frame `f`): rate the trade that brought it against the previous landing
@@ -254,7 +296,7 @@ impl MainStats {
             }
         }
         let line = match (self.f_land, self.f_xp, self.f_open) {
-            (Some(l), Some(x), Some(o)) if l < x && x < o && o < f => {
+            (Some(l), Some(x), Some(o)) if l <= x && x < o && o < f => {
                 let (craft, open, close, cycle) = ((x - l) as u32, (o - x) as u32, (f - o) as u32, (f - l) as u32);
                 self.rates.push_back((partner.to_string(), ess, craft, open, close, cycle));
                 if self.rates.len() > 200 { self.rates.pop_front(); }
@@ -293,7 +335,7 @@ mod streak_tests {
     #[test]
     fn longest_tick_perfect_streak() {
         let mut m = MainStats::default();
-        let cycles = [8, 8, 8, 9, 8, 8, 8, 8, 8, 10, 8];
+        let cycles = [7, 7, 7, 9, 7, 7, 7, 7, 7, 10, 7];
         for c in cycles { m.tally(c == IDEAL_CYCLE); }
         assert_eq!(m.best_streak, 5);
         assert_eq!(m.streak, 1);
@@ -413,7 +455,7 @@ impl Shared {
         // Job::Buyer (and Job::Crafter2: control "crafter2") is written as "Miner": a binary from before it (a peer's older branch) would fail to parse the whole
         // roster and start over with an empty one. The control file's "buyer" re-applies it within a poll (supply.rs).
         // Job::Cutler likewise, as a Woodcutter at site "cutler" (no such site): fleet.rs think turns it back into the Cutler.
-        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer || m.job == Job::Crafter2 { m.job = Job::Miner; } if m.job == Job::Feeder { m.job = Job::Miner; m.site = Some(crate::crafter2::FEEDER_SITE.into()); } if m.job == Job::Cutler { m.job = Job::Woodcutter; m.site = Some("cutler".into()); } m }).collect();
+        let disk: Vec<Member> = self.roster.iter().cloned().map(|mut m| { if m.job == Job::Buyer || m.job == Job::Crafter2 || m.job == Job::Altar { m.job = Job::Miner; } if m.job == Job::Feeder { m.job = Job::Miner; m.site = Some(crate::crafter2::FEEDER_SITE.into()); } if m.job == Job::Cutler { m.job = Job::Woodcutter; m.site = Some("cutler".into()); } m }).collect();
         if let Ok(j) = serde_json::to_string_pretty(&disk) {
             let tmp = format!("{}.tmp", self.roster_path);
             if std::fs::write(&tmp, j).is_ok() { let _ = std::fs::rename(&tmp, &self.roster_path); }
@@ -426,6 +468,11 @@ impl Shared {
         self.event(format!("{name}: quest stage → {}", stage::name(st)));
     }
     pub fn set_job(&mut self, name: &str, job: Job) {
+        // a fleet account never takes an RC job (fleet::job_ok: its session and password are the fleet's)
+        if self.roster.iter().find(|m| m.name == name).is_some_and(|m| !crate::fleet::job_ok(&m.name, m.job, job)) {
+            self.event(format!("{name}: fleet account: RC job {job:?} refused"));
+            return;
+        }
         if let Some(m) = self.roster.iter_mut().find(|m| m.name == name) { if m.job != job { m.job = job; self.save_roster(); } }
         self.event(format!("{name}: job → {job:?}"));
     }
@@ -595,7 +642,7 @@ impl Shared {
             let n = v.len().max(1) as f32;
             let avg = |f: fn(&(String, u32, u32, u32, u32, u32)) -> u32| v.iter().map(|x| f(x) as f32).sum::<f32>() / n;
             serde_json::json!({
-                "ideal_cycle": IDEAL_CYCLE,
+                "ideal_cycle": IDEAL_CYCLE, "blind_ok": self.main.blind_ok, "blind_fail": self.main.blind_fail,
                 "streak": self.main.streak, "best_streak": self.main.best_streak, "best_streak_at": self.main.best_at,
                 "last": r.iter().rev().take(20).map(|x| serde_json::json!({"from": x.0, "ess": x.1, "craft": x.2, "open": x.3, "close": x.4, "cycle": x.5})).collect::<Vec<_>>(),
                 "avg50": {"n": v.len(), "ess": avg(|x| x.1), "craft": avg(|x| x.2), "open": avg(|x| x.3), "close": avg(|x| x.4), "cycle": avg(|x| x.5)},
@@ -610,7 +657,7 @@ impl Shared {
                 "courier_q": {"current": self.courier_q.current, "queue": self.courier_q.queue},
                 "var_q": {"current": self.var_q.current, "queue": self.var_q.queue.len()},
             },
-            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "fleet": crate::fleet::status(self), "supply": crate::supply::status(self),
+            "updated": now, "started": self.started, "rand_events": rand_json, "duel": self.duel.json(), "farm": crate::farm::json(self), "fleet": crate::fleet::status(self), "supply": crate::supply::status(self), "toll": crate::toll::status(),
             "main": { "name": self.main.name, "xp": self.main.xp, "level": self.main.level.max(1), "runes": self.main.runes,
                       "crafts": self.main.crafts, "ess_crafted": self.main.ess_crafted, "xp_gained": gained,
                       "xph_5m": self.xp_rate(300).round(), "xph_10m": self.xp_rate(600).round(), "xph_60m": self.xp_rate(3600).round(),
@@ -619,6 +666,10 @@ impl Shared {
                       "craft_latency_ms": craft_lat,
                       "trades": trades_json },
             "split": crate::crafter2::split_json(self),
+            "altars": crate::altar::status(),
+            "potters": crate::potter::status(),
+            "mages": crate::mage::status(),
+            "rangers": crate::ranger::status(),
             "ess_flow": {
                 // last 30 minutes, oldest first (a minute with no activity is 0)
                 "mined": (0..30).rev().map(|k| { let m = now / 60 - k; self.ess_flow.iter().find(|b| b.0 == m).map(|b| b.1).unwrap_or(0) }).collect::<Vec<_>>(),
@@ -708,18 +759,18 @@ pub fn mountain_fragile(w: &World) -> bool {
 /// Bots whose walk the mountain guard refused (name -> when): until `GATE_FOR` passes, or they are no longer west-side and fragile or
 /// have the fares, their next think is the shared fare_gate instead of the job planner (Pyrite, Tourmaline, Kai Glazer, Ivo Dolomite:
 /// four different planners emitted the same walk, 2026-11-24).
-static MOUNTAIN_GATED: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
+static MOUNTAIN_GATED: parking_lot::Mutex<Vec<(String, Instant)>> = parking_lot::Mutex::new(Vec::new());
 const GATE_FOR: Duration = Duration::from_secs(300);
 /// The guard refused `label`'s walk for `name`: gate it. Returns the log line (the planner/exec label that tried).
 pub fn mountain_refused(name: &str, label: &str) -> String {
-    let mut g = MOUNTAIN_GATED.lock().unwrap();
+    let mut g = MOUNTAIN_GATED.lock();
     g.retain(|e| e.0 != name);
     g.push((name.to_string(), Instant::now()));
     format!("mountain guard refused '{label}'; gated to the fare gate for {} min", GATE_FOR.as_secs() / 60)
 }
 /// The fare gate's plan while `name` is mountain-gated (and clears the gate once it no longer applies), else None.
 pub fn mountain_gated(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
-    let mut g = MOUNTAIN_GATED.lock().unwrap();
+    let mut g = MOUNTAIN_GATED.lock();
     let i = g.iter().position(|e| e.0 == name)?;
     if g[i].1.elapsed() > GATE_FOR || !mountain_fragile(w) || w.inv.count(crate::ids::COINS) >= 2 * crate::fleet::BOAT_FARE + 10 { g.remove(i); return None; }
     drop(g);
@@ -795,6 +846,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
     if m.job == Job::Architect { return vec![]; }
     // ahead of the wrong-altar exit: crafter 2 crafts air while the army's site is body
     if m.job == Job::Crafter2 { return crate::crafter2::plan(w, rt); }
+    // the altar crafters (altar.rs) work any site: ahead of the wrong-altar exit too
+    if m.job == Job::Altar { return if crate::mage::is(&m.name) { crate::mage::plan(&m.name, w, rt) } else if crate::potter::is(&m.name) { crate::potter::plan(&m.name, w, rt) } else { crate::altar::plan(&m.name, w, rt) }; }
     if m.job == Job::Feeder { return crate::crafter2::feeder_plan(&m.name, w, rt); }
     let duke = |from_upstairs: bool| {
         let mut v = vec![];
@@ -880,7 +933,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
         Job::BankFerry if m.stage == stage::DONE && (site::TALISMANS.iter().any(|t| w.has(*t)) || w.has(CERT_BODY_TALISMAN)
             || (w.bank_seen && w.bank.count(site().talisman) > 0)) => bank_ferry_plan(&m.name, w, rt),
         Job::Courier if m.stage == stage::DONE => courier_plan(&m.name, w, rt),
-        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer | Job::Crafter2 | Job::Feeder | Job::Architect => vec![], // planned above (duel::tick drives it in the arena)
+        Job::Duelist | Job::HideRunner | Job::Mule | Job::Buyer | Job::Crafter2 | Job::Feeder | Job::Architect | Job::Altar => vec![], // planned above (duel::tick drives it in the arena)
         // the curriculum fleet never reaches this planner (rcarmy hands it to swarm::fleet::think)
         Job::Quartermaster | Job::Woodcutter | Job::Digger | Job::Fisher | Job::Thief | Job::Cook | Job::Smith | Job::Treasurer | Job::Carrier | Job::Cutler => vec![],
         Job::Runner | Job::Miner | Job::BankFerry | Job::Courier => {
@@ -1178,7 +1231,8 @@ fn bank_ferry_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
                 // just-in-time (swarm::dispatch, user 2026-11-17): a loaded ferry at the bank leaves only when the
                 // crafter will need its load; away from the bank it is already on its way
                 if near_bank && !crate::dispatch::may_go(name) { return vec![]; }
-                if !near_bank { crate::dispatch::on_the_way(name); }
+                // (the loaded walk is ~113 tiles; a ferry far off it, e.g. stranded by a random event, is no committed load)
+                if !near_bank && w.dist(bank.0, bank.1) <= 150 { crate::dispatch::on_the_way(name); }
                 // the whole loaded trip on one timeline, the talisman on the ruins included (webwalk ruins transports):
                 // the op goes out on the frame the walk ends, no stillness wait (user 2026-11-18)
                 if let Some(v) = travel_to(w, rt, s.crafter_spot, 10, "the altar") { return v; }
@@ -1210,23 +1264,23 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
     let bank = site().bank;
     // the mule's partner: carrying runes/coins (or mid-trade with it) at the bank, never while holding the miners' desk
     let to_mule = w.region() == Region::Surface && w.dist(bank.0, bank.1) <= 4 && w.inv.count(ESSENCE) == 0 && {
-        let s = sh.lock().unwrap();
+        let s = sh.lock();
         s.bank_owner.as_deref() != Some(name) && ((crate::mule::here() && crate::mule::offered(&w.inv) > 0) || ((in_trade(w) || tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))) && s.mule_q.current.as_deref() == Some(name)))
     };
     let at_bank = !to_mule && w.region() == Region::Surface && w.dist(bank.0, bank.1) <= 4 && w.has(site().talisman) && !w.has(ESSENCE_NOTE) && !full_load(w) && w.bank_seen && w.free_slots() >= 1;
     let miners_waiting = at_bank && {
-        let s = sh.lock().unwrap();
+        let s = sh.lock();
         s.roster.iter().filter(|m| m.job == Job::Miner && !m.retired).filter_map(|m| s.live.get(&m.name))
             .any(|l| l.online && l.region == "Surface" && l.inv.iter().any(|(o, _)| *o == ESSENCE_NOTE)
                 && l.pos.is_some_and(|(x, z, _)| (x - bank.0).abs().max((z - bank.1).abs()) <= 4))
     };
     // the Falador courier, holding notes, deals them out a chunk at a time: only to ferries short of a chunk
-    let courier_waiting = at_bank && { let s = sh.lock().unwrap(); s.fal_courier.as_ref().and_then(|c| s.live.get(c)).is_some_and(|l| l.online
+    let courier_waiting = at_bank && { let s = sh.lock(); s.fal_courier.as_ref().and_then(|c| s.live.get(c)).is_some_and(|l| l.online
         && l.inv.iter().any(|(o, n)| *o == ESSENCE_NOTE && *n > 0) && l.pos.is_some_and(|(x, z, _)| (x - bank.0).abs().max((z - bank.1).abs()) <= 4)) };
     let idle_at_bank = at_bank && (w.bank.count(ESSENCE) == 0 || (miners_waiting && w.bank.count(ESSENCE) < BANK_DESK_MAX)
         || (courier_waiting && w.bank.count(ESSENCE) < COURIER_CHUNK));
     {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         if s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_none() && !in_trade(w) && (exec.busy() || !idle_at_bank) { s.bank_owner = None; }
         // the owner never plans (rcarmy.rs `rescuing`), so an owner pulled off the bank (a random event) stood there for
         // good while its partner stayed current: no ferry took notes, the Edgeville courier kept its 2.6k, and the
@@ -1253,9 +1307,9 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
         r if r == site().region => {
             if full_load(w) || in_trade(w) || tr.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { runner_trade(name, w, out, sh, tr, Desk::Crafter); }
         }
-        Region::Surface if idle_at_bank || (in_trade(w) && sh.lock().unwrap().bank_owner.as_deref() == Some(name)) => {
+        Region::Surface if idle_at_bank || (in_trade(w) && sh.lock().bank_owner.as_deref() == Some(name)) => {
             let mine = {
-                let mut s = sh.lock().unwrap();
+                let mut s = sh.lock();
                 if s.bank_owner.is_none() { s.bank_owner = Some(name.into()); let why = if w.bank.count(ESSENCE) == 0 { "bank empty" } else { "miners waiting" }; s.event(format!("{name}: {why}; holding the miners' desk")); }
                 s.bank_owner.as_deref() == Some(name)
             };
@@ -1290,11 +1344,11 @@ fn heading_outside(exec: &Exec) -> bool { exec.label() == walk_outside().label()
 /// A BankFerry picked as rescuer: walk to the ruins and hand over the talisman. Returns true while rescuing.
 pub fn rescuer_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) -> bool {
     let crafter_waiting = {
-        let s = sh.lock().unwrap();
+        let s = sh.lock();
         let c = s.crafter().map(|m| m.name.clone()).unwrap_or_default();
         s.live.get(&c).is_some_and(|l| l.online && l.region == "Surface" && !l.inv.iter().any(|(o, _)| *o == site().talisman))
     };
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     if !crafter_waiting { if s.rescuer.as_deref() == Some(name) { s.rescuer = None; } s.rescuer_benched.clear(); return false; }
     // a rescuer that hasn't delivered in 2 min is stuck (Beryl at the wilderness ditch held the pick for 10+ min on the
     // body switch, 2026-11-16, while 22 ferries waited one portal away): drop it, pick another
@@ -1342,9 +1396,9 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
     // banks held 48 more, while ferries were 22 of a 40 target: Runelord 140k → 107k xp/h (2026-11-24).
     if w.region() == Region::Surface && !in_trade(w) {
         let tal = site().talisman;
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         let short = s.talisman_debt.is_none() && s.job_count(Job::BankFerry) < s.ferry_target().min(SPARE_FERRY_CAP);
-        let mut g = SPARE_GIVER.lock().unwrap();
+        let mut g = SPARE_GIVER.lock();
         if g.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(SPARE_GIVER_SECS)) { *g = None; }
         if short && w.inv.count(tal) >= 2 {
             if let Some(m) = spare_talisman_taker(&s) {
@@ -1360,10 +1414,10 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
             s.event(format!("{name}: ferries short ({n} of {cap}); taking a spare talisman out of the bank ({} there)", w.bank.count(tal)));
         }
     }
-    let debt = sh.lock().unwrap().talisman_debt.clone();
+    let debt = sh.lock().talisman_debt.clone();
     let Some((donor, since)) = debt else { return false };
     if since.elapsed() > Duration::from_secs(300) {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         if s.talisman_debt.as_ref().is_some_and(|d| d.0 == donor) { s.talisman_debt = None; s.event(format!("{donor}: talisman not returned in 5 min; going mining")); }
         return false;
     }
@@ -1385,7 +1439,7 @@ pub fn talisman_return_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exe
     if w.inv.count(site().talisman) + w.trade_mine.count(site().talisman) >= 2 {
         // a taker still far off (a miner ~200 tiles away walks ~2 min): keep ferrying until it is close (Juno Peridot and Ren
         // Onyx stood at the ruins with 2 each while Cuprite walked from Varrock, 2026-11-24)
-        if !in_trade(w) && !donor_near(&sh.lock().unwrap()) { return false; }
+        if !in_trade(w) && !donor_near(&sh.lock()) { return false; }
         if !at_ruins && !in_trade(w) { if !heading_outside(exec) { exec.set(vec![walk_outside()]); } return true; }
         if !exec.busy() { runner_trade(name, w, out, sh, tc, Desk::Return); }
         return true;
@@ -1400,12 +1454,15 @@ pub fn body_ferry_target(miners: usize) -> usize { (miners * 2).div_ceil(3).clam
 
 /// Spare talismans arm new ferries up to this many: the 8-tick cycle takes ~20k essence/h, ~31 ferries at ~640/h each
 /// (30 ferries made 140k xp/h with a trade queue of ~1.5, 2026-11-23). 32 left ~5% idle ticks between 8-tick trades
-/// (single 1-tick slips and a few 10-30 tick gaps, 2026-11-25): 35 gives the headroom (35 x 640 = 22.4k vs 20.2k ess/h needed).
-pub const SPARE_FERRY_CAP: usize = 35;
+/// (single 1-tick slips and a few 10-30 tick gaps, 2026-11-25): 35 gave the headroom (35 x 640 = 22.4k vs 20.2k ess/h needed).
+/// The 7-tick cycle (blind craft, 2026-12-01) takes 23.1k/h, and at 8 ticks the dispatch already had only ~2 loaded ferries
+/// left at the bank with 5 of 35 stranded west of the mountain: 45 (28.8k/h, ~25k with five stranded). At 45, 92% of 7-tick
+/// cycles were exact and the rest waited 3-27 ticks for a partner with ~2 loaded ferries at the bank (xph10 160.8k): 50.
+pub const SPARE_FERRY_CAP: usize = 50;
 /// the ferry fetching a spare talisman out of its bank (one at a time; dropped after SPARE_GIVER_SECS)
 pub static SPARE_GIVER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 const SPARE_GIVER_SECS: u64 = 180;
-fn is_spare_giver(name: &str) -> bool { SPARE_GIVER.lock().unwrap().as_ref().is_some_and(|(n, _)| n == name) }
+fn is_spare_giver(name: &str) -> bool { SPARE_GIVER.lock().as_ref().is_some_and(|(n, _)| n == name) }
 
 /// The debt holder (talisman donor or spare taker) is on the surface within DONOR_NEAR tiles of the ruins: givers go there now.
 pub fn donor_near(s: &Shared) -> bool {
@@ -1493,14 +1550,16 @@ pub struct TradeCtl { last: Option<Instant>, accepted_main: bool, accepted_confi
     /// last time a trade window was open: a runner whose essence sits in the offer must not plan an exit
     pub seen: Option<Instant>,
     /// giver at the crafter desk: our frame when we accepted the main screen, and whether the blind confirm went out
-    f_accept: Option<u64>, blind_conf: bool }
+    f_accept: Option<u64>, blind_conf: bool,
+    /// crafter desk: our frame when we sent the blind accept at window open (the blind craft's proof of read order)
+    blind_at: Option<u64> }
 
 impl TradeCtl {
     fn due(&self, ms: u64) -> bool { self.last.map(|t| t.elapsed() >= Duration::from_millis(ms)).unwrap_or(true) }
 }
 
 pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     let q = s.desk(desk);
     // only queue with something to hand over (right after our trade the role loop still calls us for a few seconds:
     // re-queueing empty-handed would make the desk wait 12 s on a partner who never asks)
@@ -1525,10 +1584,10 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
     let Some(main_pid) = s.live.get(&owner).and_then(|l| l.pid) else { return };
     // the crafter's free slots: 28 minus its talisman and rune stack (offer-all, then take back the surplus in the same tick)
     let chunk = desk == Desk::Bank && s.roster.iter().any(|m| m.name == name && m.job == Job::Courier);
-    let chunk_n = if s.roster.iter().any(|m| m.name == owner && matches!(m.job, Job::Crafter2 | Job::Feeder)) { crate::crafter2::CHUNK } else { COURIER_CHUNK };
+    let chunk_n = if s.roster.iter().any(|m| m.name == owner && matches!(m.job, Job::Crafter2 | Job::Feeder | Job::Altar)) { crate::altar::CHUNK } else { COURIER_CHUNK };
     let fits = if desk == Desk::Crafter { s.live.get(&owner).map(|l| 28u32.saturating_sub(l.inv.len() as u32)).unwrap_or(27) } else { u32::MAX };
     drop(s);
-    let dbg = |s: &str| sh.lock().unwrap().event(format!("{name}: {s} (main_if {:?} side {:?} chat {:?} mine_ess {} other_ess {})", w.main_if, w.side_if, w.chat, w.trade_mine.count(ESSENCE), w.trade_other.count(ESSENCE)));
+    let dbg = |s: &str| sh.lock().event(format!("{name}: {s} (main_if {:?} side {:?} chat {:?} mine_ess {} other_ess {})", w.main_if, w.side_if, w.chat, w.trade_mine.count(ESSENCE), w.trade_other.count(ESSENCE)));
     match w.main_if {
         // react on the first think after the window changes (offer, accept and confirm can each land on the next tick)
         Some(IF_TRADEMAIN) => {
@@ -1594,7 +1653,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                 }
                 // craft seen in frame C; p_delay(3) frees the crafter during tick C+4's player loop, and ops sent while it is
                 // delayed are dropped: send on frame C+4 (≥ 2.1 s after the xp frame) so it is read at C+5
-                let last_craft = sh.lock().unwrap().main.last_craft;
+                let last_craft = sh.lock().main.last_craft;
                 let (delay_over, on_anim) = giver_delay_over(w, main_pid, last_craft);
                 let receipt = w.msg_since(tc.req_seq, "Sending trade offer");
                 let bounced = w.msg_since(tc.req_seq, "is busy at the moment");
@@ -1609,7 +1668,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
                 return;
             }
             let busy = w.msg_since(tc.req_seq, "is busy at the moment"); // desk was mid-craft: retry soon
-            if busy && desk == Desk::Crafter && tc.due(1200) { let mut s = sh.lock().unwrap(); s.crafter_busy_hits.push_back(Instant::now()); if s.crafter_busy_hits.len() > 50 { s.crafter_busy_hits.pop_front(); } }
+            if busy && desk == Desk::Crafter && tc.due(1200) { let mut s = sh.lock(); s.crafter_busy_hits.push_back(Instant::now()); if s.crafter_busy_hits.len() > 50 { s.crafter_busy_hits.pop_front(); } }
             // first request the moment our turn starts; re-request only if nothing opened within 4 s (the desk answers
             // within one think, and we're adjacent by then), or soon after "busy" (the crafter was mid-craft)
             if (tc.due(4000) || (busy && tc.due(1200))) && w.chat.is_none() { out.op_player_trade(main_pid); tc.last = Some(Instant::now()); tc.req_seq = w.msg_seq; }
@@ -1619,7 +1678,7 @@ pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>
 
 pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
     {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         // stats for the dashboard
         let xp = w.xp(STAT_RUNECRAFT);
         if xp > 0 {
@@ -1630,7 +1689,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
                 if let Some(t) = s.help_since.take() { let m = format!("{name}: crafting again after {} s; help call over", t.elapsed().as_secs() + 60); s.event(m.clone()); }
                 if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != "c.xp") { s.tt.push(("c.xp", Instant::now())); }
                 if s.main.f_xp.is_none() { s.main.f_xp = Some(w.frames); }
-                s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let d = xp - s.main.xp; let n = if std::ptr::eq(site(), &site::BODY) { (d * 2 + 7) / 15 } else { d / 5 }; /* 5 / 7.5 xp per essence */ s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
+                s.main.last_craft = Some(Instant::now()); s.main.crafts += 1; let d = xp - s.main.xp; let n = site().ess_for_xp(d); /* the site's xp per essence (site.rs xp10) */ s.main.ess_crafted += n as u64; s.ess_flow_add(false, n); }
             s.main.xp = xp;
             s.main.level = w.level(STAT_RUNECRAFT);
             let quiet = s.last_xp_at.get_or_insert_with(Instant::now).elapsed();
@@ -1681,7 +1740,7 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     if exec.busy() { return; }
     // watchdog 3: runners keep hearing "busy" but we see nothing open: the server has a modal we don't know about
     {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         while s.crafter_busy_hits.front().is_some_and(|t| t.elapsed() > Duration::from_secs(20)) { s.crafter_busy_hits.pop_front(); }
         if s.crafter_busy_hits.len() >= 6 && s.main.last_craft.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
             s.crafter_busy_hits.clear();
@@ -1697,14 +1756,23 @@ pub fn crafter_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
         return;
     }
     if !std::ptr::eq(here, site()) { return; } // the old site: plan() walks us out
+    // our strange plant, ripe: picked in the tick the next trade request would go out (delay over, no window, not in the
+    // window gap); the request follows on the next frame
+    let delay_over = sh.lock().main.f_xp.is_none_or(|f| w.frames < f || w.frames >= f + 4);
+    let free = delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && tc.seen.is_none_or(|t| t.elapsed() > Duration::from_millis(1500));
+    {
+        if let Some(nid) = crafter_plant_due(w, sh, name, free) { out.op_npc(1, nid); { let mut s = sh.lock(); s.main.plant_pick_f = Some(w.frames); s.event(format!("{name}: triffid event: picking strange plant #{nid} in a request tick")); } return; }
+    }
     desk_tick(w, out, sh, tc, Desk::Crafter);
 }
 
 /// Receiving side of a trade (crafter in the altar, ferry at the ruins): pick the next queued partner who is here,
 /// answer their request once, accept both screens.
 pub fn desk_tick_pub(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) { desk_tick(w, out, sh, tc, desk) }
+/// a trade window was up in the last 1.5 s (the frame between two screens shows none)
+fn window_gap_now(tc: &TradeCtl) -> bool { tc.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) }
 fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     let here = |l: &Live| match desk {
         Desk::Crafter => l.region == format!("{:?}", site().region),
         Desk::Bank => l.region == "Surface" && l.pos.is_some_and(|(x, z, _)| (x - site().bank.0).abs().max((z - site().bank.1).abs()) <= 4),
@@ -1779,11 +1847,11 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             }
         }
         Some(IF_TRADEMAIN) => {
-            if desk == Desk::Crafter { tt(sh, "c.open"); if w.trade_other.count(desk_item(desk)) > 0 { tt(sh, "c.offerseen"); } let mut s = sh.lock().unwrap(); if s.main.f_open.is_none() && s.main.f_xp.is_some() { s.main.f_open = Some(w.frames); } }
+            if desk == Desk::Crafter { tt(sh, "c.open"); if w.trade_other.count(desk_item(desk)) > 0 { tt(sh, "c.offerseen"); } let mut s = sh.lock(); if s.main.f_open.is_none() && s.main.f_xp.is_some() { s.main.f_open = Some(w.frames); } }
             // crafter: accept the moment the window opens. The giver's offer + accept arrive in the same tick; if its packets are
             // read before ours (login order) the confirm screen opens a tick sooner. If ours went first, the offer reset it:
             // accept again on the first frame that shows the offer.
-            if desk == Desk::Crafter && !tc.accepted_main && w.trade_other.count(desk_item(desk)) == 0 { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.last = Some(Instant::now()); tt(sh, "c.blind"); }
+            if desk == Desk::Crafter && !tc.accepted_main && w.trade_other.count(desk_item(desk)) == 0 { out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.blind_at = Some(w.frames); tc.last = Some(Instant::now()); tt(sh, "c.blind"); }
             // the mule takes several stacks: accept again whenever the partner's offer changes (each change resets both accepts)
             else if desk == Desk::Mule && crate::mule::offered(&w.trade_other) > 0 && crate::mule::offered(&w.trade_other) != tc.other_sig {
                 out.if_button(COM_TRADEMAIN_ACCEPT); tc.accepted_main = true; tc.offer_acc = true; tc.other_sig = crate::mule::offered(&w.trade_other); tc.last = Some(Instant::now()); }
@@ -1796,9 +1864,51 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
                 tc.accepted_main = true; tc.offer_acc = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.accept"); } }
             // (the trade script resets both accepts whenever an offer changes, so re-accepting every 4 s is harmless)
         }
-        Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) { out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now()); if desk == Desk::Crafter { tt(sh, "c.confirm"); } } }
+        Some(IF_TRADECONFIRM) => { if !tc.accepted_confirm || tc.due(4000) {
+            let first = !tc.accepted_confirm;
+            out.if_button(COM_TRADECONFIRM_ACCEPT); tc.accepted_confirm = true; tc.last = Some(Instant::now());
+            if desk == Desk::Crafter {
+                tt(sh, "c.confirm");
+                // blind craft: the altar click in the confirm's batch. Read after the confirm that completes the trade, it
+                // sets the interaction and the craft runs in that tick's player loop: land and craft in one tick (cycle 7).
+                // Only when the giver is read before us: our blind accept from window open survived its offer (else the
+                // offer had reset it and we'd have re-accepted, offer_acc), so its confirm, sent on this same frame, is read
+                // ahead of ours. The click's closeModal would decline a trade not yet complete (trade.rs2 if_close).
+                // (the giver's offer is not in trade_other here: it lands with the main screen's stop-transmit, unseen; the
+                // giver only comes with a full load, and the landing's xp says how much it was)
+                let mut s = sh.lock();
+                // the proof: the confirm screen on the very frame after our blind accept (the offer + accept were read ahead of
+                // it in that tick; a re-accept needs a main-screen frame in between). (accepted_main can't say it: a think
+                // between the main screen's close and the confirm's open resets it, live 2026-12-01)
+                if first && tc.blind_at.is_some_and(|f| w.frames == f + 1) && !tc.offer_acc && give.is_empty() && !mule && w.trade_mine.slots.iter().flatten().next().is_none()
+                    && w.inv.count(ESSENCE) == 0 && w.free_slots() >= 26 && s.main.blind.is_none()
+                    && !s.main.event_pending && w.chat.is_none() && s.main.blind_skip > 0 {
+                    // every proven-safe cycle taken on the 8-tick path after a failure counts down the backoff
+                    s.main.blind_skip -= 1;
+                    if s.main.blind_dbg.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) {
+                        s.main.blind_dbg = Some(Instant::now());
+                        let m = format!("BLIND off (off after a failed blind craft): {} more 8-tick cycles (streak {}), accepted_main {} offer_acc {}", s.main.blind_skip, s.main.blind_streak, tc.accepted_main, tc.offer_acc);
+                        s.event(m);
+                    }
+                } else if first && tc.blind_at.is_some_and(|f| w.frames == f + 1) && !tc.offer_acc && give.is_empty() && !mule && w.trade_mine.slots.iter().flatten().next().is_none()
+                    && w.inv.count(ESSENCE) == 0 && w.free_slots() >= 26 && s.main.blind.is_none()
+                    && !s.main.event_pending && w.chat.is_none() {
+                    let a = site().altar;
+                    out.op_loc_here(1, a.0, a.1, a.2);
+                    s.main.blind = Some((w.frames, partner.clone(), w.xp(STAT_RUNECRAFT)));
+                    drop(s); tt(sh, "c.blindcraft");
+                } else if first && s.main.blind_dbg.is_none_or(|t| t.elapsed() > Duration::from_secs(120)) {
+                    s.main.blind_dbg = Some(Instant::now());
+                    let why = if s.main.event_pending || w.chat.is_some() { "random event pending: safe 8-tick path this cycle" } else if tc.blind_at.is_none_or(|f| w.frames != f + 1) { "ORDER: giver read after the crafter (no confirm on the frame after our accept)" } else { "gate" };
+                    let m = format!("BLIND off ({why}): blind_at {:?} frame {} accepted_main {} offer_acc {} give {give:?} mule {mule} mine {:?} ess {} free {} pending {} skip {}", tc.blind_at, w.frames, tc.accepted_main, tc.offer_acc,
+                        w.trade_mine.slots.iter().flatten().collect::<Vec<_>>(), w.inv.count(ESSENCE), w.free_slots(), s.main.blind.is_some(), s.main.blind_skip);
+                    s.event(m);
+                }
+            }
+        } }
         _ => {
             tc.accepted_main = false; tc.accepted_confirm = false; tc.offered = None; tc.offer_acc = false; tc.other_sig = 0;
+            if !window_gap_now(tc) { tc.blind_at = None; }
             // answer the partner's own request exactly once: a second op landing after the window opened would restart
             // the interaction and close the trade ("Other player declined trade")
             // (the crafter's answer is an op too: inside its craft's p_delay(3) the server would drop it)
@@ -1806,12 +1916,15 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
             // delayed, so send on frame C+4 (read at C+5). Counted in our own frames: wall time jitters by a tick.
             // (frames restart at 0 with every session: an f_xp from before a relog is stale, never wait on it. After a world
             // restart on 2026-11-16 it held Runelord's frame count from the old session and he ignored every trade for 6+ min)
-            let delay_over = desk != Desk::Crafter || sh.lock().unwrap().main.f_xp.is_none_or(|f| w.frames < f || w.frames >= f + 4);
+            let delay_over = desk != Desk::Crafter || sh.lock().main.f_xp.is_none_or(|f| w.frames < f || w.frames >= f + 4);
             // never between the two trade screens (main_if is None for a frame): a mule trade (runes offered, accepts
             // reset) outlasts the 4 s re-request, and that second op closed it ("Other player declined trade"), 2026-11-15
             let window_gap = tc.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
             if desk == Desk::Crafter && delay_over && w.inv.count(ESSENCE) == 0 && w.chat.is_none() && partner_adjacent && !window_gap
                 && tc.requested.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+                // the fruit goes in the request's batch, ahead of the op (a drop runs clearPendingAction: after it, it would
+                // cancel the request); it took the 27th essence's slot
+                if let Some(slot) = w.inv.first_slot(crate::events::OBJ_TRIFFID_FRUIT) { out.drop_slot(crate::events::OBJ_TRIFFID_FRUIT, slot); }
                 out.op_player_trade(pid); tc.requested = Some(Instant::now()); tc.last = tc.requested; tt(sh, "c.req");
                 return;
             }
@@ -1838,9 +1951,95 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
 }
 
 
+/// a strange plant on a tile next to ours (not diagonal): an op on it runs without a step, so the crafter keeps his tile
+/// Diagonal counts: Runelord's plant #9743 stood at (-1,-1), was left to the generic event plan (an early pick, "isn't ready", and no
+/// retry while he trades) and turned hostile; he died of its poison, 2026-12-01.
+pub fn plant_beside(w: &World, x: i32, z: i32) -> bool { w.pos().is_some_and(|(px, pz, _)| { let d = (px - x).abs().max((pz - z).abs()); d == 1 }) }
+/// the crafter's strange plant (macro_event_triffid.rs2, npc timer=45): (nid, frame first seen, frame of our last pick, msg_seq then)
+static CRAFTER_PLANT: Mutex<Option<(u16, u64, Option<u64>, u64)>> = Mutex::new(None);
+/// ticks from the plant's spawn to ripe fruit (its ai_timer, 45; +1 margin). It turns hostile at 90, so there are 6 cycles to slot it.
+const PLANT_RIPE: u64 = 46;
+/// From this age on the pick goes out whatever the trade cycle is doing (a free tick is worth less than a death): 24 ticks
+/// before it turns hostile, still 3+ retries.
+const PLANT_URGENT: u64 = 66;
+/// Whether to pick now: ripe, and either a free request tick or urgent; nothing while a pick is in flight (3 frames).
+pub fn plant_pick_now(age: u64, tried_ago: Option<u64>, free: bool) -> bool {
+    age >= PLANT_RIPE && (free || age >= PLANT_URGENT) && tried_ago.is_none_or(|t| t >= 3)
+}
+/// The crafter's free tick for his strange plant. Its op would cost a trade a tick at most: sent on the frame his trade request
+/// would go out (the delay is over, no window), the pick runs that tick and the request goes out on the next frame (the giver's
+/// own request, read the same tick, still lands). Picked once ripe (a pick before ripening only says "isn't ready"); "not here
+/// for you" (someone else's plant) ends it. Returns the plant to pick on this frame.
+pub fn crafter_plant_due(w: &World, sh: &Arc<Mutex<Shared>>, name: &str, free: bool) -> Option<u16> {
+    let plant = w.npcs.list.iter().find(|n| n.ntype == crate::events::NPC_PLANT && plant_beside(w, n.x, n.z)).map(|n| n.nid);
+    let Some(nid) = plant else { *CRAFTER_PLANT.lock() = None; return None };
+    // (Shared before the static: never one under the other)
+    let others = { let s = sh.lock(); s.rand_events.get(&nid).is_some_and(|e| e.owner.as_deref().is_some_and(|o| o != name) || e.not_owners.iter().any(|n| n == name)) };
+    let mut g = CRAFTER_PLANT.lock();
+    if g.as_ref().is_none_or(|p| p.0 != nid) { *g = Some((nid, w.frames, None, w.msg_seq)); }
+    let (_, seen, tried, seq) = g.unwrap();
+    if tried.is_some() && (w.msg_since(seq, "not here for you") || w.msg_since(seq, "You pick the fruit")) { return None; }
+    if others || !plant_pick_now(w.frames.saturating_sub(seen), tried.map(|f| w.frames.saturating_sub(f)), free) { return None; }
+    *g = Some((nid, seen, Some(w.frames), w.msg_seq));
+    Some(nid)
+}
+
+/// Crafter's frame loop, before the essence-landing check's effects matter: settle a blind craft (desk_tick) on the first
+/// frame after it went out. xp without essence = the load landed and was crafted in one tick: land it (TT, RATE, the desk).
+/// Essence instead = the trade completed but the click was dropped: the instant craft takes it (an 8-tick cycle). Neither =
+/// the click closed a trade that wasn't complete (the giver's confirm came late): turn blind crafts off for BLIND_OFF.
+/// Returns the essence landed by a blind craft.
+pub fn blind_craft_frame(w: &World, ess: u32, ess_prev: u32, sh: &Arc<Mutex<Shared>>) -> Option<u32> {
+    let (f0, partner, xp0) = sh.lock().main.blind.clone()?;
+    if w.frames <= f0 { return None; }
+    let xp = w.xp(STAT_RUNECRAFT);
+    if xp > xp0 && ess == 0 {
+        let n = site().ess_for_xp(xp - xp0);
+        tt_land(sh, &partner);
+        { let mut s = sh.lock(); s.main.blind = None; s.main.blind_ok += 1; if let Some(line) = s.main.rate_landing(&partner, n, w.frames) { s.event(line); } }
+        desk_trade_done(sh, n, Desk::Crafter);
+        return Some(n);
+    }
+    // (that tick's PLAYER_INFO can be read before its stat and inventory updates: judge a miss only a frame later, live
+    // 2026-12-01: a blind craft that had landed was called a miss, and the desk waited 12 s on the partner)
+    if w.frames <= f0 + 1 && ess <= ess_prev { return None; }
+    let mut s = sh.lock();
+    s.main.blind = None;
+    if ess <= ess_prev && plant_killed(s.main.plant_pick_f, f0) {
+        // our own strange-plant pick (an op closes the open window) killed this trade: not the blind craft's fault, keep it armed
+        // (live 2026-12-01: two such picks in an hour left the army on 8 ticks for 10 min each, xph10 173k -> 162k)
+        s.main.blind_plant += 1;
+        let (n, pf) = (s.main.blind_plant, s.main.plant_pick_f);
+        s.event(format!("BLIND craft with {partner} lost to a strange-plant pick (pick frame {pf:?}, blind frame {f0}); blind stays on (plant losses {n})"));
+    } else if ess <= ess_prev && event_killed(s.main.event_op_f, f0, w.main_if, w.chat.is_some()) {
+        // a random event (strange box open/answer, event npc dialog, loot) went out or was open in the window: it closed the trade, not the click
+        s.main.blind_event += 1;
+        let (n, ef) = (s.main.blind_event, s.main.event_op_f);
+        s.event(format!("BLIND craft with {partner} lost to a random event (main_if {:?}, chat {}, event frame {ef:?}, blind frame {f0}); blind stays on (event losses {n})", w.main_if, w.chat.is_some()));
+    } else if ess <= ess_prev {
+        s.main.blind_fail += 1;
+        s.main.blind_streak = if s.main.blind_fail_at.is_some_and(|t| t.elapsed() <= BLIND_STREAK_WINDOW) { s.main.blind_streak + 1 } else { 1 };
+        s.main.blind_fail_at = Some(Instant::now());
+        let skip = blind_skip_cycles(s.main.blind_streak); s.main.blind_skip = skip;
+        let (ok, fail, streak) = (s.main.blind_ok, s.main.blind_fail, s.main.blind_streak);
+        s.event(format!("BLIND craft with {partner} did not land (main_if {:?}, xp {xp0} → {xp}); the 8-tick path for {skip} cycles (streak {streak}; ok {ok}, failed {fail})", w.main_if));
+    }
+    None
+}
+
+/// A missed blind craft explained by a random event: a non-trade interface (the strange box, 6554) or a dialog is open, or an
+/// event action went out within PLANT_BLIND_GAP frames before the click.
+pub fn event_killed(op: Option<u64>, blind_frame: u64, main_if: Option<u16>, chat: bool) -> bool {
+    chat || main_if.is_some_and(|i| i != IF_TRADEMAIN && i != IF_TRADECONFIRM) || plant_killed(op, blind_frame)
+}
+
+/// A blind craft that died within PLANT_BLIND_GAP frames after our own plant pick was killed by the pick, not by the click.
+const PLANT_BLIND_GAP: u64 = 12;
+pub fn plant_killed(pick: Option<u64>, blind_frame: u64) -> bool { pick.is_some_and(|p| p <= blind_frame && blind_frame - p <= PLANT_BLIND_GAP) }
+
 /// Called by a desk owner's session when its essence count rises (trade completed): closes the trade slot.
 pub fn desk_trade_done(sh: &Arc<Mutex<Shared>>, got: u32, desk: Desk) {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     if let Some(p) = s.desk(desk).current.clone() {
         if desk == Desk::Rescue { s.talisman_debt = Some((p.clone(), Instant::now())); s.rescuer = None; }
         if desk == Desk::Return { s.talisman_debt = None; }
@@ -1870,7 +2069,7 @@ pub const PLANT_ANYONE_SECS: u64 = 6;
 
 pub fn events_observe(name: &str, w: &World, sh: &Arc<Mutex<Shared>>, ev: &mut crate::events::EventCtl) -> (HashMap<u16, String>, Vec<u16>) {
     let claims = std::mem::take(&mut ev.claims);
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     let now = Instant::now();
     let mut found: Vec<String> = vec![];
     for n in w.npcs.list.iter().filter(|n| crate::events::is_event_npc(n.ntype)) {
@@ -1939,7 +2138,7 @@ pub fn plan_renames(s: &mut Shared) {
 /// account + save file (scripts/rcarmy-rename.sh), then relog it under the new name. One bot at a time.
 pub async fn rename_step(sh: &Arc<Mutex<Shared>>) {
     let ready = {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         match s.renaming.clone() {
             None => {
                 let busy = |s: &Shared, n: &str| [&s.trade, &s.bank_q, &s.rescue_q, &s.return_q, &s.var_q, &s.courier_q].iter().any(|q| q.current.as_deref() == Some(n));
@@ -1964,7 +2163,7 @@ pub async fn rename_step(sh: &Arc<Mutex<Shared>>) {
     let (oa, na) = (o.clone(), n.clone());
     let out = tokio::task::spawn_blocking(move || std::process::Command::new("scripts/rcarmy-rename.sh").arg(&oa).arg(&na).output()).await
         .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     s.renaming = None;
     s.parked.remove(&o);
     match out {
@@ -2021,7 +2220,7 @@ const BASE_NAMES: [&str; 60] = ["Runelord", "Pebble", "Flint", "Shale", "Cobble"
 fn courier_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     // no goal yet (courier_tick hasn't run since a hot reload): stay put. Defaulting to Varrock sent the Falador
     // courier on a ~200-tile round trip after every reload, starving the Falador ferries (2026-11-15).
-    let Some(goal) = COURIER_GOAL.lock().unwrap().get(name).copied() else { return vec![] };
+    let Some(goal) = COURIER_GOAL.lock().get(name).copied() else { return vec![] };
     match w.region() {
         Region::Mine => { let p = nearest(&MINE_PORTALS, w); vec![op_loc(1, (LOC_MINE_PORTAL, p.0, p.1), Cond::NotRegion(Region::Mine), 40)] }
         Region::Basement => up_ladder(),
@@ -2041,10 +2240,10 @@ fn courier_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
 }
 
 /// crafter-cycle trace point (first occurrence per cycle)
-pub fn tt(sh: &Arc<Mutex<Shared>>, what: &'static str) { let mut s = sh.lock().unwrap(); if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != what) { s.tt.push((what, Instant::now())); } }
+pub fn tt(sh: &Arc<Mutex<Shared>>, what: &'static str) { let mut s = sh.lock(); if s.tt_t0.is_some() && s.tt.iter().all(|(w, _)| *w != what) { s.tt.push((what, Instant::now())); } }
 /// the load landed in the crafter's inventory: log the cycle's timeline (ms and ~ticks after the previous landing), start the next
 pub fn tt_land(sh: &Arc<Mutex<Shared>>, from: &str) {
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     if let Some(t0) = s.tt_t0 {
         let total = t0.elapsed().as_millis();
         let parts: Vec<String> = s.tt.iter().map(|(w, t)| format!("{w} {}", t.duration_since(t0).as_millis())).collect();
@@ -2067,7 +2266,7 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     let at_fal = surface && w.dist(site().bank.0, site().bank.1) <= 4; // the ferry bank (Falador east for air, Edgeville for body)
     let recent = in_trade(w) || [&*tc, &*tr].iter().any(|c| c.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)));
     let goal = {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         let me = Some(name.to_string());
         let gone = |s: &Shared, r: &Option<String>| r.as_ref().is_some_and(|n| s.live.get(n).is_some_and(|l| !l.online)); // (no entry yet = just reloaded, not gone)
         if gone(&s, &s.var_owner.clone()) { s.var_owner = None; }
@@ -2104,18 +2303,18 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
     // a changed goal cancels the walk in progress (a route runs to its end otherwise: the Falador courier ran
     // ~200 tiles to Varrock and back after each hot reload, 2026-11-15); undecided = stand still (courier_plan)
     {
-        let mut g = COURIER_GOAL.lock().unwrap();
+        let mut g = COURIER_GOAL.lock();
         let prev = if goal == UNDECIDED { g.remove(name) } else { g.insert(name.to_string(), goal) };
         if prev != Some(goal) && exec.busy() && !in_trade(w) && exec.label().starts_with("walk") { exec.set(vec![]); }
     }
     if exec.busy() { return; }
     match goal {
-        0 if at_var && sh.lock().unwrap().var_owner.as_deref() == Some(name) => desk_tick(w, out, sh, tc, Desk::Varrock),
-        1 if at_fal && (notes > 0 || in_trade(w)) && sh.lock().unwrap().fal_courier.is_some() => runner_trade(name, w, out, sh, tr, Desk::Courier),
+        0 if at_var && sh.lock().var_owner.as_deref() == Some(name) => desk_tick(w, out, sh, tc, Desk::Varrock),
+        1 if at_fal && (notes > 0 || in_trade(w)) && sh.lock().fal_courier.is_some() => runner_trade(name, w, out, sh, tr, Desk::Courier),
         2 if at_fal => {
-            let receiving = { let s = sh.lock().unwrap(); s.courier_q.current.is_some() || (!s.courier_q.queue.is_empty() && s.bank_q.current.as_deref() != Some(name)) };
+            let receiving = { let s = sh.lock(); s.courier_q.current.is_some() || (!s.courier_q.queue.is_empty() && s.bank_q.current.as_deref() != Some(name)) };
             if receiving { desk_tick(w, out, sh, tc, Desk::Courier); }
-            else if (notes > 0 || in_trade(w)) && sh.lock().unwrap().bank_owner.is_some() { runner_trade(name, w, out, sh, tr, Desk::Bank); }
+            else if (notes > 0 || in_trade(w)) && sh.lock().bank_owner.is_some() { runner_trade(name, w, out, sh, tr, Desk::Bank); }
         }
         _ => {}
     }
@@ -2127,7 +2326,7 @@ mod stage_tests {
     /// back-to-back 8-tick trades need 750 x 27 essence/h; the ferry cap must cover that with >= 10% headroom at ~640/h each
     #[test]
     fn ferry_cap_covers_the_trade_ceiling() {
-        let need = 750.0 * 27.0;
+        let need = 6000.0 / IDEAL_CYCLE as f64 * 27.0;
         assert!(SPARE_FERRY_CAP as f64 * 640.0 >= need * 1.1, "cap {SPARE_FERRY_CAP}");
         assert!(SPARE_FERRY_CAP <= MAX_BANK_FERRIES);
     }
@@ -2135,8 +2334,8 @@ mod stage_tests {
     /// ferry is demoted back (rcarmy: demote above the target); a small roster keeps 2 miners per 3 ferries
     #[test]
     fn body_ferries_reach_the_cap() {
-        assert_eq!(body_ferry_target(63), SPARE_FERRY_CAP);
-        assert_eq!(body_ferry_target(60), SPARE_FERRY_CAP);
+        assert_eq!(body_ferry_target(80), SPARE_FERRY_CAP);
+        assert_eq!(body_ferry_target(75), SPARE_FERRY_CAP);
         assert_eq!(body_ferry_target(30), 20);
         assert_eq!(body_ferry_target(0), 3);
     }
@@ -2246,7 +2445,7 @@ mod plant_turn_tests {
         events_observe("Near", &wa, &sh, &mut ea);
         ea.trying.push(7);
         events_observe("Near", &wa, &sh, &mut ea);
-        sh.lock().unwrap().rand_events.get_mut(&7).unwrap().first -= Duration::from_secs(PLANT_ANYONE_SECS + 1);
+        sh.lock().rand_events.get_mut(&7).unwrap().first -= Duration::from_secs(PLANT_ANYONE_SECS + 1);
         assert!(events_observe("Owner", &wb, &sh, &mut eb).1.contains(&7), "after the grace anyone may try");
     }
 
@@ -2421,6 +2620,36 @@ mod trade_tick_tests {
         assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "the crafter's runes reset our accept: accept again now");
     }
 
+    #[test]
+    fn random_events_are_not_blind_failures() {
+        assert!(event_killed(None, 100, Some(6554), false), "the strange box is open");
+        assert!(event_killed(None, 100, None, true), "a dialog is open");
+        assert!(event_killed(Some(95), 100, None, false), "an event op just went out");
+        assert!(!event_killed(None, 100, None, false));
+        assert!(!event_killed(Some(50), 100, Some(IF_TRADECONFIRM), false));
+        let sh = shared();
+        let mut w = World::default();
+        w.frames = 14; w.main_if = Some(6554);
+        { let mut s = sh.lock(); s.main.blind = Some((11, "Gia".into(), 1000)); }
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
+        let s = sh.lock(); assert_eq!(s.main.blind_event, 1); assert_eq!(s.main.blind_fail, 0); assert_eq!(s.main.blind_skip, 0);
+    }
+
+    #[test]
+    fn plant_pick_kills_are_not_blind_failures() {
+        assert!(plant_killed(Some(100), 105));
+        assert!(plant_killed(Some(105), 105));
+        assert!(!plant_killed(Some(100), 113));
+        assert!(!plant_killed(Some(106), 105));
+        assert!(!plant_killed(None, 105));
+        let sh = shared();
+        let mut w = World::default();
+        w.frames = 14;
+        { let mut s = sh.lock(); s.main.blind = Some((11, "Gia".into(), 1000)); s.main.plant_pick_f = Some(5); }
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
+        let s = sh.lock(); assert_eq!(s.main.blind_plant, 1); assert_eq!(s.main.blind_fail, 0); assert_eq!(s.main.blind_skip, 0);
+    }
+
     /// the crafter seeing the offer after its blind accept (it was read first) accepts and confirms in one batch
     #[test]
     fn crafter_accepts_and_confirms_on_the_offer() {
@@ -2435,11 +2664,138 @@ mod trade_tick_tests {
         assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT, COM_TRADECONFIRM_ACCEPT]), "accept + confirm");
     }
 
+    /// giver read first (our blind accept survived): the confirm screen's first frame carries the confirm and the altar
+    /// click in one batch; after a re-accept on the offer (order unknown) only the confirm
+    #[test]
+    fn crafter_blind_craft_only_in_the_known_order() {
+        let sh = shared();
+        let mut tc = TradeCtl::default();
+        let mut w = World::default();
+        w.main_if = Some(IF_TRADEMAIN); w.frames = 10;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "blind accept at open");
+        w.main_if = Some(IF_TRADECONFIRM); w.frames = 11; // (live: the offer never shows in trade_other on this path)
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        let a = site().altar;
+        let mut want = out(); want.if_button(COM_TRADECONFIRM_ACCEPT); want.op_loc_here(1, a.0, a.1, a.2);
+        assert_eq!(o.buf, want.buf, "confirm + altar click");
+        assert_eq!(sh.lock().main.blind.as_ref().map(|b| b.0), Some(11));
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert!(o.buf.is_empty(), "once");
+        // a think between the two screens (no window) doesn't lose the proof
+        let mut tc2 = TradeCtl::default();
+        w.main_if = Some(IF_TRADEMAIN); w.trade_other = ess(0); w.frames = 30; sh.lock().main.blind = None;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc2, Desk::Crafter);
+        tc2.seen = Some(Instant::now()); w.main_if = None;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc2, Desk::Crafter);
+        w.main_if = Some(IF_TRADECONFIRM); w.frames = 31;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc2, Desk::Crafter);
+        assert_eq!(o.buf, want.buf, "confirm + altar click after a gap think");
+        w.frames = 11; sh.lock().main.blind = None;
+        // order unknown: the offer reset our accept and we accepted again on it
+        sh.lock().main.blind = None;
+        let mut tc = TradeCtl::default();
+        w.main_if = Some(IF_TRADEMAIN); w.trade_other = ess(0);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        w.trade_other = ess(27);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        w.main_if = Some(IF_TRADECONFIRM);
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADECONFIRM_ACCEPT]), "no click when the order is unknown");
+        assert!(sh.lock().main.blind.is_none());
+        // after a failed blind craft: off for a while
+        sh.lock().main.blind_skip = 1;
+        let mut tc = TradeCtl::default();
+        w.main_if = Some(IF_TRADEMAIN); w.trade_other = ess(0); w.frames = 20;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        w.main_if = Some(IF_TRADECONFIRM); w.frames = 21;
+        let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);
+        assert_eq!(o.buf, buttons(&[COM_TRADECONFIRM_ACCEPT]), "blind crafts off after a failure");
+        assert_eq!(sh.lock().main.blind_skip, 0, "the skipped cycle counted down");
+    }
+
+    #[test]
+    fn blind_backoff_doubles_to_the_old_ten_minutes() {
+        let v: Vec<u32> = (1..=8).map(blind_skip_cycles).collect();
+        assert_eq!(v, vec![3, 6, 12, 24, 48, 85, 85, 85]);
+        assert_eq!(blind_skip_cycles(0), 3);
+        assert_eq!(blind_skip_cycles(u32::MAX), 85);
+    }
+
+    #[test]
+    fn blind_failures_in_a_window_double_and_a_quiet_one_resets() {
+        let sh = shared();
+        let mut w = World::default();
+        let fail = |w: &mut World, f: u64| { sh.lock().main.blind = Some((f, "Gia".into(), 1000)); w.frames = f + 2; blind_craft_frame(w, 0, 0, &sh); };
+        fail(&mut w, 10); assert_eq!(sh.lock().main.blind_skip, 3);
+        fail(&mut w, 20); assert_eq!(sh.lock().main.blind_skip, 6);
+        fail(&mut w, 30); assert_eq!(sh.lock().main.blind_skip, 12);
+        sh.lock().main.blind_fail_at = Some(Instant::now() - BLIND_STREAK_WINDOW - Duration::from_secs(1));
+        fail(&mut w, 40); assert_eq!(sh.lock().main.blind_skip, 3, "a failure after a quiet window starts over");
+    }
+
+    /// the frame after a blind craft: xp without essence lands the trade (rated with a 0-tick craft); nothing is a failure
+    #[test]
+    fn blind_craft_lands_on_the_xp() {
+        let sh = shared();
+        let mut w = World::default();
+        w.frames = 12;
+        sh.lock().main.blind = Some((11, "Gia".into(), 1000));
+        { let mut s = sh.lock(); s.main.f_land = Some(4); s.main.f_xp = Some(4); s.main.f_open = Some(10); }
+        let gain = 27 * site().xp10 / 10; w.stats.insert(STAT_RUNECRAFT, (1000 + gain, 99));
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), Some(27));
+        { let s = sh.lock(); assert!(s.main.blind.is_none()); assert_eq!(s.main.blind_ok, 1); assert_eq!(s.trade.current, None); assert_eq!(s.main.rates.back().map(|r| (r.2, r.5)), Some((0, 8))); }
+        sh.lock().trade.current = Some("Gia".into());
+        sh.lock().main.blind = Some((12, "Gia".into(), 1000 + gain));
+        w.frames = 13;
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
+        assert!(sh.lock().main.blind.is_some(), "the next frame's updates may still be on their way");
+        w.frames = 14;
+        assert_eq!(blind_craft_frame(&w, 0, 0, &sh), None);
+        let s = sh.lock(); assert_eq!(s.main.blind_fail, 1); assert_eq!(s.main.blind_skip, 3); assert!(s.main.blind.is_none());
+    }
+
+    /// the crafter's own plant beside him: picked once ripe (46 frames after first seen), retried 3 frames after a pick, never
+    /// once picked; a diagonal plant is left to the generic event plan
+    #[test]
+    fn crafter_plant_picked_once_ripe() {
+        let sh = shared();
+        let mut w = World::default();
+        w.me.pos = Some((2523, 4833, 0));
+        w.npcs.list.push(rs_proto::npc::Npc { nid: 77, ntype: crate::events::NPC_PLANT, x: 2523, z: 4834, anim: 0, anim_n: 0, face: 0xffff });
+        w.frames = 100; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None, "just sprung");
+        w.frames = 145; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None);
+        w.frames = 146; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), Some(77), "ripe");
+        w.frames = 147; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None, "one pick in flight");
+        w.frames = 149; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), Some(77), "not ready after all: again");
+        w.msg_seq += 1; w.recent.push_back((w.msg_seq, "You pick the fruit from the plant.".into()));
+        w.frames = 160; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None, "picked");
+        // a diagonal plant is ours to slot too (#9743 killed Runelord from there)
+        w.npcs.list[0].x = 2524; w.npcs.list[0].nid = 78;
+        w.frames = 300; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), None, "just sprung");
+        w.frames = 346; assert_eq!(crafter_plant_due(&w, &sh, "Lord", true), Some(78), "diagonal, ripe");
+        // not a free tick (trading all the time): held until urgent, then picked whatever he is doing
+        w.npcs.list[0].x = 2522; w.npcs.list[0].nid = 79;
+        w.frames = 400; let _ = crafter_plant_due(&w, &sh, "Lord", false);
+        w.frames = 460; assert_eq!(crafter_plant_due(&w, &sh, "Lord", false), None, "ripe but no free tick yet");
+        w.frames = 466; assert_eq!(crafter_plant_due(&w, &sh, "Lord", false), Some(79), "urgent: 24 ticks before it turns hostile");
+    }
+
+    #[test]
+    fn plant_pick_decision() {
+        assert!(!plant_pick_now(45, None, true), "not ripe");
+        assert!(plant_pick_now(46, None, true));
+        assert!(!plant_pick_now(50, None, false), "ripe, busy cycle: wait for a free tick");
+        assert!(plant_pick_now(66, None, false), "urgent");
+        assert!(!plant_pick_now(70, Some(2), false), "pick in flight");
+        assert!(plant_pick_now(70, Some(3), false), "retry");
+    }
+
     /// in the frame between the two trade screens the crafter never answers a request (it closed every mule hand-over)
     #[test]
     fn crafter_no_answer_in_the_window_gap() {
         let sh = shared();
-        sh.lock().unwrap().trade.req = Some(("Gia".into(), Instant::now()));
+        sh.lock().trade.req = Some(("Gia".into(), Instant::now()));
         let w = World::default();
         let mut tc = TradeCtl { seen: Some(Instant::now()), ..Default::default() };
         let mut o = out(); desk_tick(&w, &mut o, &sh, &mut tc, Desk::Crafter);

@@ -16,6 +16,8 @@ spec:
   # Runelord is sworn to keep crafting and never attends councils. His Voices attend in his stead, and he weighs in
   # at most once per council (user, 2026-11-26).
   representatives: [Mae Grit, Ike Bloodstn]
+  # the house steward (docs/factions/STEWARDS.md): bots/tools/steward.py plans for it; a bank ferry, not a Voice
+  steward: {account: Ned Sunstone}
   groups: [rc]
   covets: [abyss-essence-pouches, astral-altar-lunar-diplomacy, death-altar-mournings-end-2]
   house: {name: The Ninth Sanctum, place: the ruined chaos chapel, west Wilderness, wildernessLevel: 12}
@@ -36,6 +38,8 @@ spec:
   seat: Falador west bank
   colour: "#1f6a5a"
   leader: Ada Smith
+  # the house steward (docs/factions/STEWARDS.md): a reeve keeps the lord's accounts; a Thief today
+  steward: {account: Edda Reeve}
   groups: [fleet, supply]
   covets: [blast-furnace, construction, clan-chat]
   house: {name: The Ditch Exchange, place: just over the Wilderness ditch, north of Edgeville, wildernessLevel: 2}
@@ -56,6 +60,8 @@ spec:
   seat: Seers' Village and Draynor
   colour: "#3f6b24"
   leader: Lux Carter
+  # the house steward (docs/factions/STEWARDS.md): a Woodcutter today
+  steward: {account: Lena Reeve}
   groups: [wood]
   covets: [farming, hunter, fairy-rings]
   house: {name: The Ashgrove, place: the dead woods of the north-central Wilderness, wildernessLevel: 15}
@@ -76,6 +82,9 @@ spec:
   seat: Edgeville and the Wilderness
   colour: "#8a3324"
   leader: Ned Steel
+  # the house steward (docs/factions/STEWARDS.md). PROPOSED 2026-11-28 (W4, not applied): Ora Steel, a giants Steel at Edgeville
+  # with 505 big bones banked. Tuff (a HideRunner, HP 10, no coins) can't reach the Ardougne meeting for Bo Chandl's bones.
+  steward: {account: Ora Steel}
   groups: [steels]
   covets: [slayer, barrows, tzhaar-fight-cave]
   house: {name: The Oathkeep, place: the reclaimed dark fortress, east Wilderness, wildernessLevel: 14}
