@@ -84,6 +84,7 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
     let mut kit_told = false;
     let (mut nest_q, mut logs_seen) = (0u64, 0usize);
     let mut regive = 0;
+    let mut axe_had = 0u32;
     // the ~farmcheck in flight: (msg_seq before it, when sent)
     let mut check: Option<(u64, Instant)> = None;
     let mut finishing = false;
@@ -108,6 +109,13 @@ async fn bot(name: String, ep: Endpoint, runs: u32, kit: bool, thief: bool, dise
                 let n = r?; anyhow::ensure!(n > 0, "{name}: server closed the connection");
                 ss.frames.push(&rbuf[..n]);
                 while let Some(f) = ss.frames.next()? { w.on_frame(f.opcode, &f.body); }
+                // the lost-axe hunt (b0, 2026-11-28: its bronze axe left slot 7 after run 3): name what was running
+                let axe = w.inv.count(1351) + w.inv.count(1359);
+                if emptied && axe_had > 0 && axe == 0 {
+                    println!("{name}: AXE LOST during {} (on_run {}) at {:?}; slots {:?}; last messages {:?}", ex.describe(), fst.on_run, w.pos(),
+                        w.inv.slots.iter().map(|s| s.map(|(o, _)| o)).collect::<Vec<_>>(), w.recent.iter().rev().take(8).map(|(_, m)| m.clone()).collect::<Vec<_>>());
+                }
+                axe_had = axe;
             }
         }
         anyhow::ensure!(t0.elapsed() < Duration::from_secs(3 * 3600), "{name}: timed out after 3 h ({} runs)", t.runs);
