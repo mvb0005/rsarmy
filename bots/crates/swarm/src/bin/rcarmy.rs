@@ -1221,6 +1221,9 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "cutlers": the knife collector(s) on the Varrock spawn (fletching, user 2026-11-20)
     let fcu = f["cutlers"].as_u64().unwrap_or(1) as usize;
     if fcu != s.fleet.cutlers { s.event(format!("control: fleet cutlers {fcu}")); s.fleet.cutlers = fcu; }
+    // "farming": true → the Woodcutters run the Falador farm run (task::farming; default off, docs/factions/features/farming.md)
+    let ff = f["farming"].as_bool().unwrap_or(false);
+    if swarm::fleet::FARMING_ON.swap(ff, std::sync::atomic::Ordering::Relaxed) != ff { s.event(format!("control: fleet farming → {}", if ff { "on" } else { "off" })); }
     // "crews": the toll wood tiers' crews by site ({"trees_maple": 6, ...}; a site's own `crew` when absent: wood.rs), and
     // "bows": the strung bows the Bowyer keeps banked ({"yew_longbow": 1, "magic_longbow": 1} when absent)
     let num = |k: &str| -> std::collections::HashMap<String, u64> { f[k].as_object().map(|o| o.iter().filter_map(|(k, v)| v.as_u64().map(|n| (k.clone(), n))).collect()).unwrap_or_default() };

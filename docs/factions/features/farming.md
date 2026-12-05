@@ -38,8 +38,11 @@ importer (`cache-import`), not from stand-ins. Stand-ins are the fallback only w
 - **NPCs:** the gardeners at each site, the farming shops at Falador, Catherby and Ardougne, the **tool leprechaun**
   at each site (tool store, noting produce), and the Master Farmers (Draynor, Ardougne, Varrock: Thieving 38).
   Seed drops on the existing monsters by today's tables.
-- **No seed shop** (user, 2026-11-27: "I prefer the older school way of getting seeds"). Seeds come from drops,
-  Master Farmers' pockets and trade between houses. Olivia's Draynor Seed Market is not built.
+- **Seeds, the older way (user, 2026-11-27: "I prefer the older school way of getting seeds"):** seeds come only
+  from monster drops, pickpocketing Master Farmers, and other era sources that need no shop (bird nests if built;
+  picking is optional). **No seed shop of any kind**: no Olivia, no Draynor Seed Market. The farming shops sell
+  tools, compost, sacks and the like, never seeds. Seed scarcity between houses is intended (the Iron Oath kills,
+  the Greenwardens thieve and farm); the bots' seed supply is drops, thieving and trades (section 5, "Seed flow").
 - **Bots:** a farm-run cycle inside the Greenwardens' Woodcutter job (section 5, bots), reading patches as a player
   does. Patch state is not sent to bots any other way.
 
@@ -48,13 +51,14 @@ importer (`cache-import`), not from stand-ins. Stand-ins are the fallback only w
   Hosidius, the Farming Guild, Prifddinas, Harmony, Weiss, Troll Stronghold, Varlamore, Fossil Island.
 - Special patches: spirit trees, calquat, cactus, belladonna, mushrooms, seaweed, grapes, hespori, celastrus,
   redwood, crystal and anima patches. Tithe Farm, farming contracts, seed packs, the seed vault.
+- Every seed shop (Olivia's Draynor Seed Market and the rest): struck by the user, 2026-11-27, not deferred.
 - Ultracompost and the bottomless bucket (no volcanic ash), magic secateurs (Fairytale I), the Gricoller's can,
   amulets of nature and bounty, the farmer's outfit, the skill cape, Fertile Soil and other Lunar spells.
 
 ### Order of work (one owner; each slice testable on `tw-farming`)
 1. **F0, engine:** the overlay and soft timer with tests, on top of `stats-18-19`.
 2. **F1, the release set:** the three allotment/flower/herb/compost sites, their gardeners, shops and leprechauns,
-   seeds (drops, Master Farmers, Olivia), tools, disease, compost, payments. **This is the slice the unlock ships.**
+   seeds (drops and Master Farmers; no seed shop), tools, disease, compost, payments. **This is the slice the unlock ships.**
 3. **F2:** hops, bushes, trees and fruit trees at their sites. It follows in a second content deploy window.
 4. **Bots:** the farm run for F1 first (allotment, flower, herb), then tree and fruit-tree runs.
 
@@ -84,6 +88,182 @@ workstream 4), not twice.
   2026-11-27: tick rate is not a gate for now; record it, don't block on it.)
 - After the unlock on world-0: every Greenwarden has planted, and 25 are at Farming 15.
 
+
+## Per-player loc views (engine, built 2026-11-27; reusable by any feature)
+
+A general engine mechanism, on engine branch `farming` (commit "rsarmy: per-player loc views", self-contained so it
+can be cherry-picked): **one loc on the server, a different loc type drawn for each player**. No new packet.
+
+- **Opt in by name.** Define `[proc,locview_<loc debugname>](loc $base, coord $coord)` for one loc type, or
+  `[proc,locview_<category>](loc $base, coord $coord)` for every loc of a category (the loc name is checked first).
+  The engine runs it for the viewer (as `active_player`, unprotected) whenever a zone holding such a loc is loaded
+  for them: login, a region rebuild, walking into view.
+- **Set what they see** with `locview_set(coord, base loc, shown loc)` (null or the base type clears),
+  `locview_clear(coord, base loc)`, `locview_get(coord, base loc)(loc)`. The base is found by its current type at
+  the coord. Call them from anywhere the player is active (ops, timers, the view proc).
+- **What the engine guarantees** (`src/engine/zone/PlayerLocViews.ts`, `LocViewScripts.ts`, `NetworkPlayer.updateZones`):
+  - views are written with `UpdateZonePartialFollows` + `LocAddChange` after the zone's full follows and after its
+    shared events, so a zone reset, a region change or a shared change of that zone never shows the base instead;
+  - a cleared view sends the base's current type (or `LocDel` if the base is inactive);
+  - a client op on the shown type (OPLOC1-5, OPLOCU, OPLOCT) resolves to the base loc, so triggers fire on the
+    base (`[oploc1,<base>]` / `[oploc1,_<category>]`), with the op validated against the shown type's op list;
+  - players with no views pay nothing per tick; zones cache which of their locs have view procs.
+- **Rules for content:**
+  - a view proc runs inside the client output phase: no delays, no protected varps, no inventory or modal changes;
+    read state, update your own unprotected varps, call `locview_set`;
+  - the shown locs must have the base's size and shape (the client paths to what it draws; the server to the base);
+  - op slots belong to the base: the shown types can label the same slot differently (Rake / Harvest), so the base's
+    script branches on the player's own state;
+  - don't `loc_change` a viewed base for everyone: it works (views are re-sent on shared events) but defeats the point;
+  - views are not saved: content rebuilds them from its own state in the view proc.
+  - **any state change must re-send the view, including a lazy catch-up inside an op that then refuses.** This was the
+    one stale view of the second shift's 25-bot run (third shift, 2026-11-27): `farming_update` caught a raked patch
+    up past a 5-minute tick (a weed regrew), the plant refused ("This patch needs weeding first.") and nothing re-sent
+    the view, so the player still saw clear soil until the soft timer, up to a minute later. The engine was not at
+    fault; Farming now re-sends from inside its catch-up. Reproduction: `farmingtest --phase stale`.
+  - **`p_oploc(n)` checks op n against the base loc, not the child the player is shown**, and fails silently when the
+    base lacks it. A continuation that the shown child offers (the wild trees' hidden op3 chop loop) never runs on a
+    viewed base: give the base that op, or loop with `p_delay` inside the script (what `farming_tree.rs2` does).
+- **Tests:** `npx tsx --test src/engine/zone/PlayerLocViews.test.ts` (bookkeeping); end to end, `farmingtest` on
+  `tw-farming` (two accounts at one allotment see different stages; ops on the shown stage reach the base).
+- **Freshness while nearby** is content's job: Farming arms a soft timer at the next 5-minute farming tick while the
+  player is within 32 tiles of a patch site (`[softtimer,farming_refresh]`).
+
+## Build state (2026-11-27, the Farming owner)
+
+### Exit run (2026-11-28)
+- **Branches:** engine `farming` merged engine `rsarmy` (4da6c7ca InternalClient). Content `farming` was not behind.
+  Image `tw-farming` built from `wt/content-farming`, `wt/engine-farming` and the webclient `stats-18-19` bundle
+  (`testworld.sh image farming <content> <engine> <webclient>`; the webclient argument is Slayer's ef18a7bc).
+- **Fixed:** a Farming level-up at an unlock level jumped to a missing label (`levelup_unlocks` had no farming case).
+  This raised a script error after the dialogue. Now `[label,levelup_farming]` lists the F1 crops (content 807d36ce4).
+  The test harness had races on a loaded host (load average 30 to 40): a view landed a read after its message, a give
+  trailed its cheat, and a Talk-to went wrong in two ways.
+  - It was sent in the ticks after planting or pruning, and the engine drops an NPC op while the player is delayed
+    (`OpNpcHandler`: "cannot interact while delayed"). Re-sending fixed F2.
+  - Trees also needed a second fix. `World` still held a closing chat line that was never continued, so `talk()`
+    returned on the old dialogue. It now waits for a new `chat_seq` (IF_OPENCHAT).
+- **Webclient:** the client's own display of the Farming cell, icon and Total Lvl is unverified. `statstest` adds
+  up the total itself from UPDATE_STAT.
+- **Shared file:** `levelup_unlocks.rs2` is shared with Slayer, and any stat with `unlocks_levels` but no label hits
+  the same missing-label error.
+- **Tick numbers:** the gap against tw-castle-wars (40 players, 64.5 ms, same host, same moment) is unexplained.
+- **Proof on tw-farming:** `farmingtest`: ALL PASS. `--phase trees`: TREES ALL PASS. `--phase f2`: F2 ALL PASS.
+  - **Restart:** the container was restarted in the same pod (`node -e 'process.kill(1,"SIGTERM")'`: `safeExit` saves
+    and exits, the emptyDir is kept). `--phase restart-check` then passed: the potato was planted at stage 8559 and
+    showed 8560 after the restart, so it kept growing on the wall clock.
+  - **Ten runs:** `farmingrun --bots 2 --runs 10 --kit --trees`. Bot b1 finished 10 runs: harvests
+    allotment/flower/herb 57/7/14, plantings 15/9/4, 4 cures, 3 dead cleared, STALEVIEW 0, and farmcheck 45 patches
+    with 0 server stale and 0 client diff.
+  - Bot b0 **lost its bronze axe after run 3. Cause not found.** Its keep lists hold 1351, and no message names the
+    axe. It kept farming without the axe, failing every chop, and reached 7 runs before the restart closed it.
+  - The partial 25-bot run reached 57 runs (harvests: potato 264, guam 68, marigold 26; 13 cures). It had 0
+    STALEVIEW, 1 race and 40 farmcheck ok. It was stopped at about 15 minutes per run because 25 × 10 runs would
+    take about 2.5 h. `statstest` (Slayer's binary, run against port 53634): PASS.
+  Login sends 21 stats, `::advancestat farming 20` opens the level-up dialogue, the total goes from 30 to 78,
+  combat stays at 3, and the stats survive a relog.
+- **Tick at 25 farm-running bots at Falador** (`scripts/ticks.sh 300`, the 25-bot run): mean 175.2 ms, p50 115.6,
+  p95 430.5, p99 681.4, max 1452 ms. Phase means: npc 61.0, client_out 34.8, client_in 34.4.
+  - The host was contended. On the same host at the same time, idle test worlds ran tw-slayer (1 player) at a
+    55.0 ms mean and p99 173, and tw-castle-wars (40 players) at a 64.5 ms mean and p99 189.
+  - The second shift's 25-bot numbers on a quieter host were p50 31 ms and p95 58 ms.
+  - Repeat it on a quiet host.
+- **Not provable on a test world:** the hiscores. Test worlds have no DB. In code, `LoginServer.updateHiscores` writes
+  every `PlayerStatEnabled` stat, and Farming is enabled on `stats-18-19` (hiscore type 20).
+
+### Third shift (2026-11-27)
+- **The stale view, diagnosed:** content, not engine (rule above). Fixed in `farming_patch.rs2`: `farming_update`
+  re-sends any change itself; the refresh timer arms in the minute before each 5-minute tick and polls every 2 ticks
+  (`date_minutes` is whole minutes, so a whole-minute wait landed up to 60 s late); compost, water, cure and the
+  gardener's payment re-read the state after their delay or dialogue. Proof: `farmingtest --phase stale` (before:
+  server weeds 2, client clear soil; after: the weedy view arrives with the refusal, and `~farmage_silent` makes it
+  deterministic), and `farmingrun --bots 25 --runs 3` with `~farmcheck` after every run (each patch's sent view
+  against its state on the server, and against the loc the client holds). The bot keeps Inspect only as a guarded
+  fallback: a refusal against an unchanged view logs `FARM STALEVIEW` (and a refusal that came with a new view is
+  a harmless growth-tick race, logged `FARM race`).
+  Final numbers (`farmingrun --bots 25 --runs 3 --kit --trees`, final image): FARMRUN PASS, 25/25 bots x 3 runs,
+  STALEVIEW fallback 0, unanswered ops 0, `~farmcheck` 250 patch checks with server stale 0 and one client diff
+  (a check whose own catch-up ticked the patch: the answer message arrives in the tick before its view). The first
+  25-bot run on the F1 image: 74 runs, STALEVIEW 0, no farmcheck mismatch. Tick at 25 bots: p50 31 ms, p95 58 ms.
+- **Ruled out (engine, `NetworkPlayer.updateZones` / `PlayerLocViews`):** zone full-follows rebuilds and region
+  changes (a fresh zone gets every view after its full follows), a view set in the tick its zone is first sent
+  (dirty + full rewrite), views dirtied in zones not loaded (forgotten, rewritten in full on load), shared events
+  in a zone (all views rewritten after them), many players in one zone (views are per player; 25 bots at one site
+  with `~farmcheck`). Bot side: `World::zone_loc` and full-follows clearing are correct; a patch tile also holds the
+  farmland's ground decor (shape 22), so the bot now reads a patch's view from its centrepiece (shape 10) only.
+- **Cures:** a disease the bot is shown (it chops within `WATCH_RADIUS` 16 tiles of its leprechaun while crops grow,
+  so the patches stay in view) starts a run at once, buying a plant cure at Sarah's if it holds none. Proof:
+  `farmingtest --phase cure` (the bot's own planner and executor: planted, the cheat diseased the potatoes, the next
+  run "cured north-west"). Design call: watch the crops rather than schedule check visits (a diseased crop dies at its
+  next tick: 10 minutes for allotments, 5 flowers, 20 herbs). `farmingrun --disease` (the 25-bot harness making
+  diseases while bots chop) has not converged yet: its clock ages a tick every 10 s while a chop action can outlast
+  that. The production fleet does not yet keep Woodcutters within `WATCH_RADIUS` (fleet's tree sites are its own).
+- **Test cheats** (`debugproc`, staff, non-production): `~farmadvance`, `~farmdisease` (refuses a first-stage or grown
+  crop: the 377 encodings have no child for it), `~farmage_silent`, `~farmcheck`, `~farmstate`, `~farmtreeadvance`,
+  `~farmtreedisease`.
+- **F2, trees (built third shift):** `scripts/skill_farming/scripts/farming_tree.rs2` at the four rev-377 tree sites
+  (Falador Park, Taverley, Varrock, Lumbridge; the Gnome Stronghold's patch has no 377 parent): the sapling flow
+  (plant pot filled on a weeded patch with a trowel, seed sown, seedling watered, a sapling at the next 5-minute tick),
+  planting with a spade, 40-minute growth with the per-account offset, disease and pruning with secateurs, the tree
+  gardeners (Heskel, Alain, Treznor, Fayeth: protection payments from Tree_patch, felling for 200 coins), check-health
+  xp, chopping with the wild tree's own woodcutting row to a stump, regrowth, digging the stump for roots. One varp
+  per tree patch holds state and clock (394-397). Test: `farmingtest --phase trees`. Bots: the farm run works the
+  site's tree patch with the run's tools (`task::farming::tree_work`; `farmingrun --trees`).
+- **F2, fruit trees, bushes, hops (built, follow-up):** `farming_f2.rs2` at the 11 placed patches (fruit trees: Gnome
+  Stronghold, Tree Gnome Village, Brimhaven, Catherby; bushes: Champions' Guild, Rimmington, Ardougne; hops: Yanille,
+  Entrana, Lumbridge, McGrubor's Wood) with their gardeners. Varps 520-530 (one per patch, state only) and 531 (the
+  shared clock: all eleven are caught up together). Test: `farmingtest --phase f2` (F2 ALL PASS).
+- **Follow-up proof (final image):** `farmingrun --bots 25 --runs 3 --kit --trees --disease`: FARMRUN PASS 25/25 x 3,
+  all four patch types planted (allotment, flower, herb, tree), harvest entries allotment/flower/herb 105/27/19,
+  48 cures, STALEVIEW 0, races 0 (the rake now ends on the clear-soil view: `Cond::PatchShows`), farmcheck 250
+  patch checks with 0 server stale and 0 client diff; tick at 26 players p50 28.6 ms, p95 41.2 ms. `farmingtest`
+  ALL PASS, `--phase trees` and `--phase f2` ALL PASS. `farmingrun --nest`: a Woodcutter's nest gave an apple tree
+  seed (338 s), it filled a pot, sowed and watered it (361 s), and held an apple sapling at the farming tick (708 s).
+  Why the --kit --trees harness bots planted only potatoes: their setup gives were lost (a give sent in the same server
+  tick as another cheat, or into a full pack: the starter pack plus 30 compost overflowed); the harness now drops the
+  starter pack first, sends stat cheats last, gives less compost and re-sends a give that never arrived.
+- **Seeds the old-school way (follow-up):** bird nests from woodcutting (`farming_nests.rs2`: 1/256 a log, the seed
+  nest's tree and fruit tree table, ring and egg nests; woodcut.rs2 calls it), searched by the bot, and a nest's seed
+  grown into a sapling (`task::farming::nest_step`, `sapling_step`); Master Farmers already give hop and bush seeds
+  (their real rows). Monster drops of tree, bush and hop seeds: not built (the wiki's general seed table reaches hops
+  at combat 49 and bushes at 86, and none of our seed-dropping monsters is that strong; the tree-herb table's
+  monster list isn't published on the pages read).
+- **F1 / F2 split (content):** up to `b2bfa4588` (`farming F1: a growth-tick catch-up ...`) is the F1 release set.
+  Then the tree placements with every F2 loc config, the tree scripts and fixes (to `59d114735`: F2 trees, shippable
+  alone), then the hops, bush and fruit-tree placements (`72192d5d8`), whose inert parents block tiles.
+
+**F0 (engine) built and proven:** the per-player loc views above. **F1 (content) built and proven on `tw-farming`**
+with `bots/crates/swarm/src/bin/farmingtest.rs`. **Bots: built (below). F2: patch placements imported only (see the second-shift report).** Content layout:
+`server/content/scripts/skill_farming/` (patch logic `farming_patch.rs2`, bins, NPCs, leprechaun, sacks; data in
+`configs/_gen/` from `bots/tools/gen-farming.py`, which reads the importer's output). The patch state is the rev 377
+varbit encoding itself (the importer's children table), so a stage is exactly the child the 2006 client showed.
+
+### Bots: the farm run (built 2026-11-27, second shift)
+- **Where:** `bots/crates/swarm/src/task/farming.rs` (pure `step` over World, the bot's own `State`, and
+  `bots/data/farming.json`), called by `fleet::plan` for every Woodcutter once the world sends stat 19 (`farm_cycle`,
+  before the knife trip and the trees), **only with the control key `{"fleet":{"farming":true}}`** (off by
+  default: `farming.json` holds the Farming content's ids). Its state lives in the session's `Rot` beside the gather
+  loop's. A hot reload forgets it; the bot then looks at its patches and the store's grid (World::grids, from the
+  Exchange interface) before it buys anything, and rebuilds the due times from the stages it sees.
+- **Site:** Falador south for every Greenwarden (the house chops around Falador, Draynor and Varrock; Sarah's shop and
+  the Draynor Master Farmer are there). Catherby and Ardougne are in the data; the site is a `Spec` field.
+- **Reading the patch:** the loc the bot is sent on a patch tile (`World::loc_changed`), decoded by the child table that
+  `gen-farming.py` derives from the content's own encoding (weeds n / empty / growing / watered / diseased / dead /
+  grown, stage, the crops it can be). Herbs all look alike and compost is invisible, so the bot remembers what it
+  planted and composted. Inspect (op2) only when no view has arrived.
+- **Due time:** planting minute + ticks x cycle (an upper bound whatever the unseen offset: the first stage ends at the
+  next tick); a stage seen later tightens it. A run starts when every planted patch is due (one run per herb cycle,
+  about 80 minutes) or an empty patch can be planted.
+- **The run:** room in the pack; seeds (Thieving 38: pickpocket the nearest Master Farmer); tools out of the
+  leprechaun's store (Exchange interface, Remove 1), or Sarah's shop once; fill an empty can at the site's sink; each
+  patch nearest first: rake, compost, plant the best seed held, water, cure (or let it die), dig up the dead, harvest
+  (a full pack notes at the leprechaun first); then produce used on the leprechaun (notes), tools stored from the side
+  panel (Store All), back to the trees. One `RATE farm run N` event line per run.
+- **Tick-exact:** `Action::PatchOp` sends the type the player is shown at every send, at once on the first frame, and
+  each action ends on its effect *and* the new view (`Cond::LocNot`), so the next op goes on that frame (LINK
+  patch_op handoff 0 frames). The fallback resend waits 5 s with nothing changed.
+- **Test:** `farmingrun` (real gather + farming + Exec + web walking on `tw-farming`; the harness ages the patches
+  with `~farmadvance` while the bot chops and moves the bot's clock by the same amount).
 
 Status (2026-11-26): research spec, not built. Owner: **The Greenwardens** (Lux Carter; group `wood`, 105 bots: 104
 Woodcutters and 1 Cutler per `kubectl --context rsarmy -n rsarmy get factions greenwardens`). Won the Season 1 re-vote
