@@ -650,3 +650,28 @@ was first called a miss, and the desk then waited 12 s.
 **Not done:** the five ferries stranded west of White Wolf Mountain that pickpocket Yanille men for their boat fares. They are
 fare/recovery work and not Runelord's loop; the cap covers them.
 **Reverse:** revert the branch's commits (the blind craft is the `c.blindcraft` block in `desk_tick` plus `blind_craft_frame`; with it gone, set `IDEAL_CYCLE` back to 8).
+
+## 2026-12-04: Farming and Slayer released to world-0 (first two of five builds); Tele Other held back
+**Decision (user):** "Lets release farming and slayer!" Both Works were Paid 100%. Asked whether Tele Other should ride along
+(it sits on the shared `stats-18-19` content branch), the user chose **keep it out**: not earned yet.
+- `release` = release + stats-18-19 + farming + slayer in all three sub-repos (engine 4944c588, content f3fe5675f,
+  webclient 0fc5483). Tele Other and the tablets are reverted **on content `release` only** (three reverts + f3fe5675f, which
+  frees interface ids 10984-11021 and varp 359). `rsarmy` (integration) keeps Tele Other: a49029842 re-adds it after
+  merging `release`. To unlock Tele Other later, cherry-pick that restore commit onto `release`.
+- **Ids:** Farming and Slayer had both imported at the same next free ids (31 models, 7 objs, 3 npcs, 1 seq, 1 animset).
+  Farming merged first and kept its ids; Slayer's moved with `cache_import.py rebase-ids` / `resolve-merge` (objs 4293-4299,
+  npcs 1381-1383). The old `slayer` content/root branches still carry the old ids: use `slayer-rel`, or main.
+- **Proof before deploy:** a combined test world (tw-slayer from the candidate): statstest, slayertest and one
+  `farmingrun --kit --trees` run PASS, before and after removing Tele Other.
+- **Bots:** the roles are on main and deployed, off by default: control `slayer` (N or names; d144f1ae) and
+  `fleet.farming` (bb32d85b). `slayer: 2` set on swarm 2026-12-05 (Bo Steel, Ada Steel). Farming is not switched on: the key
+  moves every Woodcutter at once and the lost-axe bug (farming.md) is open.
+**Gotchas:** (1) a content release changes the cache CRCs, and the armies read `/crc` only at process start: every login
+failed with code 6 for ~10 min until the armies were redeployed (now in skill `rsarmy-deploy`). (2) `gen-webwalk.sh` reads
+the local pack: `npm run clean && npm run build` in server/engine first. (3) `farmingrun` without `--kit` fills the
+inventory at setup and fails at the first shop; that is the harness, not the content.
+**Tick:** 158 ms mean at 265 players right after the restart, 253 ms at 516; 490 ms mean just after the role deploy (re-measure).
+**Not done:** the Works still read Paid: `release.py unlock` (recruits, muster scene, phase Unlocked; RELEASE.md) is not
+built, so requirements.py shows 0/5 released. Farming live run with the key on. The 19 merged root worktrees.
+**Reverse:** in each sub-repo reset `release` to the pins before c45ab891 (engine 4da6c7ca, content 43287675, webclient
+01bbe56c), `/rsarmy-deploy`, regenerate webwalk, redeploy the armies; set `slayer: 0`.
