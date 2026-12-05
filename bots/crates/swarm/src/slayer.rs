@@ -24,12 +24,12 @@ use crate::webwalk::render::Goal;
 use crate::world::World;
 
 /// content ids (server/content `slayer`): they move when the orchestrator merges other owners' pack lines
-pub const VANNAKA: u16 = 1361; // npc377_1597, imported
-pub const KRYSTILIA: u16 = 1360;
-pub const GEM: u16 = 3894; // obj377_4155, imported
-pub const TURAEL: u16 = 1362; // npc377_70, imported
-pub const LARRANS_KEY: u16 = 3900; // ours (OSRS-only): Krystilia's Wilderness task drop; picked up and banked (farm.rs)
-pub const BROAD_ARROWS: u16 = 3895; // obj377_4160, imported: the reward shop's (bots don't buy yet)
+pub const VANNAKA: u16 = 1382; // npc377_1597, imported
+pub const KRYSTILIA: u16 = 1381;
+pub const GEM: u16 = 4293; // obj377_4155, imported
+pub const TURAEL: u16 = 1383; // npc377_70, imported
+pub const LARRANS_KEY: u16 = 4299; // ours (OSRS-only): Krystilia's Wilderness task drop; picked up and banked (farm.rs)
+pub const BROAD_ARROWS: u16 = 4294; // obj377_4160, imported: the reward shop's (bots don't buy yet)
 /// the reward shop's Cancel price [SR]
 pub const SKIP_POINTS: u32 = 30;
 /// where a bot stands to talk: Vannaka at 3146,9913 (Edgeville Dungeon), Krystilia at 3110,3512 (Edgeville guardhouse)

@@ -11,12 +11,12 @@ use swarm::net::{self, Endpoint, Session};
 use swarm::world::World;
 use tokio::io::AsyncReadExt;
 
-const VANNAKA: u16 = 1361; // npc377_1597 (imported)
-const KRYSTILIA: u16 = 1360;
-const TURAEL: u16 = 1362; // npc377_70 (imported)
-const KEY: u16 = 3900; // larrans_key (ours)
-const BROAD: u16 = 3895; // obj377_4160 (imported)
-const GEM: u16 = 3894; // obj377_4155 (imported)
+const VANNAKA: u16 = 1382; // npc377_1597 (imported)
+const KRYSTILIA: u16 = 1381;
+const TURAEL: u16 = 1383; // npc377_70 (imported)
+const KEY: u16 = 4299; // larrans_key (ours)
+const BROAD: u16 = 4294; // obj377_4160 (imported)
+const GEM: u16 = 4293; // obj377_4155 (imported)
 const GIANT: u16 = 117;
 const AT_VANNAKA: &str = "tele 0,49,154,10,55";
 const AT_KRYSTILIA: &str = "tele 0,48,54,38,58";
