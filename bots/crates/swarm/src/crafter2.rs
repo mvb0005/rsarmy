@@ -19,10 +19,10 @@
 //!   noted hand-over (handover.rs, BACKLOG 12), and no one leaves the mainland without it. The air line carries none.
 //!   With no Feeder online it crafts from its own bank, one load at a time.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 
 use crate::army::{self, Job, Routes, Shared, TradeCtl};
 use crate::desk::{DeskCtl, DeskSpec, Flow, Requeue};
@@ -60,12 +60,8 @@ pub const FARE_KEEP: u32 = FARE;
 pub const LANDING_R: i32 = 4;
 /// at most this many Feeders holding a nature talisman ferry (the rest haul)
 pub const MAX_FERRIES: usize = 2;
-/// notes one desk trade deals a Feeder (or a solo crafter 2): ~11 h of a Feeder's trips
-pub const CHUNK: u32 = 8100;
-/// the courier's notes: a Feeder takes the desk only while the courier holds more than this (Runelord's ferries' chunks first)
-pub const COURIER_KEEPS: u32 = 20_000;
-/// both couriers' notes together: below this no Feeder draws (the half of the 3.37M banked surplus kept for Runelord's line)
-pub const STOCK_FLOOR: u32 = 1_700_000;
+/// the notes desk's chunk, courier floor and stock floor: shared with the altar crafters (altar.rs)
+pub use crate::altar::{CHUNK, COURIER_KEEPS, STOCK_FLOOR};
 /// a Feeder's load on the air line: crafter 2 holds its talisman and a rune stack, so 25 fit
 pub const FEEDER_LOAD: u32 = 25;
 /// the nature line's load (hauler → Ferry → crafter 2): crafter 2 holds its talisman, the fare coins, its rune stack and
@@ -83,10 +79,6 @@ pub const RUNE_BANK_AT_NATURE: u32 = 2000;
 fn rune_bank_at() -> u32 { if nature() { RUNE_BANK_AT_NATURE } else { RUNE_BANK_AT } }
 /// the Feeders' marker on disk (save_roster writes a Feeder as a Miner with this site)
 pub const FEEDER_SITE: &str = "feeder";
-/// xp per essence ×10 (runecraft.dbrow `experience`)
-const AIR_XP10: u32 = 50;
-const BODY_XP10: u32 = 75;
-const NATURE_XP10: u32 = 90;
 /// food carried on the nature line (survive::FOOD; the pantry's lobsters by hand-over): two jungle-spider bites (max 5)
 /// kill a 10-hp hauler, one lobster heals 12
 pub const FOOD_NATURE: u32 = 2;
@@ -111,19 +103,20 @@ pub static DESK_NATURE: DeskSpec = DeskSpec { name: "crafter2_nature", flow: Flo
     timeout: Duration::from_secs(12), requeue: Requeue::IfHolding };
 pub fn desk() -> &'static DeskSpec { if nature() { &DESK_NATURE } else { &DESK } }
 /// the Ferries' desks at the exit portal's landing by the nature ruins: a hauler (a Feeder without a talisman) gives its
-/// 25, the Ferry takes them in (the army's 2026-11-14 Ferry pattern, on swarm::desk)
+/// 25, the Ferry takes them in (the army's 2026-11-14 Ferry pattern, on swarm::desk). Radius LANDING_R: a hauler is picked
+/// only where it holds still. Both desks share the tile: each answers only its own current partner (desk.rs), proven live
 pub static FERRY_DESKS: [DeskSpec; MAX_FERRIES] = [
-    DeskSpec { name: "c2ferry0", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: 6, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
-    DeskSpec { name: "c2ferry1", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: 6, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
+    DeskSpec { name: "c2ferry0", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: LANDING_R, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
+    DeskSpec { name: "c2ferry1", flow: Flow::ToOwner, at: (2865, 3022), level: 0, radius: LANDING_R, timeout: Duration::from_secs(15), requeue: Requeue::IfHolding },
 ];
 /// Feeders holding (or banking) a nature talisman, by name: the first MAX_FERRIES (sorted) ferry
 static HOLDERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 pub fn note_holder(name: &str, holds: bool) {
-    let mut h = HOLDERS.lock().unwrap();
+    let mut h = HOLDERS.lock();
     let i = h.iter().position(|n| n == name);
     match (holds, i) { (true, None) => { h.push(name.to_string()); h.sort(); } (false, Some(i)) => { h.remove(i); } _ => {} }
 }
-pub fn ferries() -> Vec<String> { HOLDERS.lock().unwrap().iter().take(MAX_FERRIES).cloned().collect() }
+pub fn ferries() -> Vec<String> { HOLDERS.lock().iter().take(MAX_FERRIES).cloned().collect() }
 /// this Feeder's ferry desk index when it ferries
 pub fn ferry_index(name: &str) -> Option<usize> { ferries().iter().position(|n| n == name) }
 /// a hauler's ferry: its name hashed over the ferries (stable while the ferries are)
@@ -160,24 +153,44 @@ pub fn flow_per_hour(s: &Shared) -> (f64, f64) {
     (rows.iter().map(|b| b.1 as f64).sum::<f64>() * k, rows.iter().map(|b| b.2 as f64).sum::<f64>() * k)
 }
 
-fn couriers_notes(s: &Shared) -> u32 {
-    s.roster.iter().filter(|m| m.job == Job::Courier).filter_map(|m| s.live.get(&m.name))
-        .map(|l| l.inv.iter().filter(|(o, _)| *o == ESSENCE_NOTE).map(|(_, n)| *n).sum::<u32>()).sum()
-}
+fn couriers_notes(s: &Shared) -> u32 { crate::altar::courier_notes(s) }
 
 /// each line member's food, pack + bank (as last seen at a bank): the status's food_short names who needs a hand-over
 static FOOD_BOOK: LazyLock<Mutex<std::collections::BTreeMap<String, u32>>> = LazyLock::new(Default::default);
 /// eats on the line since this process started (eat_tick)
 static EATS: AtomicU64 = AtomicU64::new(0);
+/// each line member's coins, pack + bank (as last seen at a bank): the status's fare_want names who can't pay a round trip
+static FARE_BOOK: LazyLock<Mutex<std::collections::BTreeMap<String, u32>>> = LazyLock::new(Default::default);
+/// line members standing at a bank now: only they are served by `food_auto` (a hand-over pulled two loaded haulers off
+/// their trip back to Falador, 2026-11-27); an errand once started runs to its end
+static AT_BANK: LazyLock<Mutex<std::collections::BTreeSet<String>>> = LazyLock::new(Default::default);
 fn note_food(name: &str, w: &World) {
+    let at_bank = w.region() == Region::Surface && crate::fleet::BANKS.iter().any(|b| w.dist(b.1, b.2) <= 4);
+    { let mut a = AT_BANK.lock(); if at_bank { a.insert(name.to_string()); } else { a.remove(name); } }
     if !w.bank_seen { return; }
     let n = food_count(w) + bank_food_count(w);
-    FOOD_BOOK.lock().unwrap().insert(name.to_string(), n);
+    FOOD_BOOK.lock().insert(name.to_string(), n);
+    FARE_BOOK.lock().insert(name.to_string(), w.inv.count(COINS) + w.bank.count(COINS));
+}
+/// the nature line's online members whose coins (pack + bank, last seen) can't pay a round trip: control `food_auto`'s
+/// `"want": "fare"` templates (handover.rs; 8 new Feeders waited broke at a bank and were retired as stranded, 2026-11-27)
+pub fn fare_want(s: &Shared) -> Vec<String> {
+    if !nature() { return vec![]; }
+    let b = FARE_BOOK.lock();
+    let a = AT_BANK.lock();
+    line_members(s).into_iter().filter(|n| b.get(n).is_some_and(|c| *c < FARE) && a.contains(n) && s.live.get(n).is_some_and(|l| l.online)).collect()
 }
 /// line members (by name, among `live`) with less than FOOD_LOW food
 pub fn food_short(live: &[String]) -> Vec<String> {
-    let b = FOOD_BOOK.lock().unwrap();
+    let b = FOOD_BOOK.lock();
     live.iter().filter(|n| b.get(*n).is_none_or(|k| *k < FOOD_LOW)).cloned().collect()
+}
+/// the nature line's members that are online and short of food: the receivers of control `food_auto` (handover.rs).
+/// Online only: the giver serves entries in order and waits up to 20 min on each
+pub fn food_want(s: &Shared) -> Vec<String> {
+    if !nature() { return vec![]; }
+    let a = AT_BANK.lock();
+    food_short(&line_members(s)).into_iter().filter(|n| a.contains(n) && s.live.get(n).is_some_and(|l| l.online)).collect()
 }
 fn line_members(s: &Shared) -> Vec<String> { s.roster.iter().filter(|m| matches!(m.job, Job::Feeder | Job::Crafter2) && !m.retired).map(|m| m.name.clone()).collect() }
 
@@ -194,7 +207,7 @@ pub fn eat_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) {
     let in_temple = w.region() == Region::NatureAltar && food_count(w) > FOOD_NATURE;
     let topup = on_karamja(w) && hp > 0 && hp + EAT_MARGIN <= base;
     if in_temple || topup {
-        let mut t = TOPUP.lock().unwrap();
+        let mut t = TOPUP.lock();
         if t.get(name).is_none_or(|f| w.frames >= f + 4 || w.frames < *f) {
             if let Some((o, slot)) = food_ids().find_map(|o| w.inv.first_slot(o).map(|s| (o, s))) {
                 out.op_held1(o, slot);
@@ -202,14 +215,14 @@ pub fn eat_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) {
                 drop(t);
                 EATS.fetch_add(1, Ordering::Relaxed);
                 let why = if in_temple { "the trip's extra food, in the temple" } else { "on Karamja under the margin" };
-                sh.lock().unwrap().event(format!("{name}: CRAFTER2 FOOD ate at hp {hp}/{base} ({why}) at {:?} ({} food left)", w.pos(), food_count(w).saturating_sub(1)));
+                sh.lock().event(format!("{name}: CRAFTER2 FOOD ate at hp {hp}/{base} ({why}) at {:?} ({} food left)", w.pos(), food_count(w).saturating_sub(1)));
                 return;
             }
         }
         if in_temple { return; }
     }
     let (ate, flee) = {
-        let mut e = EATERS.lock().unwrap();
+        let mut e = EATERS.lock();
         let e = e.entry(name.to_string()).or_default();
         if e.cure(w, out) { (true, None) } else {
             match e.tick(w, out) { crate::quest::survive::Tick::Ate => (true, None), crate::quest::survive::Tick::Flee(why) => (false, Some(why)), _ => (false, None) }
@@ -218,7 +231,7 @@ pub fn eat_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) {
     if ate { EATS.fetch_add(1, Ordering::Relaxed); }
     let line = if ate { Some(format!("{name}: CRAFTER2 FOOD ate at hp {hp} at {:?} ({} food left)", w.pos(), food_count(w).saturating_sub(1))) }
         else { flee.map(|why| format!("{name}: CRAFTER2 FOOD {why} (EventCtl flees)")) };
-    if let Some(l) = line { sh.lock().unwrap().event(l); }
+    if let Some(l) = line { sh.lock().event(l); }
 }
 
 /// the status's `split`: where the essence goes, per hour
@@ -231,7 +244,7 @@ pub fn split_json(s: &Shared) -> serde_json::Value {
         "feeders": feeders, "feeders_online": FEEDERS_ONLINE.load(Ordering::Relaxed), "feeders_target": feeder_target(),
         "courier_notes": couriers_notes(s), "stock_floor": STOCK_FLOOR,
         "line": line().name, "ferries": ferries(), "line_control": if pinned_air() { "air" } else { "auto" }, "load": load(),
-        "food_short": food_short(&line_members(s)), "food": FOOD_BOOK.lock().unwrap().clone(), "eats": EATS.load(Ordering::Relaxed),
+        "food_short": food_short(&line_members(s)), "food_want": food_want(s), "fare_want": fare_want(s), "food": FOOD_BOOK.lock().clone(), "eats": EATS.load(Ordering::Relaxed),
     })
 }
 
@@ -263,21 +276,11 @@ fn food_ops(w: &World, held: u32, target: u32, ops: &mut Vec<BankOp>) {
 }
 fn runes(w: &World) -> u32 { site::RUNES.iter().map(|r| w.inv.count(*r)).sum() }
 
-/// web walking (or the route graph) to a tile
-fn go(w: &World, rt: &Routes, dest: (i32, i32), r: i32, what: &str) -> Vec<Action> {
-    if let Some(v) = army::travel_to(w, rt, dest, r, what) { return v; }
-    crate::nav::plan(rt, w, dest, r).unwrap_or_else(|| vec![Action::WalkNear(dest.0, dest.1, r)])
-}
-fn to_bank(w: &World, rt: &Routes, bank: (i32, i32)) -> Vec<Action> { let mut v = go(w, rt, bank, 1, "the bank"); v.push(Action::WalkNear(bank.0, bank.1, 1)); v }
-/// into the line's altar: one web walk with the talisman on the ruins, or the route + the ruins
-fn to_altar(w: &World, rt: &Routes, r: i32) -> Vec<Action> {
-    if let Some(v) = army::travel_to(w, rt, line().crafter_spot, r, "the altar") { return v; }
-    let mut v = go(w, rt, line().outside, 2, "the ruins");
-    v.push(Action::UseOnLoc { id: line().ruins.0, x: line().ruins.1, z: line().ruins.2, obj: line().talisman, until: Cond::Region(line().region), timeout: 40 });
-    v
-}
+use crate::altar::{go, to_bank};
+/// into the line's altar (altar.rs: one web walk with the talisman over the ruins, or the walk + the ruins)
+fn to_altar(w: &World, rt: &Routes, r: i32) -> Vec<Action> { crate::altar::to_altar(w, rt, line(), r) }
 /// out of essence: to the ferries' bank (Edgeville), where the tick holds the miners' desk
-fn for_notes(w: &World, rt: &Routes) -> Vec<Action> {
+pub(crate) fn for_notes(w: &World, rt: &Routes) -> Vec<Action> {
     let b = site::site().bank;
     if w.dist(b.0, b.1) <= 3 { vec![] } else { to_bank(w, rt, b) }
 }
@@ -329,10 +332,13 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
         // the window closes: crafting here read every trade as failed, 2026-11-26)
         if std::ptr::eq(here, line()) && w.inv.count(ESSENCE) > 0 && !w.in_danger() { return vec![]; }
         // only the talisman, the rune stack and the line's food: anything else (a random event's gift) takes a slot a load needs
-        let fare = |o: u16| nature() && o == COINS;
-        if w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == line().talisman || site::RUNES.contains(o) || food_kept_cap(w, *o, c2_cap()) || fare(*o))) {
-            let mut keep = vec![ESSENCE, line().talisman, COINS]; keep.extend(site::RUNES);
-            if food_count(w) <= c2_cap() { keep.extend(food_ids()); }
+        // (both lines' talismans and coins are never junk, nor food in the other line's altar: pinned to air in the nature
+        // temple, Quartz dropped its nature talisman and food, then looped on a Drop that kept its coins: 20 min idle, 2026-11-27)
+        let off_line = !std::ptr::eq(here, line());
+        if w.inv.slots.iter().flatten().any(|(o, _)| !(*o == ESSENCE || *o == AIR_TALISMAN || *o == NATURE_TALISMAN || *o == COINS || site::RUNES.contains(o)
+            || food_kept_cap(w, *o, c2_cap()) || (off_line && is_food(*o)))) {
+            let mut keep = vec![ESSENCE, AIR_TALISMAN, NATURE_TALISMAN, COINS]; keep.extend(site::RUNES);
+            if off_line || food_count(w) <= c2_cap() { keep.extend(food_ids()); }
             return vec![Action::Drop { keep }];
         }
         if !std::ptr::eq(here, line()) || w.in_danger() || runes(w) >= rune_bank_at() || (solo && stock) { return vec![site::exit_altar(w)]; }
@@ -374,6 +380,7 @@ pub fn bank_ops(w: &World, solo: bool) -> Vec<BankOp> {
 /// On the nature line: a Ferry or a hauler (nature_feeder_plan).
 pub fn feeder_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     if army::in_trade(w) { return vec![]; }
+    if let Some((_, s)) = crate::fed::get() { return crate::fed::feeder_plan(w, rt, s); }
     if nature() { return nature_feeder_plan(name, w, rt); }
     let ess = w.inv.count(ESSENCE);
     if let Some(here) = site::of_region(w.region()) {
@@ -455,42 +462,11 @@ pub fn feeder_bank_ops(w: &World, ferry: bool) -> Vec<BankOp> {
     ops
 }
 
-/// What the CRAFTER2 line reports, kept in `.tui/crafter2.json` across hot reloads.
-#[derive(Default, Serialize, Deserialize)]
-pub struct Stats { pub name: String, pub start_xp: u32, pub start_epoch: u64, pub xp: u32, pub ess: u64,
-    #[serde(skip)] pub samples: std::collections::VecDeque<(u64, u32, u64)>, #[serde(skip)] pub logged: Option<Instant> }
+/// What the CRAFTER2 line reports (altar.rs Stats: xp → essence at the region's site), kept in `.tui/crafter2.json`
+/// across hot reloads.
+pub use crate::altar::{hours_to, Stats};
 const STATS_PATH: &str = ".tui/crafter2.json";
 static STATS: Mutex<Option<Stats>> = Mutex::new(None);
-
-impl Stats {
-    /// a new xp reading in `region`; returns the essence crafted since the last one
-    pub fn observe(&mut self, xp: u32, region: Region, now: u64) -> u32 {
-        if self.start_epoch == 0 { self.start_xp = xp; self.start_epoch = now; self.xp = xp; }
-        let mut n = 0;
-        if xp > self.xp {
-            let per = match site::of_region(region) { Some(s) if std::ptr::eq(s, &site::BODY) => BODY_XP10, Some(s) if std::ptr::eq(s, &site::NATURE) => NATURE_XP10, _ => AIR_XP10 };
-            n = ((xp - self.xp) * 10 + per / 2) / per;
-            self.ess += n as u64;
-        }
-        self.xp = xp;
-        if self.samples.back().is_none_or(|(t, _, _)| now >= t + 30) { self.samples.push_back((now, xp, self.ess)); }
-        while self.samples.front().is_some_and(|(t, _, _)| now > t + 3600) { self.samples.pop_front(); }
-        n
-    }
-    /// xp/h since the start, xp/h and essence/h over the samples kept (≤ 60 min of this process)
-    pub fn rates(&self, now: u64) -> (f64, f64, f64) {
-        let total = if now > self.start_epoch + 60 { (self.xp - self.start_xp) as f64 * 3600.0 / (now - self.start_epoch) as f64 } else { 0.0 };
-        let (w, e) = self.samples.front().filter(|(t, _, _)| now > t + 60)
-            .map(|(t, x, e)| ((self.xp - x) as f64 * 3600.0 / (now - t) as f64, (self.ess - e) as f64 * 3600.0 / (now - t) as f64)).unwrap_or((0.0, 0.0));
-        (total, w, e)
-    }
-}
-
-/// Hours from `xp` to Runecraft `to` at `xph`.
-pub fn hours_to(xp: u32, to: u8, xph: f64) -> f64 {
-    let need = crate::world::xp_for_level(to).saturating_sub(xp) as f64;
-    if xph > 0.0 { need / xph } else { f64::INFINITY }
-}
 
 /// Crafter 2's role loop, every think: stats and the split, its desk in the altar (and the instant craft), and the
 /// miners' desk at the ferries' bank while it runs solo with an empty bank.
@@ -501,13 +477,13 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     // the line: nature from 44 once we hold or bank a nature talisman; back to air if it's gone (a death)
     let holds = holds_nature(w);
     note_food(name, w);
-    if nature() && pinned_air() && set_nature(false) { sh.lock().unwrap().event(format!("CRAFTER2 {name}: control crafter2_line \"air\": the line goes back to air")); }
-    if !nature() && !pinned_air() && level >= NATURE_LEVEL && holds && set_nature(true) { sh.lock().unwrap().event(format!("CRAFTER2 {name}: Runecraft {level} with a nature talisman: the line moves to nature (Karamja, bank Ardougne south)")); }
-    if nature() && w.bank_seen && !holds && set_nature(false) { sh.lock().unwrap().event(format!("CRAFTER2 {name}: no nature talisman held or banked: the line goes back to air")); }
+    if nature() && pinned_air() && set_nature(false) { sh.lock().event(format!("CRAFTER2 {name}: control crafter2_line \"air\": the line goes back to air")); }
+    if !nature() && !pinned_air() && level >= NATURE_LEVEL && holds && set_nature(true) { sh.lock().event(format!("CRAFTER2 {name}: Runecraft {level} with a nature talisman: the line moves to nature (Karamja, bank Ardougne south)")); }
+    if nature() && w.bank_seen && !holds && set_nature(false) { sh.lock().event(format!("CRAFTER2 {name}: no nature talisman held or banked: the line goes back to air")); }
     // a hand-over waiting for us (handover.rs starts on the surface): out of the altar
     if crate::handover::pending(name) && site::in_altar(w) && !army::in_trade(w) && !exec.busy() { exec.set(vec![site::exit_altar(w)]); return; }
     let report = if xp > 0 {
-        let mut g = STATS.lock().unwrap();
+        let mut g = STATS.lock();
         let st = g.get_or_insert_with(|| {
             let s: Stats = std::fs::read_to_string(STATS_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
             if s.name == name { s } else { Stats { name: name.into(), ..Default::default() } }
@@ -522,7 +498,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         } else { None }
     } else { None };
     {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         let online = s.roster.iter().filter(|m| m.job == Job::Feeder && !m.retired && s.live.get(&m.name).is_some_and(|l| l.online)).count();
         FEEDERS_ONLINE.store(online, Ordering::Relaxed);
         let (mined, used) = flow_per_hour(&s);
@@ -565,6 +541,8 @@ pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &A
     if w.has(NATURE_TALISMAN) || w.bank_seen { note_holder(name, holds_nature(w)); }
     note_food(name, w);
     if crate::handover::pending(name) && site::in_altar(w) && !army::in_trade(w) && !exec.busy() { exec.set(vec![site::exit_altar(w)]); return; }
+    // the fed stretch line (fed.rs): the Feeders give the strong crafter their loads at its altar's door
+    if let Some((owner, s)) = crate::fed::get() { if !crate::fed::feeder_tick(name, &owner, s, w, out, exec, sh, dc) { notes_desk_tick(name, w, out, exec, sh, tc); } return; }
     if nature() {
         let ess = w.inv.count(ESSENCE);
         let landing = site::NATURE.outside;
@@ -573,7 +551,7 @@ pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &A
             // made a Ferry on the island while a hauler's trip to the bank runs: drop it, the planner takes it in
             if on_karamja(w) && w.has(NATURE_TALISMAN) && exec.traveling() && !army::in_trade(w) && exec.label().contains(&format!("{},{}", line().bank.0, line().bank.1)) { exec.set(vec![]); }
             if w.region() == Region::NatureAltar {
-                let owner = { let s = sh.lock().unwrap(); s.roster.iter().find(|m| m.job == Job::Crafter2 && !m.retired).map(|m| m.name.clone()) };
+                let owner = { let s = sh.lock(); s.roster.iter().find(|m| m.job == Job::Crafter2 && !m.retired).map(|m| m.name.clone()) };
                 if let Some(owner) = owner { if ess >= NATURE_LOAD || army::in_trade(w) { crate::desk::partner_tick(name, &owner, &DESK_NATURE, &vec![(ESSENCE, NATURE_LOAD)], w, out, sh, dc); } }
                 return;
             }
@@ -594,45 +572,18 @@ pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &A
         return;
     }
     if site::of_region(w.region()).is_some_and(|h| std::ptr::eq(h, line())) {
-        let owner = { let s = sh.lock().unwrap(); s.roster.iter().find(|m| m.job == Job::Crafter2 && !m.retired).map(|m| m.name.clone()) };
+        let owner = { let s = sh.lock(); s.roster.iter().find(|m| m.job == Job::Crafter2 && !m.retired).map(|m| m.name.clone()) };
         if let Some(owner) = owner { if w.inv.count(ESSENCE) >= FEEDER_LOAD || army::in_trade(w) { crate::desk::partner_tick(name, &owner, desk(), &vec![(ESSENCE, FEEDER_LOAD)], w, out, sh, dc); } }
         return;
     }
     notes_desk_tick(name, w, out, exec, sh, tc);
 }
 
-/// The miners' desk at the ferries' bank, for one trade while our bank is empty and the couriers are flush; released the
-/// moment the notes land (the planner banks them).
+/// The miners' desk at the ferries' bank, for one trade while our bank is empty (altar.rs, shared with the altar crafters).
 fn notes_desk_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl) {
-    let b = site::site().bank;
-    let at_bank = w.region() == Region::Surface && w.dist(b.0, b.1) <= 4;
-    let recent = army::in_trade(w) || tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-    let mut s = sh.lock().unwrap();
-    let mine = s.bank_owner.as_deref() == Some(name);
-    if mine && release_desk(w, at_bank, recent) {
-        let partner = s.bank_q.current.take();
-        s.bank_owner = None;
-        s.event(format!("{name}: CRAFTER2 desk released ({} notes, partner {partner:?})", w.inv.count(ESSENCE_NOTE)));
-        return;
-    }
-    let need = at_bank && !exec.busy() && w.bank_lacks(ESSENCE) && w.inv.count(ESSENCE) == 0 && !w.has(ESSENCE_NOTE) && w.free_slots() >= 1;
-    if !mine && need && s.bank_owner.is_none() && couriers_notes(&s) > STOCK_FLOOR {
-        let flush = s.fal_courier.as_ref().and_then(|c| s.live.get(c)).is_some_and(|l| l.online
-            && l.inv.iter().filter(|(o, _)| *o == ESSENCE_NOTE).map(|(_, n)| *n).sum::<u32>() > COURIER_KEEPS
-            && l.pos.is_some_and(|(x, z, _)| (x - b.0).abs().max((z - b.1).abs()) <= 4));
-        if flush { s.bank_owner = Some(name.into()); s.event(format!("{name}: CRAFTER2 bank empty; holding the miners' desk for {CHUNK} notes")); }
-    }
-    let mine = s.bank_owner.as_deref() == Some(name);
-    drop(s);
-    if mine && (need || army::in_trade(w)) { army::desk_tick_pub(w, out, sh, tc, army::Desk::Bank); }
+    crate::altar::notes_desk_tick(name, "CRAFTER2", w, out, exec, sh, tc)
 }
-
-/// Give the miners' desk up: the moment the notes are in the pack with no window open (one trade only: the courier still
-/// holds notes and re-queues at once, so waiting out the 3 s after a window dealt it 8,100 six times, 2026-11-26), or
-/// once off the bank and out of a trade.
-pub fn release_desk(w: &World, at_bank: bool, recent: bool) -> bool {
-    !army::in_trade(w) && (w.has(ESSENCE_NOTE) || (!at_bank && !recent))
-}
+pub use crate::altar::release_desk;
 
 #[cfg(test)]
 mod tests {
@@ -652,7 +603,7 @@ mod tests {
     /// the split: half the surplus (mined − Runelord's use) at FEEDER_ESS_H each, capped; none without a surplus
     #[test]
     fn feeders_follow_the_split() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner()); // (the line is process-wide: the nature tests flip it)
+        let _g = SERIAL.lock(); // (the line is process-wide: the nature tests flip it)
         assert_eq!(target_for(41_000.0, 20_500.0, 0.5, 15), 15); // 10,250/h → 15.07
         assert_eq!(target_for(41_000.0, 20_500.0, 0.5, 30), 15);
         assert_eq!(target_for(30_000.0, 20_500.0, 0.5, 30), 7);
@@ -664,7 +615,7 @@ mod tests {
     /// it leaves for the next load; full of runes it banks them
     #[test]
     fn crafter2_in_the_altar() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = SERIAL.lock();
         let rt = Routes::new();
         let mut w = world(0);
         w.me.pos = Some((2841, 4830, 0));
@@ -693,7 +644,7 @@ mod tests {
     /// on the surface: runes, junk and food banked (solo: a load comes out; the air line carries no food), then in with the talisman
     #[test]
     fn crafter2_bank_and_trip() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = SERIAL.lock();
         let rt = Routes::new();
         FEEDERS_ONLINE.store(0, Ordering::Relaxed);
         let mut w = world(0);
@@ -720,7 +671,7 @@ mod tests {
     /// waits at the bank (the hand-over brings it); food notes from a hand-over are banked at the bank they came to
     #[test]
     fn crafter2_carries_food_on_the_nature_line() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = SERIAL.lock();
         let rt = Routes::new();
         set_nature(true);
         FEEDERS_ONLINE.store(3, Ordering::Relaxed);
@@ -762,6 +713,13 @@ mod tests {
         assert!(matches!(plan(&w, &rt).as_slice(), [Action::BankOps { booth, ops, .. }] if booth.1 == 2947 && ops.contains(&BankOp::DepositAll(380))), "{:?}", plan(&w, &rt));
         // pinned to air: the line goes back at once, whatever it holds
         set_line_control(Some("air"));
+        // ...and crafter 2 standing in the nature temple keeps its nature talisman, coins and food, and leaves
+        set_nature(false);
+        let mut w = world(0);
+        w.me.pos = Some((2400, 4839, 0));
+        w.inv.slots[0] = Some((NATURE_TALISMAN, 1)); w.inv.slots[1] = Some((COINS, 42)); w.inv.slots[2] = Some((NATURE_RUNE, 137)); w.inv.slots[3] = Some((379, 1));
+        assert!(matches!(plan(&w, &rt).as_slice(), [Action::OpLoc { id, .. }] if *id == site::NATURE.portal.0), "{:?}", plan(&w, &rt));
+        set_nature(true);
         assert!(pinned_air());
         set_line_control(Some("auto"));
         assert!(!pinned_air());
@@ -773,7 +731,7 @@ mod tests {
     /// bank sends it for notes, which it banks at the ferries' bank
     #[test]
     fn feeder_loop() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = SERIAL.lock();
         let rt = Routes::new();
         let mut w = world(0);
         w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500))];
@@ -824,7 +782,7 @@ mod tests {
     /// to the landing and waits at the bank without a fare
     #[test]
     fn the_nature_line() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = SERIAL.lock();
         let rt = Routes::new();
         set_nature(true);
         assert!(std::ptr::eq(line(), &site::NATURE) && std::ptr::eq(desk(), &DESK_NATURE));
@@ -884,7 +842,14 @@ mod tests {
         assert!(feeder_plan("Hal", &w, &rt).is_empty(), "at the landing: its Ferry's desk");
         w.me.pos = Some((landing.0 + LANDING_R, landing.1, 0));
         assert!(feeder_plan("Hal", &w, &rt).is_empty(), "within LANDING_R: no walk while the tick trades");
-        w.me.pos = Some((landing.0 + 1, landing.1, 0));
+        // the Ferry desks serve exactly the haulers that hold still (a hauler picked at 5-6 tiles kept walking)
+        assert!(FERRY_DESKS.iter().all(|d| d.radius == LANDING_R && d.at == landing));
+        // the gap frame between the two trade screens: the offered 23 read as 0 and the plan is the bank trip. That is why
+        // rcarmy holds the planner while the desk window is recent (DeskCtl::recent): 355 of 355 fails, 2026-11-27
+        let held = w.inv.slots.clone();
+        for s in w.inv.slots.iter_mut() { if s.is_some_and(|(o, _)| o == ESSENCE) { *s = None; } }
+        assert!(!feeder_plan("Hal", &w, &rt).is_empty(), "the gap frame plans the walk back: rcarmy must gate it");
+        w.inv.slots = held;
         w.me.pos = Some((2655, 3283, 0)); w.inv.slots[0] = Some((COINS, 25)); w.bank.slots = vec![Some((ESSENCE, 500))];
         assert!(matches!(feeder_plan("Hal", &w, &rt).as_slice(), [Action::Wait { .. }]), "no fare: wait at the bank");
         // off the island without a fare (respawned at Lumbridge after the spiders): the nearest bank pays it, never Ardougne
@@ -903,6 +868,27 @@ mod tests {
         assert_eq!(ferry_for("Hal"), None);
         set_nature(false);
         FEEDERS_ONLINE.store(0, Ordering::Relaxed);
+    }
+
+    /// food_auto's wants: online nature-line members short of coins (or food), only while they stand at a bank
+    #[test]
+    fn fare_and_food_wants_at_a_bank() {
+        let _g = SERIAL.lock();
+        set_nature(true);
+        let mut s = Shared::default();
+        s.roster = vec![crate::army::Member { name: "Fa".into(), job: Job::Feeder, stage: crate::army::stage::DONE, retired: false, site: None, anvil: None }];
+        s.live.insert("Fa".into(), crate::army::Live { online: true, ..Default::default() });
+        let mut w = world(0);
+        w.me.pos = Some((2655, 3283, 0)); w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500)), Some((379, 50))];
+        w.inv.slots[0] = Some((COINS, 20));
+        note_food("Fa", &w);
+        assert_eq!(fare_want(&s), vec!["Fa".to_string()]);
+        assert!(food_want(&s).is_empty(), "52 food: not short");
+        w.me.pos = Some((2800, 3100, 0)); note_food("Fa", &w);
+        assert!(fare_want(&s).is_empty(), "on the way: never pulled off its trip");
+        w.me.pos = Some((2655, 3283, 0)); w.inv.slots[0] = Some((COINS, 600)); note_food("Fa", &w);
+        assert!(fare_want(&s).is_empty());
+        set_nature(false);
     }
 
     #[test]

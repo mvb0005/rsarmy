@@ -1,7 +1,8 @@
 // The fish desk's idle cooks (fleet.rs Job::Cook): what a cook with nothing to cook plans round the Rimmington range
 // room, no server needed. 2026-11-17: Nils Tanner, Tove Hewer and Wren Mason sat "thinking" at 2968,3218 for 30+ min,
 // at the fishers' arrival tile outside the room's north door: the plan walked them there and then had nothing to do.
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use swarm::army::{Job, Member, Shared};
 use swarm::world::World;
 
@@ -22,7 +23,7 @@ fn idle_cook_walks_into_the_range_room() {
     // a cook has a station only while it's on the roster
     let m = Member { name: "Nils Tanner".into(), job: Job::Cook, stage: 0, retired: false, site: Some("fish_rimmington".into()), anvil: None };
     let sh = Arc::new(Mutex::new(Shared::default()));
-    sh.lock().unwrap().roster.push(m.clone());
+    sh.lock().roster.push(m.clone());
     let plan = |x: i32, z: i32| -> Vec<String> {
         swarm::fleet::plan(&m, &bot(x, z), &rt, &mut Default::default(), &sh).iter().map(|a| a.label()).collect()
     };

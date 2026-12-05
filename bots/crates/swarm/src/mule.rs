@@ -8,7 +8,8 @@
 //! Later: magic training to 37 (Varrock + Falador teleports) and other pickup points.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rs_proto::inv::Inv;
@@ -60,7 +61,7 @@ pub fn tick(_name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mut
     HERE_MS.store(now_ms(), Ordering::Relaxed);
     if exec.busy() { return; }
     let trading = crate::army::in_trade(w) || tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
-    let (idle, waiting) = { let s = sh.lock().unwrap(); (s.mule_q.current.is_none(), s.mule_q.queue.len()) };
+    let (idle, waiting) = { let s = sh.lock(); (s.mule_q.current.is_none(), s.mule_q.queue.len()) };
     if !idle || waiting > 0 || trading { crate::army::desk_tick_pub(w, out, sh, tc, Desk::Mule); return; }
     let b = site().booth;
     if w.main_if != Some(IF_BANK) {

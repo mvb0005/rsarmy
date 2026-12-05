@@ -83,7 +83,7 @@ the owner's think at the spot and `partner_tick` from the partner's.
 **Gotchas:**
 - **Never call a function that takes `sh` inside an `if let`/`match` whose scrutinee locks `sh`.** In Rust 2021 the
   guard temporary lives through the whole block, and `std::sync::Mutex` isn't re-entrant. Bind it with `let` first:
-  `let t = treasurer(&sh.lock().unwrap()); if let Some(t) = t { desk::partner_tick(.., sh, ..) }`.
+  `let t = treasurer(&sh.lock()); if let Some(t) = t { desk::partner_tick(.., sh, ..) }`.
   2026-11-17 19:33: the first thief at the new coin desk froze every rcarmy thread, and all 487 bots dropped.
   Grep before pushing: `grep -n "if let .*sh\.lock()\|match .*sh\.lock()" bots/crates/swarm/src/*.rs`.
 - `gen-routes.mts` exits 1 when a route FAILs. `gen-routes.sh fleet` must still run `gen-lines.mts`, or `_lines` and

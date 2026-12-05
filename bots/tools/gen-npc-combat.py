@@ -12,8 +12,10 @@ protect prayer, and which anims are attacks on us). The style is "melee" unless 
 ([ai_opplayer2|ai_applayer2|ai_queue*,<name or _category>], plus the @labels / ~procs they call from the same file) fires a
 ranged (npc_rangeattack, playerhit_n_ranged) or magic (npc_cast_spell*, npc_spell_cast, playerhit_n_magic) attack: an npc
 with no script of its own runs [ai_opplayer2,_] npc_default_attack, melee (skill_combat/scripts/npc/npc_combat.rs2). One with
-both melee (~npc_meleeattack / npc_default_attack) and another style is "mixed". Seqs: param attack_anim plus every
-npc_anim(<seq>) in those scripts (Dad's troll_treetrunk_attack).
+both melee (~npc_meleeattack / npc_default_attack) and another style is "mixed". Dragonfire (~dragon_fire, npc/scripts/
+dragon.rs2: 1 attack in 4, max 30-50, 10 under Protect from Magic) makes a dragon "magic": its melee peaks at 8 (green
+dragon), so Protect from Magic is the prayer that keeps a Steel alive (swarm farm.rs DRAGONS). Seqs: param attack_anim plus
+every npc_anim(<seq>) in those scripts (Dad's troll_treetrunk_attack).
 """
 import json, os, re, sys
 
@@ -70,6 +72,8 @@ def main():
 RANGED = re.compile(r'npc_rangeattack|playerhit_n_ranged')
 MAGIC = re.compile(r'npc_cast_spell|npc_spell_cast|playerhit_n_magic')
 MELEE = re.compile(r'npc_meleeattack|npc_default_attack|playerhit_n_melee')
+# the dragons' breath: its damage is capped by %prayer12 (Protect from Magic) at the attack, so the flick controller protects magic
+DRAGONFIRE = re.compile(r'~dragon_fire\b')
 
 def scripts(content):
     """every rs2 script block: (file, trigger, subject) → body; plus labels/procs by name per file"""
@@ -123,6 +127,7 @@ def attack_table(content, ids, npcs):
         melee = bool(MELEE.search(text)) or not own_attack
         kinds = [s for s, on in (('melee', melee), ('ranged', r), ('magic', m)) if on]
         style = kinds[0] if len(kinds) == 1 else ('mixed' if kinds else 'melee')
+        if DRAGONFIRE.search(text): style = 'magic'
         try: rate = int(p.get('attackrate', 4))
         except ValueError: rate = 4
         anims = [p.get('attack_anim')] + re.findall(r'npc_anim\((\w+)', text)

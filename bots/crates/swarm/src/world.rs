@@ -90,10 +90,17 @@ pub struct World {
     pub messages: Vec<String>,
     pub msg_seq: u64,
     pub recent: std::collections::VecDeque<(u64, String)>,
+    /// the trade requests heard ("<name>:tradereq:"): (message seq, who, when). Unlike `messages` nothing drains them: a job's think
+    /// that clears or retains `messages` (fleet::think did, twice: 74b652e4, 7253ba90) can no longer hide a request from the
+    /// hand-over receiver. Short-lived, not in the snapshot.
+    #[serde(skip)]
+    pub trade_reqs: std::collections::VecDeque<(u64, String, std::time::Instant)>,
     /// Demon Slayer: bones handed to Traiborn this session ("You give Traiborn a set of bones.", one each; reset by
     /// "Traiborn hands you a key"). His count lives in a varp we don't see, and this build's journal has the
     /// "needs N more" line commented out, so quest::demon counts the messages (a relog starts from 0: the full 25)
     pub traiborn_given: u32,
+    /// "You catch a casket." messages seen this session (casket.rs logs the delta: caught vs opened)
+    pub caskets_caught: u64,
     /// Dwarf Cannon: railings found fixed, in quest::mcannon's fixed order ("You replace the railing with no problems." or
     /// "You have already fixed this railing.", one each; a cut hand fixes none). The fixed set is %mcannonmulti, a varp we
     /// don't see. A relog starting from 0 self-heals: the fixed ones answer "already fixed" and count again
@@ -264,7 +271,12 @@ impl World {
                 let m = b().gjstr();
                 self.msg_seq += 1;
                 self.recent.push_back((self.msg_seq, m.clone()));
+                if let Some(who) = m.strip_suffix(":tradereq:") {
+                    self.trade_reqs.push_back((self.msg_seq, who.to_string(), std::time::Instant::now()));
+                    if self.trade_reqs.len() > 16 { self.trade_reqs.pop_front(); }
+                }
                 if self.recent.len() > 64 { self.recent.pop_front(); }
+                if m == "You catch a casket." { self.caskets_caught += 1; }
                 if m == "You give Traiborn a set of bones." { self.traiborn_given += 1; }
                 if m.starts_with("Traiborn hands you a key") { self.traiborn_given = 0; }
                 if m == "You replace the railing with no problems." || m == "You have already fixed this railing." { self.mcannon_rails += 1; }
@@ -411,6 +423,10 @@ impl World {
     pub fn killer_npc(&self) -> Option<u16> {
         self.npcs.list.iter().filter(|n| self.dist(n.x, n.z) <= 3).min_by_key(|n| (!crate::events::is_event_npc(n.ntype), self.dist(n.x, n.z))).map(|n| n.ntype)
     }
+    /// the trade requests heard in the last `within` that are newer than message `after` (none drains: see `trade_reqs`)
+    pub fn trade_reqs_since(&self, after: Option<u64>, within: std::time::Duration) -> Vec<(u64, String)> {
+        self.trade_reqs.iter().filter(|(s, _, t)| after.is_none_or(|a| *s > a) && t.elapsed() <= within).map(|(s, n, _)| (*s, n.clone())).collect()
+    }
     pub fn msg_since(&self, seq: u64, needle: &str) -> bool { self.recent.iter().any(|(s, m)| *s > seq && m.contains(needle)) }
 
     /// Region the bot is in, from position (works after a restart, without remembered state).
@@ -426,6 +442,12 @@ impl World {
                 else if (2500..2550).contains(&x) && (4810..4860).contains(&z) { Region::BodyAltar }
                 // nature temple: arrival (2400,4835), altar (2399,4840) 3x3, exit portal (2400,4834) (runecraft.dbrow)
                 else if (2370..2430).contains(&x) && (4810..4870).contains(&z) { Region::NatureAltar }
+                // fire temple: arrival (2576,4848), altar (2584,4837) 3x3, exit portal (2574,4850); earth: arrival (2657,4830),
+                // altar (2657,4840), portal (2655,4829); water: arrival (2725,4832), altar (2715,4835), portal (2727,4832)
+                // (webwalk ruins/portal transports, locs.json). Level 0 like the others: without these they read as Surface
+                else if (2560..2600).contains(&x) && (4820..4870).contains(&z) { Region::FireAltar }
+                else if (2630..2680).contains(&x) && (4810..4860).contains(&z) { Region::EarthAltar }
+                else if (2700..2750).contains(&x) && (4810..4860).contains(&z) { Region::WaterAltar }
                 else if (3080..3140).contains(&x) && (9540..9600).contains(&z) { Region::Basement }
                 else if l == 1 && (3195..3225).contains(&x) && (3200..3230).contains(&z) { Region::CastleUpstairs }
                 else if (3050..3160).contains(&x) && (3050..3125).contains(&z) { Region::TutorialIsland }
@@ -464,7 +486,7 @@ impl World {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub enum Region { Unknown, TutorialIsland, Surface, CastleUpstairs, Basement, Mine, AirAltar, BodyAltar, NatureAltar, /** random events */ Maze, MimeStage,
+pub enum Region { Unknown, TutorialIsland, Surface, CastleUpstairs, Basement, Mine, AirAltar, BodyAltar, NatureAltar, FireAltar, EarthAltar, WaterAltar, /** random events */ Maze, MimeStage,
     /** off the map we work on: upstairs (not the Duke's floor) or an unknown cellar; recovery.rs gets us down */ Elsewhere }
 
 /// the level an amount of xp gives (the standard table: level L needs ⌊Σ_{l<L} ⌊l + 300·2^(l/7)⌋ / 4⌋ xp)

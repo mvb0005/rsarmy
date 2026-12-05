@@ -1,11 +1,18 @@
 # Only the dashboard's own files go into the build context.
 *
 !overseer/web/server.mjs
-!overseer/web/public/index.html
-!overseer/web/public/map.html
+!overseer/web/board.mjs
+!overseer/web/kube.mjs
+!overseer/web/media.mjs
+!overseer/web/keys.mjs
+!overseer/web/history.mjs
+!overseer/web/players.mjs
+!overseer/web/public/sw.js
+!overseer/web/public/manifest.webmanifest
+!overseer/web/public/*.html
+!overseer/web/public/site
 !server/webclient/out/mapview.js
 !server/engine/data/pack/mapview/worldmap.jag
-!overseer/web/public/pane.html
 !server/webclient/out/client.js
 !server/webclient/out/ondemandworker.js
 !server/webclient/out/tinymidipcm.wasm

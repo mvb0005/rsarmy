@@ -4,7 +4,8 @@
 //! Teleport (teleport.rs2: `%elenaquest < ^elena_complete_read_scroll`).
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
+use parking_lot::Mutex;
 
 use crate::world::World;
 
@@ -16,15 +17,15 @@ static K: LazyLock<Mutex<HashMap<String, HashMap<u16, i32>>>> = LazyLock::new(||
 
 /// `name` now knows `varp` = `value` (saved at once)
 pub fn set(name: &str, varp: u16, value: i32) {
-    let mut k = K.lock().unwrap();
+    let mut k = K.lock();
     if k.get(name).and_then(|m| m.get(&varp)) == Some(&value) { return; }
     k.entry(name.to_string()).or_default().insert(varp, value);
     if let Ok(s) = serde_json::to_string(&*k) { let _ = std::fs::write(FILE, s); }
 }
 
-pub fn get(name: &str, varp: u16) -> Option<i32> { K.lock().unwrap().get(name).and_then(|m| m.get(&varp)).copied() }
+pub fn get(name: &str, varp: u16) -> Option<i32> { K.lock().get(name).and_then(|m| m.get(&varp)).copied() }
 
 /// into this bot's World (every think: a cheap lookup)
 pub fn apply(name: &str, w: &mut World) {
-    if let Some(m) = K.lock().unwrap().get(name) { for (v, x) in m { w.varps.insert(*v, *x); } }
+    if let Some(m) = K.lock().get(name) { for (v, x) in m { w.varps.insert(*v, *x); } }
 }

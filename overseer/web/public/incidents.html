@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Incidents</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .clusters { display: grid; gap: 10px; }
+        .cl { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 4px 14px; padding: 12px 14px; border-left: 4px solid var(--sev); }
+        .cl .rank { font: 700 20px/1 var(--pixel); color: var(--sev); }
+        .cl .title { font-weight: 600; }
+        .cl .title .pill { margin-left: 6px; }
+        .cl .detail { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+        .cl .newest { grid-column: 2 / -1; font-size: 12.5px; color: var(--faint); overflow-wrap: anywhere; }
+        .cl .n { text-align: right; white-space: nowrap; }
+        .cl .n b { font-size: 18px; }
+        .cl .who { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
+        .cl .who a { font-size: 12px; text-decoration: none; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); border: 1px solid var(--line); }
+        .cl .who a:hover { border-color: var(--accent); }
+        .cl .who a.on::before { content: "● "; color: var(--ok); }
+        .cl .more { font-size: 12px; color: var(--faint); align-self: center; }
+        .classes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+        @media (max-width: 600px) { .cl { grid-template-columns: 40px minmax(0, 1fr); } .cl .n { grid-column: 2; text-align: left; } }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div class="page-head">
+        <h1>Incidents</h1>
+        <span class="sub">What is going wrong across every job, grouped by job × class × place and ranked (<code>bots/tools/triage.py</code>, via the army feed).</span>
+        <span class="right" id="age"></span>
+    </div>
+    <div id="msg"></div>
+    <div class="classes" id="classes"></div>
+    <div class="clusters" id="clusters"><div class="empty">Reading the triage…</div></div>
+</main>
+<script>
+    const { esc, getJSON, age } = RS;
+    const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
+    const SHOW = 24; // bot chips per cluster before "+N more"
+    const open = new Set();
+    let army = null, online = new Set(), bots = new Map();
+    const sevCol = s => s >= 2 ? 'var(--bad)' : s >= 1 ? 'var(--warn)' : 'var(--faint)';
+
+    function render() {
+        const t = army?.triage;
+        const el = document.getElementById('clusters');
+        if (!army) { el.innerHTML = '<div class="empty">No army feed. On the host: <code>scripts/spectate-feed.py start</code>.</div>'; return; }
+        if (!t) { el.innerHTML = '<div class="empty">The army feed carries no triage.</div>'; return; }
+        if (t.down || t.error) { el.innerHTML = `<div class="banner bad">${esc(t.down || t.error)}</div>`; return; }
+        const cs = t.clusters ?? [];
+        const counts = new Map();
+        for (const c of cs) counts.set(c.class, (counts.get(c.class) ?? 0) + c.bots.length);
+        document.getElementById('classes').innerHTML = `<span class="pill">last ${t.since_min} min</span><span class="pill">${cs.length} clusters</span>` +
+            (t.reload_sha ? `<span class="pill" title="the swarm build the window starts after">since reload ${esc(t.reload_sha)}</span>` : '') +
+            [...counts].sort((a, b) => b[1] - a[1]).map(([k, n]) => `<span class="pill">${esc(k)} <b class="num">${n}</b></span>`).join('');
+        if (!cs.length) { el.innerHTML = '<div class="empty">No incidents in the window. Quiet army.</div>'; return; }
+        el.innerHTML = cs.map(c => {
+            const all = open.has(c.rank);
+            const list = c.bots.slice().sort((a, b) => online.has(norm(b)) - online.has(norm(a)) || a.localeCompare(b));
+            const shown = all ? list : list.slice(0, SHOW);
+            return `<article class="card cl" style="--sev:${sevCol(c.sev)}">
+                <span class="rank">#${c.rank}</span>
+                <div><div class="title">${esc(c.job)} <span class="faint">@</span> ${esc(c.place || '–')}<span class="pill ${c.sev >= 1 ? 'warn' : ''}">${esc(c.class)}</span>${c.also?.length ? ` <span class="faint" style="font-weight:400;font-size:12px">+${esc(c.also.join(', '))}</span>` : ''}</div>
+                    <div class="detail">${esc(c.detail)}</div></div>
+                <div class="n"><b class="num">${c.bots.length}</b> <span class="muted">bots</span><div class="faint num" style="font-size:12px">${c.n} events · score ${c.score}</div></div>
+                <div class="who">${shown.map(n => `<a href="${RS.botHref(n)}" class="${online.has(norm(n)) ? 'on' : ''}" title="${esc(bots.get(norm(n))?.state ?? '')}">${esc(n)}</a>`).join('')}${list.length > shown.length ? `<button class="btn more" data-r="${c.rank}">+${list.length - shown.length} more</button>` : ''}</div>
+                ${c.newest ? `<div class="newest">newest: ${esc(c.newest)}</div>` : ''}
+            </article>`;
+        }).join('');
+    }
+    document.getElementById('clusters').addEventListener('click', e => {
+        const b = e.target.closest('[data-r]');
+        if (b) { open.add(Number(b.dataset.r)); render(); }
+    });
+
+    async function poll() {
+        try {
+            const [a, p] = await Promise.all([getJSON('/spectate/army'), RS.players().catch(() => null)]);
+            army = a;
+            if (p) online = new Set(p.players.map(x => norm(x.name)));
+            bots = new Map(Object.entries(a.bots ?? {}).map(([n, b]) => [norm(n), b]));
+            document.getElementById('msg').innerHTML = a.ageS > 60 ? `<div class="banner">The army feed is ${age(a.ageS)} old.</div>` : '';
+            document.getElementById('age').textContent = `feed ${age(a.ageS)} old`;
+            RS.status(p ? `<span class="ok">●</span> ${p.players.length} online` : '<span class="bad">world unreachable</span>');
+        } catch (e) {
+            army = null;
+            document.getElementById('msg').innerHTML = `<div class="banner bad">The world (and its army feed) can't be reached: ${esc(e.message)}. Retrying.</div>`;
+        }
+        render();
+    }
+    poll();
+    setInterval(poll, 10000);
+</script>
+</body>
+</html>

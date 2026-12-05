@@ -231,6 +231,138 @@
     3222
    ]
   ],
+  "f_tower_to_trees_maple": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2725,
+    3491
+   ]
+  ],
+  "f_doric_to_trees_maple": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2725,
+    3491
+   ]
+  ],
+  "f_spawn_to_trees_maple": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2725,
+    3491
+   ]
+  ],
+  "f_trees_maple_to_spawn": [
+   0,
+   [
+    2725,
+    3491
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_trees_yew": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_doric_to_trees_yew": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_spawn_to_trees_yew": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_trees_yew_to_spawn": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_trees_magic": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2725,
+    3491
+   ]
+  ],
+  "f_doric_to_trees_magic": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2725,
+    3491
+   ]
+  ],
+  "f_spawn_to_trees_magic": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2725,
+    3491
+   ]
+  ],
+  "f_trees_magic_to_spawn": [
+   0,
+   [
+    2725,
+    3491
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_mine_exam_centre": [
    0,
    [
@@ -671,6 +803,138 @@
     3222
    ]
   ],
+  "f_tower_to_mithril_pirates_hideout": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3056,
+    3944
+   ]
+  ],
+  "f_doric_to_mithril_pirates_hideout": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3056,
+    3944
+   ]
+  ],
+  "f_spawn_to_mithril_pirates_hideout": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3056,
+    3944
+   ]
+  ],
+  "f_mithril_pirates_hideout_to_spawn": [
+   0,
+   [
+    3056,
+    3944
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_mithril_hobgoblin_mine": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3101,
+    3761
+   ]
+  ],
+  "f_doric_to_mithril_hobgoblin_mine": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3101,
+    3761
+   ]
+  ],
+  "f_spawn_to_mithril_hobgoblin_mine": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3101,
+    3761
+   ]
+  ],
+  "f_mithril_hobgoblin_mine_to_spawn": [
+   0,
+   [
+    3101,
+    3761
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_mithril_hobgoblin_mine_west": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3085,
+    3762
+   ]
+  ],
+  "f_doric_to_mithril_hobgoblin_mine_west": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3085,
+    3762
+   ]
+  ],
+  "f_spawn_to_mithril_hobgoblin_mine_west": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3085,
+    3762
+   ]
+  ],
+  "f_mithril_hobgoblin_mine_west_to_spawn": [
+   0,
+   [
+    3085,
+    3762
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
   "f_tower_to_adamantite_lumbridge_swamp": [
    0,
    [
@@ -753,6 +1017,138 @@
    [
     3055,
     3944
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_clay_rimmington": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2986,
+    3240
+   ]
+  ],
+  "f_doric_to_clay_rimmington": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2986,
+    3240
+   ]
+  ],
+  "f_spawn_to_clay_rimmington": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2986,
+    3240
+   ]
+  ],
+  "f_clay_rimmington_to_spawn": [
+   0,
+   [
+    2986,
+    3240
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_train_iron_varrock_east": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3286,
+    3368
+   ]
+  ],
+  "f_doric_to_train_iron_varrock_east": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3286,
+    3368
+   ]
+  ],
+  "f_spawn_to_train_iron_varrock_east": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3286,
+    3368
+   ]
+  ],
+  "f_train_iron_varrock_east_to_spawn": [
+   0,
+   [
+    3286,
+    3368
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_runite_wilderness": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    3061,
+    3883
+   ]
+  ],
+  "f_doric_to_runite_wilderness": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    3061,
+    3883
+   ]
+  ],
+  "f_spawn_to_runite_wilderness": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    3061,
+    3883
+   ]
+  ],
+  "f_runite_wilderness_to_spawn": [
+   0,
+   [
+    3061,
+    3883
    ],
    [
     3222,
@@ -885,6 +1281,50 @@
    [
     2606,
     3417
+   ],
+   [
+    3222,
+    3222
+   ]
+  ],
+  "f_tower_to_fish_casket_catherby": [
+   0,
+   [
+    3105,
+    3162
+   ],
+   [
+    2843,
+    3432
+   ]
+  ],
+  "f_doric_to_fish_casket_catherby": [
+   0,
+   [
+    2951,
+    3450
+   ],
+   [
+    2843,
+    3432
+   ]
+  ],
+  "f_spawn_to_fish_casket_catherby": [
+   0,
+   [
+    3222,
+    3222
+   ],
+   [
+    2843,
+    3432
+   ]
+  ],
+  "f_fish_casket_catherby_to_spawn": [
+   0,
+   [
+    2843,
+    3432
    ],
    [
     3222,
@@ -1208,6 +1648,39 @@
    [
     2606,
     3417
+   ]
+  ],
+  "f_fish_casket_catherby_to_dbank": [
+   0,
+   [
+    2843,
+    3432
+   ],
+   [
+    3092,
+    3243
+   ]
+  ],
+  "f_fish_casket_catherby_to_gerrant": [
+   0,
+   [
+    2843,
+    3432
+   ],
+   [
+    3014,
+    3225
+   ]
+  ],
+  "f_gerrant_to_fish_casket_catherby": [
+   0,
+   [
+    3014,
+    3225
+   ],
+   [
+    2843,
+    3432
    ]
   ],
   "f_qm_to_sarim_dock": [
@@ -1628,6 +2101,72 @@
     3162
    ]
   ],
+  "f_mithril_pirates_hideout_to_hbank": [
+   0,
+   [
+    3056,
+    3944
+   ],
+   [
+    2947,
+    3368
+   ]
+  ],
+  "f_hbank_mithril_pirates_hideout_back": [
+   0,
+   [
+    2947,
+    3368
+   ],
+   [
+    3056,
+    3944
+   ]
+  ],
+  "f_mithril_hobgoblin_mine_to_hbank": [
+   0,
+   [
+    3101,
+    3761
+   ],
+   [
+    2947,
+    3368
+   ]
+  ],
+  "f_hbank_mithril_hobgoblin_mine_back": [
+   0,
+   [
+    2947,
+    3368
+   ],
+   [
+    3101,
+    3761
+   ]
+  ],
+  "f_mithril_hobgoblin_mine_west_to_hbank": [
+   0,
+   [
+    3085,
+    3762
+   ],
+   [
+    2947,
+    3368
+   ]
+  ],
+  "f_hbank_mithril_hobgoblin_mine_west_back": [
+   0,
+   [
+    2947,
+    3368
+   ],
+   [
+    3085,
+    3762
+   ]
+  ],
   "f_adamantite_lumbridge_swamp_to_hbank": [
    0,
    [
@@ -1670,6 +2209,72 @@
    [
     3055,
     3944
+   ]
+  ],
+  "f_clay_rimmington_to_hbank": [
+   0,
+   [
+    2986,
+    3240
+   ],
+   [
+    3091,
+    3243
+   ]
+  ],
+  "f_hbank_clay_rimmington_back": [
+   0,
+   [
+    3091,
+    3243
+   ],
+   [
+    2986,
+    3240
+   ]
+  ],
+  "f_hbank_clay_rimmington_to_qm": [
+   0,
+   [
+    3091,
+    3243
+   ],
+   [
+    2946,
+    3370
+   ]
+  ],
+  "f_qm_to_clay_rimmington": [
+   0,
+   [
+    2946,
+    3370
+   ],
+   [
+    2986,
+    3240
+   ]
+  ],
+  "f_runite_wilderness_to_hbank": [
+   0,
+   [
+    3061,
+    3883
+   ],
+   [
+    2947,
+    3368
+   ]
+  ],
+  "f_hbank_runite_wilderness_back": [
+   0,
+   [
+    2947,
+    3368
+   ],
+   [
+    3061,
+    3883
    ]
   ],
   "f_smith_mine_to_furnace": [
@@ -1956,6 +2561,36 @@
    2947,
    3367,
    [
+    3056,
+    3944
+   ]
+  ],
+  [
+   2213,
+   0,
+   2947,
+   3367,
+   [
+    3101,
+    3761
+   ]
+  ],
+  [
+   2213,
+   0,
+   2947,
+   3367,
+   [
+    3085,
+    3762
+   ]
+  ],
+  [
+   2213,
+   0,
+   2947,
+   3367,
+   [
     3242,
     3164
    ]
@@ -1968,6 +2603,26 @@
    [
     3055,
     3944
+   ]
+  ],
+  [
+   2213,
+   0,
+   3091,
+   3242,
+   [
+    2986,
+    3240
+   ]
+  ],
+  [
+   2213,
+   0,
+   2947,
+   3367,
+   [
+    3061,
+    3883
    ]
   ],
   [

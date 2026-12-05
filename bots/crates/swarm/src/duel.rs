@@ -5,7 +5,8 @@
 //! Killed 2026-11-21 (user, dead code): Duel Arena dueling and the Falador guard pack (guards.rs). `duel_mode` had been
 //! "farm" since 2026-11-17 with no duel or guard activity in 24 h of logs. git history has both.
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::Instant;
 
 use crate::army::Shared;
@@ -63,7 +64,9 @@ impl DuelBoard {
     pub fn json(&self) -> serde_json::Value {
         let mut bots: Vec<_> = self.stats.iter().map(|(k, v)| serde_json::json!({"name": k, "att": v.0, "str": v.1, "def": v.2, "hp": v.3, "xp": v.4,
             "hp_now": self.hp_now.get(k).copied().unwrap_or(v.3), "gained": v.4.saturating_sub(self.base.get(k).copied().unwrap_or(v.4)),
-            "pray": self.prayer.get(k).map(|p| p.0).unwrap_or(0), "pray_gained": self.prayer.get(k).map(|p| p.0.saturating_sub(p.1)).unwrap_or(0)})).collect();
+            "pray": self.prayer.get(k).map(|p| p.0).unwrap_or(0), "pray_gained": self.prayer.get(k).map(|p| p.0.saturating_sub(p.1)).unwrap_or(0),
+            // the pen it is dealt (a hunt's name serves its order: bots/tools/orders.py), and whether it is on a quest instead
+            "pen": crate::farm::pen_of(k).map(|p| p.name), "quest": crate::quest::role::active(k)})).collect();
         bots.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
         // fleet combat xp per minute, last 30 minutes (from the 10 s samples)
         let at = |t: u64| self.samples.iter().rev().find(|(ts, _)| *ts <= t).map(|s| s.1);
@@ -172,7 +175,7 @@ pub fn publish_levels(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) {
     if w.stats.get(&ATTACK).is_none() { return; }
     let lv = |s: u8| w.stats.get(&s).map(|x| base_level(x.0)).unwrap_or(1);
     let xp = combat_xp(w);
-    let mut s = sh.lock().unwrap();
+    let mut s = sh.lock();
     s.duel.stats.insert(name.to_string(), (lv(ATTACK), lv(STRENGTH), lv(DEFENCE), lv(HITPOINTS).max(10), xp));
     s.duel.base.entry(name.to_string()).or_insert(xp);
 }
@@ -184,7 +187,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, c: &m
     let (att, str_, def, hp) = (lv(ATTACK), lv(STRENGTH), lv(DEFENCE), lv(HITPOINTS).max(10));
     let xp = combat_xp(w);
     {
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         s.duel.stats.insert(name.to_string(), (att, str_, def, hp, xp));
         s.duel.base.entry(name.to_string()).or_insert(xp);
         if let Some(h) = w.stats.get(&HITPOINTS) { s.duel.hp_now.insert(name.to_string(), h.1); }
@@ -781,7 +784,7 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
     }
     let mut sent = !pkts.is_empty();
     if cmd != FlickCmd::None { io.cmd_log.push_back((w.frames, format!("{cmd:?}"))); if io.cmd_log.len() > 6 { io.cmd_log.pop_front(); } }
-    if !io.misses.is_empty() { let m: Vec<String> = io.misses.drain(..).collect(); let mut s = sh.lock().unwrap(); for l in m { s.event(format!("{name}: FLICK {l}")); } }
+    if !io.misses.is_empty() { let m: Vec<String> = io.misses.drain(..).collect(); let mut s = sh.lock(); for l in m { s.event(format!("{name}: FLICK {l}")); } }
     if sent { io.reads.push_back(w.frames + 1); if io.reads.len() > 8 { io.reads.pop_front(); } }
     // low on points with a potion in the pack: drink one (no supply yet: docs/PRAYER.md); never in a flick batch's frame (the
     // OPHELD would take one of the tick's 5 USER_EVENTs)
@@ -797,14 +800,14 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
         io.q_last = w.frames;
     } else if let Some(q) = io.qfight.filter(|_| w.frames > io.q_last + GRACE && (on == 0 || w.frames > io.q_last + 30)) {
         io.qfight = None;
-        sh.lock().unwrap().event(format!("{name}: FLICK quest fight npc {} · {:.0} s · prayers {} (on {}) · points {}→{pts}/{level} · blocked {} · unprotected {} · hits {} · dmg {} · food {}",
+        sh.lock().event(format!("{name}: FLICK quest fight npc {} · {:.0} s · prayers {} (on {}) · points {}→{pts}/{level} · blocked {} · unprotected {} · hits {} · dmg {} · food {}",
             q.ntype, (io.q_last - q.f0 + 1) as f64 * 0.6, prayer_names(q.want), prayer_names(on), q.pts0, io.blocked - q.blocked, io.unprotected - q.unprotected, io.hits - q.hits, io.dmg - q.dmg, io.food - q.food));
     }
     // probe: the first 30 batches of a process, frame-exact (send frame, prayers, points, attacks, our swing and own anim)
     if (cmd != FlickCmd::None || swung > 0) && io.probes < 30 {
         io.probes += 1;
         let my = w.my_anims.back().filter(|a| a.0 == w.frames).map(|a| a.1);
-        sh.lock().unwrap().event(format!("{name}: FLICK probe f{} {cmd:?} on {} want {} pts {pts} att {att} swing {:?} my_anim {my:?} target {:?}",
+        sh.lock().event(format!("{name}: FLICK probe f{} {cmd:?} on {} want {} pts {pts} att {att} swing {:?} my_anim {my:?} target {:?}",
             w.frames, prayer_names(on), prayer_names(want), io.last_swing, target));
     }
     // the status: every 5 minutes with pen time in the window, into the log and the status json
@@ -825,7 +828,7 @@ pub fn flick_frame(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>
             "kills_h": ph(io.kills), "food_h": ph(io.food), "swings": io.swings, "swing_dmg": io.swing_dmg, "max_hit": io.max_hit,
             "intervals": io.intervals.iter().map(|(k, v)| (k.to_string(), *v)).collect::<HashMap<_, _>>(), "slow_after_batch": io.slow_after_batch,
             "boost_swings": io.boost_swings, "boosted": io.boosted, "unboosted_first": io.unboosted_first, "pre_attacks": io.pre_attacks, "toggles": f.toggles, "drops": f.drops, "lag": f.lag, "points": pts, "points_start": io.pts0.unwrap_or(pts), "level": level});
-        let mut s = sh.lock().unwrap();
+        let mut s = sh.lock();
         s.duel.flick.insert(name.to_string(), js);
         s.event(line);
     }
@@ -1265,7 +1268,7 @@ mod flick_tests {
         serve(68, &p, &mut on, &mut timer, &mut drained);
         assert_eq!(on, 0, "leaving the fight turns everything off");
         for f in 68..=75 { let p = frame(&mut w, &mut c, &exec, &mut on); assert_eq!(p, vec![], "frame {f}: nothing more"); }
-        let ev: Vec<String> = sh.lock().unwrap().events.iter().cloned().collect();
+        let ev: Vec<String> = sh.lock().events.iter().cloned().collect();
         let line = ev.iter().find(|l| l.contains("FLICK quest fight npc 1125")).unwrap_or_else(|| panic!("the fight's line: {ev:?}"));
         assert!(line.contains("points 43→43/43") && line.contains("prayers protect+incredible+ultimate"), "{line}");
     }

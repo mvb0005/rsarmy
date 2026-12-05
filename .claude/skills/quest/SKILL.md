@@ -102,7 +102,7 @@ Work in a worktree on its own branch (the shared checkout is used by other sessi
 ## Agents and the loop (never forks)
 The loop is the same for every job: see the `triage` skill. For quests: `watchdog` (haiku, read-only) finds the
 regressions and clusters, `debug` (sonnet) takes one brief and loads this skill for quest briefs, and `quester`
-(opus) does new quests and the handoffs too big for `debug`. At most 3 at once. Each agent gets a few-line brief.
+(sonnet) does new quests and the handoffs too big for `debug`. At most 3 at once. Each agent gets a few-line brief.
 
 ## Pitfalls (dated)
 - The bank-first rule of one quest banked another quest's key and disguise. Every quest withdraws its own

@@ -41,8 +41,10 @@ infra/             Dockerfiles + k8s manifests (kustomize) for the `rsarmy` mini
 scripts/           bootstrap.sh (clone pinned upstream), check-access.sh (MBP reachability)
 pins.lock          Upstream SHAs the workspace was built against
 ```
-`server/**` holds independent upstream git repos and is ignored by the root repo. Do our engine and
-content changes on a branch named `rsarmy` inside each sub-repo, and keep `pins.lock` updated.
+`server/**` holds independent upstream git repos and is ignored by the root repo. In each sub-repo, **`release` is
+what world-0 runs** (the main checkout; `scripts/up.sh` builds only from it), `rsarmy` is integration (`wt/<repo>-rsarmy`),
+and each feature has its own branch. A feature reaches `release` only when the bots have earned it (its Work is Unlocked;
+user, 2026-11-28). Skill `engine-change` has the flow. Keep `pins.lock` updated.
 **Upstream is a source, not a target:** take useful upstream changes (merge or cherry-pick), but never design for
 upstream adoptability. Our `rsarmy` branches may diverge freely. This root repo pushes to the private GitHub repo
 `mvb0005/rsarmy`; the sub-repos' `rsarmy` branches push to private mirrors `mvb0005/rsarmy-<repo>` (plain repos, not forks).
@@ -107,6 +109,23 @@ The cluster's published ports (8888/43594) clash with a local boot. See the skil
   `main` or making anything public.
 - Conventions (scripts, config, measurement, commits, docs): `docs/DEVELOPMENT.md`.
 
+## Working efficiently (user, 2026-11-30)
+Measured 11-14..11-29: ~67M output tokens but ~19B cache reads. Long sessions and long-lived agents re-read their
+context on every turn. 106 branches merged, yet 0/5 builds were released, because 11 workstreams ran at once.
+- **WIP limit: at most 2 workstreams open.** A workstream is done when it's merged to main, live and verified. Finish
+  one before starting another, and say which two are open when asked to start a third.
+- **One topic per session.** When it lands, `checkpoint`, write a short handoff, and have the user start a fresh
+  session. Don't run a week-long session.
+- **Cheap, narrow agents.** Use the typed agents (`debug`, `quester`, `watchdog`) or `general-purpose` with
+  `model: "sonnet"` and a short brief. Opus only for a design task the user named. No forks. The hook
+  `.claude/hooks/guard-agent.py` enforces this (PreToolUse Agent in `.claude/settings.json`; tests:
+  `python3 .claude/hooks/test_guard_agent.py`).
+- **Triage is script-first:** `bots/tools/triage-gate.py`. An agent wakes only for new or growing clusters, and one
+  fix covers a root cause, not one incident (skill `triage`).
+- **No polling.** Run long things with `run_in_background` and wait for the completion notification. No `until`/`sleep`
+  loops, and no Monitor babysitting.
+- **Remove worktrees at merge** (skill `checkpoint` step 6).
+
 ## Skills and guardrails (`.claude/`)
 **House rule: a process done more than once gets a skill** (`/make-skill`). If a skill is wrong, fix it in the same
 session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first real run.
@@ -127,6 +146,7 @@ session. Procedures not yet run live in `docs/DEVELOPMENT.md` until their first 
 | `webwalk` | go anywhere: regenerate the map data, render/inspect a trip and its ETA, test one on the local world, use `Action::Travel`, debug TRAVEL lines |
 | `quest` | add / fix / ship quests in the generic quester; quest STUCK reports (`bots/tools/quest-stuck.py`); quest failure catalog |
 | `triage` | what's broken across every job: `bots/tools/triage.py` (ranked incident clusters + debug briefs), the fix ledger `bots/tools/fixes.py` (ship, then verify live), and the `watchdog` / `debug` / `quester` agents (`.claude/agents/`), never forks |
+| `record` | record in-game scenes to MP4 (`bots/tools/record.py` shoot/watch, camera account, test on tw-*) |
 | `tick-perfect` | minimize the server ticks of any bot interaction: engine tick order, delays, dropped ops, login order, frame-counted timing, TT traces + RATE lines |
 
 **Guard hook:** `.claude/hooks/guard-cluster.py` (PreToolUse Bash, in `.claude/settings.json`) blocks minikube, kubectl
@@ -135,5 +155,5 @@ and docker commands that could reach the MTG profile. Add the explicit target; d
 
 ## No status TUI
 The status TUI (`overseer/tui`, `scripts/show`) was dropped by the user (2026-11-19) and deleted as dead code (2026-11-21). Show results in the reply, with real
-numbers. The live views are the spectate dashboard (`http://mvb-desktop:8899/`), `kubectl --context rsarmy -n rsarmy
+numbers. The live views are the army site (`http://mvb-desktop:8899/`: Now, Spectate at `/spectate`, Houses, Works, Bots, Incidents, Scenes, Muster Board), `kubectl --context rsarmy -n rsarmy
 get bots`, and `bots/tools/triage.py`.

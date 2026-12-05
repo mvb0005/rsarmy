@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>A house</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .hero { border-top: 5px solid var(--hcol); padding: 14px; margin-bottom: 14px; }
+        .hero h1 { margin: 0; font: 700 24px/1.1 var(--pixel); color: var(--hcol); display: flex; gap: 10px; align-items: center; }
+        .hero h1 svg.mark { width: 22px; height: 22px; }
+        .hero .motto { font-style: italic; margin: 6px 0; }
+        .hero .row { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--muted); }
+        .hero .row b { color: var(--text); }
+        .tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); margin-top: 12px; }
+        .tile { background: var(--surface-2); border-radius: 6px; padding: 8px 10px; }
+        .tile .k { font-size: 12px; color: var(--muted); }
+        .tile .v { font-size: 18px; font-weight: 650; }
+        .cols { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
+        @media (max-width: 960px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+        .stack { display: grid; gap: 14px; }
+        .scroll { overflow-x: auto; max-height: 560px; overflow-y: auto; }
+        .tbl td { white-space: nowrap; }
+        .tbl a { text-decoration: none; font-weight: 600; }
+        .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); margin-right: 5px; }
+        .dot.on { background: var(--ok); box-shadow: none; }
+        .line { font-size: 13px; padding: 4px 0; border-top: 1px dashed var(--line); }
+        .line:first-of-type { border-top: 0; }
+        .line a { text-decoration: none; font-weight: 600; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div id="msg"></div>
+    <section class="card hero" id="hero"><div class="faint">Calling the house…</div></section>
+    <div class="cols">
+        <div class="stack">
+            <section class="card pad"><h2 class="kicker">The roster</h2><div class="scroll"><table class="tbl" id="roster"></table></div></section>
+            <section class="card pad"><h2 class="kicker">On the Muster Board</h2><div id="board" class="faint">–</div></section>
+        </div>
+        <div class="stack">
+            <section class="card pad"><h2 class="kicker">Its trend, 48 h</h2><div id="trend"></div></section>
+            <section class="card pad"><h2 class="kicker">Its Work and its fittings</h2><div id="work"></div></section>
+            <section class="card pad"><h2 class="kicker">The steward</h2><div id="steward" class="faint">–</div></section>
+            <section class="card pad"><h2 class="kicker">Its best</h2><div id="best"></div></section>
+        </div>
+    </div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, HOUSES, ago } = RS;
+    const ID = decodeURIComponent(location.pathname.replace(/^\/houses\//, '').replace(/\/$/, ''));
+    const H = house(ID);
+    const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
+    const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
+    let fac = null, works = [], bots = [], players = new Map(), hist = [], stw = null, board = null, hs = null, deliveries = null, sort = 'total';
+
+    function render() {
+        if (!H) { document.getElementById('msg').innerHTML = `<div class="banner">No house “${esc(ID)}”. <a href="/houses">The houses</a>.</div>`; return; }
+        document.title = `${H.name} · Houses`;
+        const s = fac?.spec ?? {};
+        const mine = bots.filter(b => b.faction === H.id);
+        const on = mine.filter(b => players.has(norm(b.name)));
+        const xph = on.reduce((a, b) => a + (players.get(norm(b.name))?.xph ?? 0), 0);
+        const lv = hist.reduce((a, p) => a + (p.h?.[H.id]?.lv ?? 0), 0);
+        const hero = document.getElementById('hero');
+        hero.style.setProperty('--hcol', `var(--h-${H.key})`);
+        hero.innerHTML = `<h1>${RS.mark(H.key)} ${esc(s.title ?? H.name)}</h1>
+            ${s.motto ? `<div class="motto">“${esc(s.motto)}”</div>` : ''}<div class="muted" style="font-size:13px">${esc(s.creed ?? '')}</div>
+            <div class="row" style="margin-top:6px"><span>leader <b>${s.leader ? `<a href="${RS.botHref(s.leader)}" style="color:inherit">${esc(s.leader)}</a>` : '–'}</b></span>
+                <span>seat <b>${esc(s.seat ?? '–')}</b></span><span>house <b>${esc(s.house?.name ?? '–')}</b>${s.house?.wildernessLevel != null ? ` (Wilderness ${s.house.wildernessLevel})` : ''}</span><span>cape <b>${esc(H.cape)}</b></span></div>
+            <div class="tiles">
+                <div class="tile"><div class="k">online</div><div class="v num">${on.length} / ${mine.length}</div></div>
+                <div class="tile"><div class="k">xp/h now</div><div class="v num">${kfmt(xph)}</div></div>
+                <div class="tile"><div class="k">levels gained, 48 h</div><div class="v num">${kfmt(lv)}</div></div>
+                <div class="tile"><div class="k">delivered to the tolls</div><div class="v num">${kfmt((deliveries?.alloc ?? []).filter(a => a.house === H.id).reduce((a, x) => a + x.n, 0))}</div></div>
+            </div>
+            <div style="margin-top:10px;font-size:12.5px;display:flex;gap:14px;flex-wrap:wrap"><a href="/spectate?view=map&group=h:${H.id}&color=house">on the map</a><a href="/hiscores?house=${H.id}">its hiscores</a><a href="/stewards#${H.id}">its steward</a><a href="/houses">all houses</a></div>`;
+
+        // the roster: every member, sortable, online first
+        const sk = n => hs?.players?.find(p => norm(p.name) === norm(n));
+        const tot = b => players.get(norm(b.name))?.total ?? (sk(b.name) ? Object.values(sk(b.name).sk).reduce((a, [l]) => a + l, 0) : 0);
+        const keyOf = { total: b => -tot(b), name: b => b.name, job: b => b.job ?? '~', xph: b => -(players.get(norm(b.name))?.xph ?? -1) }[sort];
+        const rows = mine.slice().sort((a, b) => { const x = keyOf(a), y = keyOf(b); return x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name); });
+        document.getElementById('roster').innerHTML = `<thead><tr>${[['name', 'name'], ['job', 'job'], ['total', 'total'], ['xph', 'xp/h']].map(([k, l]) => `<th data-s="${k}" style="cursor:pointer" class="${k === 'total' || k === 'xph' ? 'r' : ''}">${l}${sort === k ? ' ▾' : ''}</th>`).join('')}<th>state</th></tr></thead>
+            <tbody>${rows.map(b => { const p = players.get(norm(b.name)); return `<tr><td><span class="dot ${p ? 'on' : ''}"></span><a href="${RS.botHref(b.name)}">${esc(b.name)}</a>${b.role ? ` <span class="pill gold">${esc(b.role)}</span>` : ''}</td>
+                <td>${esc(b.job ?? '–')}</td><td class="r num">${p?.total ?? ''}</td><td class="r num">${p?.xph ? kfmt(p.xph) : ''}</td><td class="faint" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(b.state ?? '')}</td></tr>`; }).join('')}</tbody>`;
+
+        document.getElementById('trend').innerHTML = `<div class="kicker">xp/h of its online members</div>${RS.spark(hist.map(p => [p.t, p.h?.[H.id]?.xph]), { color: `var(--h-${H.key})`, label: 'xp/h', unit: ' xp/h' })}
+            <div class="kicker" style="margin-top:8px">members online</div>${RS.spark(hist.map(p => [p.t, p.h?.[H.id]?.on]), { color: `var(--h-${H.key})`, label: 'online', unit: ' online', h: 24 })}`;
+
+        const own = works.find(w => w.spec.owner === H.id);
+        const owes = works.flatMap(w => (w.spec.aspects ?? []).filter(a => a.house === H.id && a.qty).map(a => ({ w, a })));
+        document.getElementById('work').innerHTML = (own ? `<div class="line"><a href="/works/${esc(own.id)}">${esc(own.spec.title)}</a> <span class="num">${(own.status?.paidPercent ?? 0).toFixed(1)}%</span> <span class="pill">${esc(own.status?.phase ?? 'Pending')}</span></div>` : '')
+            + owes.map(({ w, a }) => { const d = w.status?.delivered?.[`${a.house}/${a.item}`] ?? 0; return `<div class="line" style="display:grid;grid-template-columns:minmax(0,1fr) 90px 80px;gap:8px;align-items:center">
+                <span>${esc(item(a.item))} <span class="faint">for ${esc((w.spec.title ?? w.id).replace(/ \(.*\)$/, ''))}${a.kind === 'keystone' ? ' · keystone' : ''}</span></span>
+                <div class="meter"><i style="width:${Math.min(100, 100 * d / a.qty)}%;--fill:var(--h-${H.key})"></i></div><span class="num" style="text-align:right">${kfmt(d)} / ${kfmt(a.qty)}</span></div>`; }).join('');
+
+        document.getElementById('steward').innerHTML = stw ? `<div class="line"><a href="${RS.botHref(stw.steward)}">${esc(stw.steward)}</a> <span class="faint">planned ${ago(stw.at)}</span></div>
+            ${(stw.requests ?? []).slice(0, 6).map(q => `<div class="line">${q.type === 'ask' ? `asks ${RS.mark(q.to)} ${esc(house(q.to)?.short ?? q.to)} for ${q.n} ${esc(item(q.item))}` : q.type === 'job' ? `${q.bots} ${esc(q.job)}${q.bots === 1 ? '' : 's'} to ${esc(q.site ?? '?')} for ${kfmt(q.n)} ${esc(item(q.item))}` : q.type === 'training' ? `train to ${esc(q.skill)} ${q.level} for ${esc(item(q.item))}` : esc(item(q.item))}</div>`).join('')}
+            ${(stw.asked ?? []).length ? `<div class="line">asked of it: ${stw.asked.map(q => `${RS.mark(q.by)} ${q.n} ${esc(item(q.item))}`).join(' · ')}</div>` : ''}
+            <div style="margin-top:6px;font-size:12.5px"><a href="/stewards#${H.id}">the full record ›</a></div>` : 'No steward record.';
+
+        const ps = (hs?.players ?? []).filter(p => p.house === H.id);
+        const best = ['Attack', 'Strength', 'Defence', 'Prayer', 'Woodcutting', 'Fletching', 'Mining', 'Smithing', 'Fishing', 'Cooking', 'Thieving', 'Runecraft', 'Crafting', 'Magic']
+            .map(s => { const t = ps.filter(p => p.sk[s]).sort((a, b) => b.sk[s][1] - a.sk[s][1])[0]; return t && t.sk[s][0] > 1 ? [s, t] : null; }).filter(Boolean);
+        document.getElementById('best').innerHTML = best.length ? best.map(([s, t]) => `<div class="line">${esc(s)}: <a href="${RS.botHref(t.name)}">${esc(t.name)}</a> <b class="num">${t.sk[s][0]}</b></div>`).join('') + `<div style="margin-top:6px;font-size:12.5px"><a href="/hiscores?house=${H.id}">its hiscores ›</a></div>` : '<span class="faint">no reads yet</span>';
+
+        if (board) {
+            const names = new Set(mine.map(b => norm(b.name)));
+            const talk = (board.threads ?? []).filter(t => !t.hidden).map(t => ({ t, ps: (t.posts ?? []).filter(p => !p.hidden && names.has(norm(p.author))) })).filter(x => x.ps.length)
+                .map(x => ({ ...x, last: x.ps.reduce((m, p) => p.at > m ? p.at : m, '') })).sort((a, b) => b.last.localeCompare(a.last)).slice(0, 8);
+            document.getElementById('board').innerHTML = talk.length ? talk.map(x => `<div class="line"><a href="/board#t-${esc(x.t.id)}">${esc(x.t.title)}</a> <span class="faint">· ${x.ps.length} post${x.ps.length === 1 ? '' : 's'} by the house · ${ago(x.last)}</span></div>`).join('') : 'No posts by its members yet.';
+        }
+    }
+    document.getElementById('roster').addEventListener('click', e => { const th = e.target.closest('[data-s]'); if (th) { sort = th.dataset.s; render(); } });
+
+    let histAt = 0;
+    async function load() {
+        const due = Date.now() - histAt > 300_000; if (due) histAt = Date.now();
+        const [h, b, p, hi, st, sc, dl] = await Promise.all([getJSON('/api/houses').catch(() => null), getJSON('/api/bots').catch(() => null), RS.players().catch(() => null),
+            due ? getJSON('/api/history?span=48h').catch(() => null) : null, getJSON('/media/api/stewards').catch(() => ({})), hs ? null : getJSON('/api/hiscores').catch(() => null), getJSON('/media/api/live/deliveries').catch(() => null)]);
+        if (h) { fac = h.factions.find(f => f.id === ID) ?? null; works = h.works; }
+        if (b) bots = b.bots; if (p) players = new Map(p.players.map(x => [norm(x.name), x])); if (hi) hist = hi.points;
+        stw = st[ID] ?? null; if (sc) hs = sc; deliveries = dl;
+        render();
+    }
+    getJSON('/board/api/state').then(s => { board = s; render(); }).catch(() => {});
+    load();
+    setInterval(() => { if (!document.hidden) load(); }, 20000);
+</script>
+</body>
+</html>

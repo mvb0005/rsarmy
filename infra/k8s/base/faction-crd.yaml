@@ -57,6 +57,13 @@ spec:
                   type: array
                   items: {type: string}
                   description: "accounts who speak for the leader at councils when the leader doesn't attend (the Ninth Altar: the Voices of the Altar)"
+                steward:
+                  type: object
+                  description: "the house steward (docs/factions/STEWARDS.md): the account bots/tools/steward.py consolidates the house's toll stock to and delivers from, plus Claude's daily-review priorities. None for the Unbanked (only Oathbreaker banks, and he leads)"
+                  properties:
+                    account: {type: string, description: "a member, not the leader, at most 12 characters"}
+                    keep: {type: object, additionalProperties: {type: integer}, description: "item -> stock the house keeps running on (overrides steward.py KEEP)"}
+                    focus: {type: array, items: {type: string}, description: "items to deliver first (reserved for the daily review; not read yet)"}
                 bankers:
                   type: array
                   items: {type: string}

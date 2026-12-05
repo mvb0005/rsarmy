@@ -1,0 +1,202 @@
+# The ops CronJobs (docs/K8S.md "Ops jobs"), which replaced the host crontab (2026-11-28). Image rsarmy/ops:dev
+# (infra/docker/ops.Dockerfile; scripts/ops.sh image). concurrencyPolicy Forbid replaces flock. Each pod runs as uid
+# 1000 with HOME=/home/ops: the ops-state PVC is ~/.local/state/rsarmy and the Secret ops-keys is ~/.config/rsarmy, so
+# the tools' paths hold unchanged; BOARD_URL / SITE_URL point at the site's Service, not mvb-desktop.
+# Schedules are offset from the old host lines (works :00, steward :05, chronicle :00), so the two never race while both
+# run during the hand-over. Test one now: scripts/ops.sh run <name>.
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: works-sync, labels: {app.kubernetes.io/component: ops}}
+spec:
+  schedule: "2-59/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 540
+      template:
+        metadata: {labels: {app.kubernetes.io/component: ops, app: works-sync}}
+        spec:
+          serviceAccountName: ops
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+          containers:
+            - name: job
+              image: rsarmy/ops:dev
+              imagePullPolicy: IfNotPresent
+              # works.py sync: the Architect's tally from the swarm pods → Work status; stage crossings post once each
+              # (Work .status.stagesPosted is the book, shared with any other runner)
+              # then requirements.py --push: the Season 1 requirements table to the site (live/requirements.json)
+              command: [scripts/works-sync.sh]
+              env:
+                - {name: BOARD_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+                - {name: SITE_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+              resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+              volumeMounts:
+                - {name: state, mountPath: /home/ops/.local/state/rsarmy}
+                - {name: keys, mountPath: /home/ops/.config/rsarmy, readOnly: true}
+          volumes:
+            - {name: state, persistentVolumeClaim: {claimName: ops-state}}
+            - {name: keys, secret: {secretName: ops-keys, defaultMode: 0440}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: steward, labels: {app.kubernetes.io/component: ops}}
+spec:
+  schedule: "7-59/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 540
+      template:
+        metadata: {labels: {app.kubernetes.io/component: ops, app: steward}}
+        spec:
+          serviceAccountName: ops
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+          containers:
+            - name: job
+              image: rsarmy/ops:dev
+              imagePullPolicy: IfNotPresent
+              # Live (user approved the stewards, 2026-11-28): writes control keys into the swarm pods, records and rate-limited posts.
+              command: [scripts/steward-run.sh]
+              args: [--apply]
+              env:
+                - {name: BOARD_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+                - {name: SITE_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+              resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+              volumeMounts:
+                - {name: state, mountPath: /home/ops/.local/state/rsarmy}
+                - {name: keys, mountPath: /home/ops/.config/rsarmy, readOnly: true}
+          volumes:
+            - {name: state, persistentVolumeClaim: {claimName: ops-state}}
+            - {name: keys, secret: {secretName: ops-keys, defaultMode: 0440}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: site-chronicle, labels: {app.kubernetes.io/component: ops}}
+spec:
+  schedule: "4-59/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata: {labels: {app.kubernetes.io/component: ops, app: site-chronicle}}
+        spec:
+          serviceAccountName: ops
+          automountServiceAccountToken: false   # no kubectl: the site's API only
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+          containers:
+            - name: job
+              image: rsarmy/ops:dev
+              imagePullPolicy: IfNotPresent
+              # the site's copy is the source of truth; this copy (PVC, seeded from the repo) merges the site's
+              # chapters in before any push, so it never drops one council.py pushed from the host
+              command: [python3, bots/tools/site_push.py, chronicle]
+              env:
+                - {name: SITE_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+                - {name: RSARMY_CHRONICLE, value: /home/ops/.local/state/rsarmy/chronicle.jsonl}
+              resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {cpu: 200m, memory: 128Mi}}
+              volumeMounts:
+                - {name: state, mountPath: /home/ops/.local/state/rsarmy}
+                - {name: keys, mountPath: /home/ops/.config/rsarmy, readOnly: true}
+          volumes:
+            - {name: state, persistentVolumeClaim: {claimName: ops-state}}
+            - {name: keys, secret: {secretName: ops-keys, defaultMode: 0440}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: board-poster, labels: {app.kubernetes.io/component: ops}}
+spec:
+  # LIVE (resumed 2026-11-30): the Secret ops-llm exists. board.haiku runs `claude -p`, and the host's Claude Code login
+  # (~/.claude/.credentials.json, an OAuth token that rotates on refresh) must not be copied into a pod, so the pod uses the
+  # long-lived token from `claude setup-token` (scripts/ops.sh llm-secret, image ops-llm). Pause it with
+  # scripts/ops.sh suspend board-poster.
+  suspend: false
+  schedule: "15,45 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      template:
+        metadata: {labels: {app.kubernetes.io/component: ops, app: board-poster}}
+        spec:
+          serviceAccountName: ops
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+          containers:
+            - name: job
+              image: rsarmy/ops-llm:dev
+              imagePullPolicy: IfNotPresent
+              command: [python3, bots/tools/board-poster.py]
+              env:
+                - {name: BOARD_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+                - name: CLAUDE_CODE_OAUTH_TOKEN
+                  valueFrom: {secretKeyRef: {name: ops-llm, key: CLAUDE_CODE_OAUTH_TOKEN}}
+              resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {cpu: "1", memory: 768Mi}}
+              volumeMounts:
+                - {name: state, mountPath: /home/ops/.local/state/rsarmy}
+                - {name: keys, mountPath: /home/ops/.config/rsarmy, readOnly: true}
+          volumes:
+            - {name: state, persistentVolumeClaim: {claimName: ops-state}}
+            - {name: keys, secret: {secretName: ops-keys, defaultMode: 0440}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: desk-cards, labels: {app.kubernetes.io/component: ops}}
+spec:
+  schedule: "9-59/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata: {labels: {app.kubernetes.io/component: ops, app: desk-cards}}
+        spec:
+          serviceAccountName: ops
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext: {runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+          containers:
+            - name: job
+              image: rsarmy/ops:dev
+              imagePullPolicy: IfNotPresent
+              # desk-cards.py: desk-stats.py in every swarm pod (podrun, kubectl exec), then one sticky thread per desk on the
+              # Muster Board's "desks" board with its pinned card rewritten, and a post when a desk's operator changes. No LLM.
+              # State: ~/.local/state/rsarmy/desk-cards.json (the ops-state PVC). The board itself is made once, through the
+              # architect-only import route (architect-token in ops-keys). Test: scripts/ops.sh run desk-cards --dry-run
+              command: [python3, bots/tools/desk-cards.py]
+              env:
+                - {name: BOARD_URL, value: "http://spectate-web.rsarmy.svc:8899"}
+              resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+              volumeMounts:
+                - {name: state, mountPath: /home/ops/.local/state/rsarmy}
+                - {name: keys, mountPath: /home/ops/.config/rsarmy, readOnly: true}
+          volumes:
+            - {name: state, persistentVolumeClaim: {claimName: ops-state}}
+            - {name: keys, secret: {secretName: ops-keys, defaultMode: 0440}}

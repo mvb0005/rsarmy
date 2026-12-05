@@ -16,7 +16,7 @@ exactly "The Architect". After each reply the leader's one-line gist goes into t
 Standalone for now: bots/tools/board.py (the shared client) is on the unmerged lore-council branch (PR #1); once it
 merges, use its api()/haiku()/memory_add() here instead of the copies below.
 The leaders are written by Claude Haiku (headless `claude -p`, no tools). Each reply is checked (author, length,
-Runelord's limit) and dropped if it fails. Key: ~/.config/rsarmy/board-token. BOARD_URL overrides
+Runelord's limit) and dropped if it fails. Key: ~/.config/rsarmy/architect-token, else the old ~/.config/rsarmy/board-token. BOARD_URL overrides
 http://127.0.0.1:8899. Log: ~/.local/state/rsarmy/architect.jsonl.
 """
 import argparse, json, os, re, subprocess, sys, time, urllib.error, urllib.request
@@ -26,7 +26,7 @@ URL = os.environ.get("BOARD_URL", "http://127.0.0.1:8899").rstrip("/")
 KEY_FILE = os.path.expanduser("~/.config/rsarmy/board-token")
 STATE_DIR = os.path.expanduser("~/.local/state/rsarmy")
 LOG = os.path.join(STATE_DIR, "architect.jsonl")
-CLAUDE = os.path.expanduser("~/.local/bin/claude")
+CLAUDE = os.environ.get("RSARMY_CLAUDE") or os.path.expanduser("~/.local/bin/claude")
 MODEL = "claude-haiku-5-5"
 ARCHITECT = "The Architect"
 MAX_BODY = 700
@@ -35,9 +35,17 @@ FEATURES = os.path.join(ROOT, "docs", "factions", "features")
 LORE = os.path.join(ROOT, "docs", "factions", "LORE.md")
 
 
+def key():
+    """the Architect's own key (~/.config/rsarmy/architect-token), else the old board key"""
+    for f in (os.path.expanduser("~/.config/rsarmy/architect-token"), KEY_FILE):
+        try: return open(f).read().strip()
+        except OSError: pass
+    sys.exit(f"no board key (architect-token or {KEY_FILE})")
+
+
 def api(route, body=None):
     hdr = {"content-type": "application/json"}
-    if body is not None: hdr["authorization"] = "Bearer " + open(KEY_FILE).read().strip()
+    if body is not None: hdr["authorization"] = "Bearer " + key()
     req = urllib.request.Request(f"{URL}/board/api/{route}", data=None if body is None else json.dumps(body).encode(),
                                  headers=hdr, method="GET" if body is None else "POST")
     try:
@@ -72,7 +80,9 @@ def log(rec):
 
 def thread_text(th, limit=6000):
     lines = [f"Thread: {th.get('title', th['id'])}"]
-    for p in th.get("posts", []): lines.append(f"--- {p['author']} ({p.get('at', '')[:16]}):\n{p['body']}")
+    for p in th.get("posts", []):
+        if p.get("hidden"): continue   # soft-hidden on the board: not part of the conversation
+        lines.append(f"--- {p['author']} ({p.get('at', '')[:16]}):\n{p['body']}")
     out = "\n".join(lines)
     return out if len(out) <= limit else out[:800] + "\n[...]\n" + out[-(limit - 800):]
 

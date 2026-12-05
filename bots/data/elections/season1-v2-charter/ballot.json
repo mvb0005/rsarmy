@@ -1,0 +1,26 @@
+{
+ "election": "season1-v2-charter",
+ "ballot": [
+  {
+   "faction": "falador-charter",
+   "title": "The Falador Charter",
+   "leader": "Ada Smith",
+   "members": 239,
+   "features": [
+    {
+     "id": "blast-furnace",
+     "what": "The Blast Furnace (August 2005, The Giant Dwarf started): a minigame in Keldagrim that smelts ore into bars in bulk with half the coal of a normal furnace; players keep it running together by pedalling the conveyor, pumping, stoking the stove and repairing it. Entry costs 2,500 coins per 10 minutes, free at Smithing 60."
+    },
+    {
+     "id": "construction",
+     "what": "Construction (May 2006): a skill; buy a player-owned house from an estate agent and build rooms and furniture from planks and materials with a hammer and saw."
+    },
+    {
+     "id": "clan-chat",
+     "what": "Clan Chat (August 2007): a clan-only chat channel with ranks, heard by every member wherever they are."
+    }
+   ]
+  }
+ ],
+ "system_prompt_chars": 6584
+}

@@ -12,7 +12,8 @@
 //! npc. Cows respawn after 90 ticks, chickens after 50 (npc configs): kills are respawn-limited.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::army::{in_trade, Job, Shared};
@@ -56,7 +57,15 @@ pub struct Pen {
     pub food: u32,
     /// route names into the pen from: Lumbridge spawn, the tower ladder, the Falador west bank (the guard camp's bank)
     pub from_spawn: &'static str, pub from_tower: &'static str, pub from_fal: &'static str,
+    /// base Prayer a fighter needs here (0 = none): the protect prayer that makes the pen's npcs survivable (hunts.rs)
+    pub min_prayer: u8,
+    /// the pen whose loot runner (courier.rs loot) takes this pen's loads ("" = none: the Steels bank it themselves)
+    pub runner: &'static str,
+    /// the underground area around the pen and the way in (x0, z0, x1, z1, level 0; z >= 6400 reads as Region::Elsewhere):
+    /// a fighter there is not "lost" (in_dungeon). NO_UNDER: a surface pen
+    pub under: (i32, i32, i32, i32),
 }
+pub const NO_UNDER: (i32, i32, i32, i32) = (0, 0, -1, -1);
 impl Pen {
     pub fn contains(&self, x: i32, z: i32) -> bool { (self.zone.0..=self.zone.2).contains(&x) && (self.zone.1..=self.zone.3).contains(&z) }
     /// within `m` tiles of the zone (a fighter at the fence edge, e.g. goblins at x 3242, still works the pen)
@@ -68,26 +77,26 @@ impl Pen {
 
 /// Lumbridge east cow field: cow (81) / cow2 (397) spawns x 3243-3261, z 3258-3295 (content maps, 10 cows)
 pub const COWS: Pen = Pen { name: "cows", npcs: &[81, 397], zone: (3240, 3254, 3266, 3300), camp: (3253, 3280), loot: COW_HIDE, cap: 5, bones: BONES, min_hp: 0, min_att: 0, max_att: RECRUIT_MAX, food: 0,
-    from_spawn: "spawn_to_cows", from_tower: "tower_to_cows", from_fal: "fal_west_bank_to_cows" };
+    from_spawn: "spawn_to_cows", from_tower: "tower_to_cows", from_fal: "fal_west_bank_to_cows", min_prayer: 0, runner: "", under: NO_UNDER };
 /// Lumbridge farm chickens (41): spawns x 3225-3235, z 3297-3300 (9 chickens)
 pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293, 3238, 3303), camp: (3230, 3298), loot: FEATHER, cap: 4, bones: BONES, min_hp: 0, min_att: 0, max_att: RECRUIT_MAX, food: 0,
-    from_spawn: "spawn_to_chickens", from_tower: "tower_to_chickens", from_fal: "fal_west_bank_to_chickens" };
+    from_spawn: "spawn_to_chickens", from_tower: "tower_to_chickens", from_fal: "fal_west_bank_to_chickens", min_prayer: 0, runner: "", under: NO_UNDER };
 /// Overflow sites (no named routes: `from_spawn` empty = `Action::Travel` there; loot 0 = no loot, bones only via bone_step).
 /// Spawns from content/maps NPC sections: goblin (100/101/102) x 3244-3260, z 3233-3252 (16); al_kharid_warrior (18)
 /// x 3282-3301, z 3168-3177 (9). Both are reachable from the pens (webwalk, risk 0), low-level npcs a Steel (hp 40+) outclasses.
 /// The zone starts at x 3247: the spawns at x 3244-3246 stand inside the fenced hut at the pen's west edge ("I can't reach that!",
 /// Ora/Fen Steel stood at 3244,3242 for 10 min, 2026-11-23); webwalk finds no route to the old camp 3252,3243 or to 3246,3245.
 pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3247, 3232, 3262, 3253), camp: (3249, 3243), loot: 0, cap: 8, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
-    from_spawn: "", from_tower: "", from_fal: "" };
+    from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
 pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 4, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
-    from_spawn: "", from_tower: "", from_fal: "" };
+    from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
 /// Edgeville dungeon hill giants (npc 117 `giant`, level 28, max hit 4, drops big bones): content/maps m48_153 spawns
 /// x 3099-3122, z 9827-9850 (12). Reached through the Edgeville trapdoor (webwalk `pre` transport) and back by the ladder at
 /// 3096,9867. Below 50 base hp the danger layer counts every corridor spawn (exposed ~500 vs the 330 cap, measured
 /// 2026-11-23); the risk budget grows with the food carried (330 x (hp + heal) / hp), so a 40+ hp fighter goes in with 6
 /// lobsters and turns back at 2 (the way out then still fits the budget).
 pub const GIANTS: Pen = Pen { name: "giants", npcs: &[117], zone: (3098, 9826, 3123, 9851), camp: (3112, 9836), loot: 0, cap: 8, bones: BIG_BONES,
-    min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+    min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "giants", under: (3085, 9820, 3160, 9925) };
 pub const BIG_BONES: u16 = 532;
 /// Talismans (content obj.pack): every kind a fighter sees on its own kill tiles is picked up (any pen) and banked. Law and
 /// nature are the rare ones (user 2026-11-25: "put some of our combat bots focused on getting law and nature talismans"):
@@ -105,11 +114,31 @@ pub fn talisman(o: u16) -> Option<&'static str> { TALISMANS.iter().find(|(t, _)|
 /// (combat-model), ~115 kills/h, so a cap of 6 leaves room (the spawns absorb ~9) for ~0.34 talismans/h. They hunt
 /// every player in the Wilderness and hit ~3 hp a kill, hence food like the giants; route from Edgeville bank 79 s, risk 187.
 pub const HOBGOBLINS: Pen = Pen { name: "hobgoblins", npcs: &[122], zone: (3064, 3734, 3116, 3782), camp: (3088, 3758), loot: NATURE_TALISMAN, cap: 6,
-    bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "" };
+    bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 6, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "hobgoblins", under: NO_UNDER };
+/// The fire and water talisman pen (the altar line, altar.rs): bearded dark wizards (npc 172, level 20, max hit 6) at the
+/// Varrock stone circle, content m50_52 spawns x 3223-3232, z 3363-3374 (two bearded among nine young, 174, whose table
+/// has no talisman). dark_wizard.rs2: fire 2/128 and water 2/128 a kill; no other pen's npc drops either (saves
+/// 2026-11-28: 0 fire and 0 water talismans held, 172 earth). A talisman is never used up, so one drop each opens an
+/// altar. Webwalk: Varrock east bank → the circle 48 ticks, risk 0 for a 70-hp Steel. Talismans are taken on any pen and
+/// banked (loot_bank_plan); the pen's own loot is none.
+pub const DARK_WIZARDS: Pen = Pen { name: "wizards", npcs: &[172], zone: (3216, 3356, 3240, 3382), camp: (3224, 3370), loot: 0, cap: 2,
+    bones: BONES, min_hp: 40, min_att: 25, max_att: 0, food: 0, from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
+/// The wizards pen's cap: both spawns camped (2) while the ninth altar wants a fire or water talisman nobody holds (an open order that is
+/// not `ready`), and for the dwell after; else 1 (it still takes the other talismans).
+pub fn wizard_cap() -> usize {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let need = ["fire", "water"].iter().any(|s| crate::fleet::order_bots_for(crate::altar::ORDER_HOUSE, s).is_some() && crate::fleet::order_bots_ready(crate::altar::ORDER_HOUSE, s).is_none());
+    let mut l = LAST.lock();
+    if need { *l = Some(Instant::now()); }
+    wizard_cap_with(need, l.map(|t| t.elapsed()))
+}
+pub fn wizard_cap_with(need: bool, ago: Option<Duration>) -> usize {
+    if need || ago.is_some_and(|a| a < crate::hunts::DWELL) { DARK_WIZARDS.cap } else { 1 }
+}
 /// the bank a food pen's fighter retreats to and fetches its food at: Edgeville (the RC group's site bank) for the
-/// Wilderness pen, Draynor for the giants (unchanged)
+/// Wilderness pens (the hobgoblins, and the Oath hunts: hunts.rs), Draynor for the giants (unchanged)
 pub fn food_bank(pen: &Pen) -> ((i32, i32), (u16, i32, i32)) {
-    if pen.name == HOBGOBLINS.name { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
+    if crate::hunts::wild(pen) { (crate::site::BODY.bank, crate::site::BODY.booth) } else { (DRAYNOR_BANK, DRAYNOR_BOOTH) }
 }
 /// The giants' food is the fleet's own cooked shrimps from the Rimmington cooks' food desk (no bank holds lobsters; user
 /// 2026-11-25: cheap fleet fish for training). Shrimps heal 3 (content consume_normal.dbrow heal_3); a hill giant (strength 22,
@@ -122,9 +151,11 @@ pub const RECRUIT_MAX: u8 = 20;
 /// every site, in fill order: the giants first (only for fighters who can take them), then the pens with a hide desk and
 /// chickens (they keep their half of the old split)
 /// (the talisman pen first: its cap is the user's ask; the giants take the next strong fighters)
-pub const PENS: [&Pen; 6] = [&HOBGOBLINS, &GIANTS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
-/// the Edgeville dungeon around the giants and the way in (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
-pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && (3085..=3160).contains(&x) && (9820..=9925).contains(&z)) }
+/// (the Oath hunts before both, 2026-11-28: hunts.rs; their Prayer gates keep everyone else out, and their caps are 3)
+pub const PENS: [&Pen; 9] = [&crate::hunts::FIRE_GIANTS, &crate::hunts::DRAGONS, &HOBGOBLINS, &GIANTS, &DARK_WIZARDS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
+/// a pen's dungeon (the Edgeville dungeon around the giants, the deep Wilderness dungeon around the fire giants) and the way in
+/// (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
+pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && PENS.iter().any(|p| crate::hunts::under(p, x, z))) }
 
 /// Draynor bank: stand tile and a booth (pack/loc.pack 2213 at 3091,3242-3245)
 pub const DRAYNOR_BANK: (i32, i32) = (3093, 3243);
@@ -151,29 +182,31 @@ static ASSIGN: LazyLock<Mutex<HashMap<String, &'static Pen>>> = LazyLock::new(De
 pub fn refresh(s: &Shared) {
     // a reload's first control poll runs before any frame published levels (duel::publish_levels): dealing now sends every Steel to a
     // recruit pen, and the next refresh moves them again (~10 min of walking, 2026-11-25). Keep the empty deal until levels exist.
-    if s.duel.stats.is_empty() && ASSIGN.lock().unwrap().is_empty() { return; }
+    if s.duel.stats.is_empty() && ASSIGN.lock().is_empty() { return; }
     let mut names: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Duelist && !m.retired).map(|m| m.name.as_str()).collect();
     names.sort();
     // ...and until every online Steel has: the first poll after one Steel published dealt the rest open pens (gated pens fill in
     // name order), and their long trips there outlived the corrected deal 2 s later (Mae, Rex and Ned Steel left the giants
     // pen for the goblins/warriors after each reload, 2026-11-25)
-    if deal_waits(s, &names, !ASSIGN.lock().unwrap().is_empty()) { return; }
-    let mut a = ASSIGN.lock().unwrap();
+    if deal_waits(s, &names, !ASSIGN.lock().is_empty()) { return; }
+    let mut a = ASSIGN.lock();
     // a fighter already at a gated pen keeps it 5 hp / 5 levels below the gate (no flip-flop on a level-up's rounding)
     let old = a.clone();
     let stats = |n: &str| s.duel.stats.get(n).map(|v| (v.0, v.1, v.2, v.3));
     let prayer = |n: &str| s.duel.prayer.get(n).map(|e| crate::duel::base_level(e.0 as u32)).unwrap_or(1);
     let rank = |n: &str| if prayer(n) >= PROTECT_PRAYER { 0 } else if old.get(n).is_some_and(|o| o.name == GIANTS.name) { 1 } else { 2 };
-    *a = assign_ranked(&names, &PENS, &|n, p| {
+    // (a Steel on a quest holds no hunt slot: the hunt's order wants it hunting, and the quest in progress is not cut short)
+    *a = assign_sticky(&names, &PENS, &|n, p| {
+        if crate::hunts::is_hunt(p) && crate::quest::role::active(n) { return false; }
         // no levels published yet (duel::tick is skipped while a trip runs, so a reload leaves every Steel stat-less): never a recruit
         // pen, which sent Steels of attack 47-63 on the long walk to the cows after each deploy (2026-11-25)
         // (one that lost its levels mid-run keeps its pen: dropping it from a gated pen shifts every later name)
         let Some((att, str_, _, hp)) = stats(n) else { return old.get(n).map_or(p.min_hp == 0 && p.max_att == 0, |o| o.name == p.name) };
         let slack = if old.get(n).is_some_and(|o| o.name == p.name) { 5 } else { 0 };
-        hp.saturating_add(slack) >= p.min_hp && att.max(str_).saturating_add(slack) >= p.min_att && recruit_ok(p, att.max(str_).saturating_sub(slack))
-    }, &rank);
+        crate::hunts::fits(p, hp, att.max(str_), prayer(n), slack) && recruit_ok(p, att.max(str_).saturating_sub(slack))
+    }, &rank, &crate::hunts::cap, &|n| old.get(n).filter(|o| o.name == DARK_WIZARDS.name).map(|o| o.name));
     // combat-shift fighters (Fishers on shift) share the pens' caps and claims, dealt after the Steels so the Steels never move
-    let mut shift: Vec<String> = ON.lock().unwrap().keys().cloned().collect();
+    let mut shift: Vec<String> = ON.lock().keys().cloned().collect();
     shift.sort();
     let names: Vec<&str> = shift.iter().map(|n| n.as_str()).collect();
     let lvl = |n: &str| stats(n).map(|v| v.0.max(v.1)).unwrap_or(1);
@@ -219,17 +252,36 @@ pub fn assign_by(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) 
 /// refresh ranks Prayer 43+ Steels 0 (they take no melee damage at the giants), current holders of the pen 1 (hysteresis: only a
 /// 43+ Steel displaces one, a lower Steel never swaps with another), the rest 2. The round-robin over the open pens keeps name order.
 pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8) -> HashMap<String, &'static Pen> {
+    assign_capped(names, pens, ok, rank, &|p| p.cap)
+}
+/// `assign_ranked` with the pens' caps given (the Oath hunts' follow their orders, hunts::cap)
+pub fn assign_capped(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8, cap: &dyn Fn(&Pen) -> usize) -> HashMap<String, &'static Pen> {
+    assign_sticky(names, pens, ok, rank, cap, &|_| None)
+}
+/// `assign_capped` where `keep(name)` names a pen the fighter holds now: it keeps that gated pen (while it still fits and has room)
+/// before any other deal, so no earlier pen or a Prayer-43 rank pulls it off (the wizards pen, 2026-12-01: its holders flipped away).
+pub fn assign_sticky(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &Pen) -> bool, rank: &dyn Fn(&str) -> u8, cap: &dyn Fn(&Pen) -> usize,
+                     keep: &dyn Fn(&str) -> Option<&'static str>) -> HashMap<String, &'static Pen> {
     let mut n = vec![0usize; pens.len()];
     let mut out: HashMap<String, &'static Pen> = HashMap::new();
+    for name in names {
+        let Some(want) = keep(name) else { continue };
+        if let Some(i) = (0..pens.len()).find(|&i| pens[i].name == want && pens[i].min_hp > 0) {
+            if n[i] < cap(pens[i]) && ok(name, pens[i]) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
+        }
+    }
     let mut first: Vec<&&str> = names.iter().filter(|nm| rank(nm) < 2).collect();
     first.sort_by_key(|nm| rank(nm));
-    // ranks 0 and 1 try the giants before any other gated pen (PENS lists the hobgoblins first, which filled with the 43+ Steels)
-    if let Some(g) = pens.iter().position(|p| p.name == GIANTS.name) {
-        for name in first { if n[g] < pens[g].cap && ok(name, pens[g]) { n[g] += 1; out.insert(name.to_string(), pens[g]); } }
+    // ranks 0 and 1 try the giants before any other gated pen (PENS lists the hobgoblins first, which filled with the 43+ Steels);
+    // a Protect from Melee pen (the fire giants, hunts.rs) before the giants, so the giants' 8 don't take every 43+ Steel
+    let flick: Vec<usize> = (0..pens.len()).filter(|&i| pens[i].min_prayer >= PROTECT_PRAYER).chain(pens.iter().position(|p| p.name == GIANTS.name)).collect();
+    for name in first {
+        if out.contains_key(*name) { continue; }
+        if let Some(g) = flick.iter().copied().find(|&g| n[g] < cap(pens[g]) && ok(name, pens[g])) { n[g] += 1; out.insert(name.to_string(), pens[g]); }
     }
     for name in names {
         if out.contains_key(*name) { continue; }
-        if let Some(i) = (0..pens.len()).find(|&i| pens[i].min_hp > 0 && n[i] < pens[i].cap && ok(name, pens[i])) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
+        if let Some(i) = (0..pens.len()).find(|&i| pens[i].min_hp > 0 && n[i] < cap(pens[i]) && ok(name, pens[i])) { n[i] += 1; out.insert(name.to_string(), pens[i]); }
     }
     let open: Vec<usize> = (0..pens.len()).filter(|&i| pens[i].min_hp == 0).collect();
     let mut at = 0;
@@ -239,7 +291,7 @@ pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &P
         let fits: Vec<usize> = open.iter().copied().filter(|&i| ok(name, pens[i])).collect();
         let fits = if fits.is_empty() { open.clone() } else { fits };
         let rot = |k: usize| open[(at + k) % open.len()];
-        let pick = (0..open.len()).map(rot).filter(|i| fits.contains(i)).find(|&i| n[i] < pens[i].cap)
+        let pick = (0..open.len()).map(rot).filter(|i| fits.contains(i)).find(|&i| n[i] < cap(pens[i]))
             .unwrap_or_else(|| (0..open.len()).map(rot).find(|i| fits.contains(i)).unwrap());
         n[pick] += 1; at = open.iter().position(|&i| i == pick).unwrap() + 1;
         out.insert(name.to_string(), pens[pick]);
@@ -247,14 +299,18 @@ pub fn assign_ranked(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &P
     out
 }
 pub fn pen_of(name: &str) -> Option<&'static Pen> {
-    if let Some((p, until)) = MOVED.lock().unwrap().get(name) { if Instant::now() < *until { return Some(p); } }
-    ASSIGN.lock().unwrap().get(name).copied()
+    if let Some((p, until)) = MOVED.lock().get(name) { if Instant::now() < *until { return Some(p); } }
+    ASSIGN.lock().get(name).copied()
 }
 /// fighters re-dealt to another pen after idling with no pickable target (goblins wander in and out of the fenced
 /// hut at x 3244-3246, so a pen's zone alone can't keep a fighter busy, 2026-11-23): name -> (pen, until)
 static MOVED: LazyLock<Mutex<HashMap<String, (&'static Pen, Instant)>>> = LazyLock::new(Default::default);
 static IDLE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 pub const IDLE_REDEAL: Duration = Duration::from_secs(60);
+/// the wizards pen has two spawns and a 60 s respawn (m50_52 npc 172, respawnrate 100): after a kill the fighters wait at the spawns
+/// longer than that, or the pen empties while they are re-dealt (every "no target" there was right after a kill, 2026-12-01)
+pub const WIZARD_IDLE: Duration = Duration::from_secs(240);
+pub fn idle_redeal(p: &Pen) -> Duration { if p.name == DARK_WIZARDS.name { WIZARD_IDLE } else { IDLE_REDEAL } }
 pub const REDEAL_FOR: Duration = Duration::from_secs(15 * 60);
 /// the open pen (not gated) other than `cur` with room and the fewest fighters
 pub fn redeal_pick(cur: &Pen, lvl: u8, load: &dyn Fn(&Pen) -> usize) -> Option<&'static Pen> {
@@ -262,17 +318,17 @@ pub fn redeal_pick(cur: &Pen, lvl: u8, load: &dyn Fn(&Pen) -> usize) -> Option<&
 }
 /// after IDLE_REDEAL with no target, moves the fighter to another pen for REDEAL_FOR
 fn idle_note(name: &str, cur: &Pen, lvl: u8, idle: bool) {
-    let mut t = IDLE.lock().unwrap();
+    let mut t = IDLE.lock();
     if !idle { t.remove(name); return; }
     let since = *t.entry(name.to_string()).or_insert_with(Instant::now);
-    if since.elapsed() < IDLE_REDEAL { return; }
+    if since.elapsed() < idle_redeal(cur) { return; }
     t.remove(name);
     drop(t);
-    let load = |p: &Pen| { let a = ASSIGN.lock().unwrap(); let m = MOVED.lock().unwrap();
+    let load = |p: &Pen| { let a = ASSIGN.lock(); let m = MOVED.lock();
         a.iter().filter(|(n, home)| m.get(*n).filter(|(_, u)| Instant::now() < *u).map(|(q, _)| q.name == p.name).unwrap_or(home.name == p.name)).count() };
     if let Some(p) = redeal_pick(cur, lvl, &load) {
-        eprintln!("[rcarmy] {name}: FARM idle {}s in {}, re-dealt to {} for {} min", IDLE_REDEAL.as_secs(), cur.name, p.name, REDEAL_FOR.as_secs() / 60);
-        MOVED.lock().unwrap().insert(name.to_string(), (p, Instant::now() + REDEAL_FOR));
+        eprintln!("[rcarmy] {name}: FARM idle {}s in {}, re-dealt to {} for {} min", idle_redeal(cur).as_secs(), cur.name, p.name, REDEAL_FOR.as_secs() / 60);
+        MOVED.lock().insert(name.to_string(), (p, Instant::now() + REDEAL_FOR));
     }
 }
 /// the pen this fighter works right now: its assignment, except a food pen whose fighter is short of food with none in
@@ -294,7 +350,7 @@ pub fn stale_trip(name: &str, w: &World, label: &str) -> Option<&'static str> {
 /// ago, so it has finished) did bring food
 fn can_fetch(name: &str, w: &World) -> bool {
     let has = !w.bank_seen || crate::quest::survive::FOOD.iter().any(|(o, _)| w.bank.count(*o) > 0);
-    let failed = FETCHED.lock().unwrap().get(name).is_some_and(|(t, f)| t.elapsed() > Duration::from_secs(20) && t.elapsed() < Duration::from_secs(600) && food_held(w) <= *f);
+    let failed = FETCHED.lock().get(name).is_some_and(|(t, f)| t.elapsed() > Duration::from_secs(20) && t.elapsed() < Duration::from_secs(600) && food_held(w) <= *f);
     has && !failed
 }
 /// food healing carried (hp), by survive::FOOD's heal values
@@ -310,7 +366,7 @@ const COOK_WAIT: Duration = Duration::from_secs(150);
 /// (5 min since 2026-11-25: the starved giants Steels sat 20 min on the goblins between tries)
 const COOK_OFF_NONE: Duration = Duration::from_secs(5 * 60);
 const COOK_OFF_FED: Duration = Duration::from_secs(10 * 60);
-fn cooks_ok(name: &str) -> bool { COOK_OFF.lock().unwrap().get(name).is_none_or(|t| Instant::now() >= *t) }
+fn cooks_ok(name: &str) -> bool { COOK_OFF.lock().get(name).is_none_or(|t| Instant::now() >= *t) }
 /// Every think of a Steel that is hungry for a food pen and stands at the cooks' food desk: ask the owner cook for shrimps
 /// (swarm::desk, the same desk the gatherers use). Served or not in COOK_WAIT, it goes on (cooks_ok / COOK_OFF).
 pub fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) {
@@ -319,34 +375,34 @@ pub fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, 
     let at = w.region() == Region::Surface && w.dist(spec.at.0, spec.at.1) <= spec.radius;
     let trading = in_trade(w);
     let held = food_held(w);
-    let since = COOK_AT.lock().unwrap().get(name).copied();
+    let since = COOK_AT.lock().get(name).copied();
     if !(at && (trading || cook_hungry(pen, w))) {
         // done (or never here): a service that brought food ends the stay with the fed pause
         if let Some((_, h0)) = since {
             if trading { return }
-            COOK_AT.lock().unwrap().remove(name);
+            COOK_AT.lock().remove(name);
             crate::desk::leave(sh, &spec, name);
-            if held > h0 { COOK_OFF.lock().unwrap().insert(name.to_string(), Instant::now() + COOK_OFF_FED); sh.lock().unwrap().event(format!("{name}: FARM food from the cooks: {h0} -> {held}")); }
+            if held > h0 { COOK_OFF.lock().insert(name.to_string(), Instant::now() + COOK_OFF_FED); sh.lock().event(format!("{name}: FARM food from the cooks: {h0} -> {held}")); }
         }
         return;
     }
-    let (t0, h0) = *COOK_AT.lock().unwrap().entry(name.to_string()).or_insert_with(|| (Instant::now(), held));
+    let (t0, h0) = *COOK_AT.lock().entry(name.to_string()).or_insert_with(|| (Instant::now(), held));
     if !trading && held > h0 {
         // some food landed: enough or not, go (a short stock re-asks after the pause)
-        COOK_AT.lock().unwrap().remove(name);
+        COOK_AT.lock().remove(name);
         crate::desk::leave(sh, &spec, name);
-        COOK_OFF.lock().unwrap().insert(name.to_string(), Instant::now() + COOK_OFF_FED);
-        sh.lock().unwrap().event(format!("{name}: FARM food from the cooks: {h0} -> {held}"));
+        COOK_OFF.lock().insert(name.to_string(), Instant::now() + COOK_OFF_FED);
+        sh.lock().event(format!("{name}: FARM food from the cooks: {h0} -> {held}"));
         return;
     }
     if !trading && t0.elapsed() > COOK_WAIT {
-        COOK_AT.lock().unwrap().remove(name);
+        COOK_AT.lock().remove(name);
         crate::desk::leave(sh, &spec, name);
-        COOK_OFF.lock().unwrap().insert(name.to_string(), Instant::now() + COOK_OFF_NONE);
-        sh.lock().unwrap().event(format!("{name}: FARM no food from the cooks in {} s: goblins for {} min", COOK_WAIT.as_secs(), COOK_OFF_NONE.as_secs() / 60));
+        COOK_OFF.lock().insert(name.to_string(), Instant::now() + COOK_OFF_NONE);
+        sh.lock().event(format!("{name}: FARM no food from the cooks in {} s: goblins for {} min", COOK_WAIT.as_secs(), COOK_OFF_NONE.as_secs() / 60));
         return;
     }
-    let owner = crate::fleet::cook_food_owner(&sh.lock().unwrap());
+    let owner = crate::fleet::cook_food_owner(&sh.lock());
     if let Some(o) = owner { if trading || !exec_busy { crate::desk::partner_tick(name, &o, &spec, &vec![], w, out, sh, ctl); } }
 }
 /// fighter → (when it last went to the bank for food, the food it held then)
@@ -356,7 +412,7 @@ fn bar_secs(k: i32) -> u64 { match k { -1 => 10, -2 => 600, _ => 120 } }
 /// a re-plan within 20 s of the trip start keeps the first stamp, or a bank that gives nothing re-arms the check forever
 /// (Fen/Ada Steel livelocked at the Draynor booth, 2026-11-23)
 fn note_fetch(name: &str, held: u32) {
-    let mut m = FETCHED.lock().unwrap();
+    let mut m = FETCHED.lock();
     if m.get(name).is_some_and(|(t, _)| t.elapsed() <= Duration::from_secs(20)) { return; }
     m.insert(name.to_string(), (Instant::now(), held));
 }
@@ -379,7 +435,7 @@ static LOOT_TRY: LazyLock<Mutex<HashMap<(String, u16), ((i32, i32), Instant, u32
 /// have tried `tile` for 10 s without the held count of `obj` changing (8 tiles of walking is ~5 s); the caller bars it.
 /// 2026-11-17: all 10 cow fighters stood still clicking hide tiles for 10+ min.
 fn stale_pile(name: &str, obj: u16, tile: (i32, i32), held: u32) -> bool {
-    let mut tries = LOOT_TRY.lock().unwrap();
+    let mut tries = LOOT_TRY.lock();
     let key = (name.to_string(), obj);
     let e = tries.entry(key.clone()).or_insert((tile, Instant::now(), held));
     if e.0 != tile || held != e.2 { *e = (tile, Instant::now(), held); }
@@ -414,7 +470,7 @@ pub struct FarmStats { pub kills: HashMap<&'static str, u64>, pub kill_times: Ve
     pub tal_dropped: HashMap<&'static str, u64>, pub tal_picked: HashMap<&'static str, u64>, pub tal_banked: HashMap<&'static str, u64>, pub tal_lost: HashMap<&'static str, u64> }
 pub static STATS: LazyLock<Mutex<FarmStats>> = LazyLock::new(Default::default);
 pub fn json(s: &Shared) -> serde_json::Value {
-    let mut st = STATS.lock().unwrap();
+    let mut st = STATS.lock();
     st.kill_times.retain(|(t, _)| t.elapsed() < Duration::from_secs(3600));
     for v in st.by_fighter.values_mut() { v.retain(|t| t.elapsed() < Duration::from_secs(3600)); }
     let per = |p: &str, secs: u64| st.kill_times.iter().filter(|(t, n)| *n == p && t.elapsed().as_secs() < secs).count();
@@ -473,7 +529,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         let att = crate::exec::attacker_of(&w.npcs.list, me, w.pid).filter(|n| pen.npcs.contains(&n.ntype)).map(|n| n.nid);
         c.g_op_seq = w.msg_seq;
         if let Some(nid) = att.filter(|n| Some(*n) != c.g_target) {
-            let mut claims = CLAIMS.lock().unwrap();
+            let mut claims = CLAIMS.lock();
             if let Some(t) = c.g_target { claims.remove(&t); }
             claims.insert(nid, (name.to_string(), Instant::now()));
             eprintln!("[rcarmy] {name}: FIGHT retarget {:?} -> attacker #{nid} (already under attack)", c.g_target);
@@ -483,7 +539,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     // our current target first (before looting: a cow's hide pickup outlasted the kill check, so no cow kill was counted)
     let visible = |nid: u16| w.npcs.list.iter().any(|n| n.nid == nid && pen.npcs.contains(&n.ntype));
     {
-        let mut claims = CLAIMS.lock().unwrap();
+        let mut claims = CLAIMS.lock();
         claims.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(5));
         if let Some(t) = c.g_target {
             let gone = !visible(t);
@@ -493,8 +549,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
             } else if gone {
                 if c.last_op.is_some_and(|o| o.elapsed() < Duration::from_secs(30)) && c.xp_seen.1.is_some_and(|x| x.elapsed() < Duration::from_secs(8)) {
-                    let mut st = STATS.lock().unwrap(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name)); c.g_kill_n += 1;
+                    let mut st = STATS.lock(); *st.kills.entry(pen.name).or_default() += 1; st.kill_times.push((Instant::now(), pen.name)); c.g_kill_n += 1;
                     st.by_fighter.entry(name.to_string()).or_default().push(Instant::now());
+                    if pen.name == DARK_WIZARDS.name { eprintln!("[rcarmy] {name}: WIZARD kill {} (npc {}, at {:?}; pen kills so far {})", c.g_kill_n, TARGET_TYPE.lock().get(name).copied().unwrap_or(0), c.g_target_at, st.kills.get(pen.name).copied().unwrap_or(0)); }
                     if let Some(at) = c.g_target_at { c.g_kills.push((at, Instant::now())); note_kill(name, at); } // its bones land here
                 }
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
@@ -515,7 +572,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     let bury = buries(w);
     if !shift && c.g_target.is_none() {
         let bad = c.g_bad_tiles.clone();
-        let want = |o: u16| is_loot(o, pen) && !(bury && is_bones(o)) && room(o);
+        let want = |o: u16| is_loot(o, pen) && !(is_bones(o) && buries_obj(w, o)) && room(o);
         let loot = w.objs.iter().filter(|((x, z), _)| w.dist(*x, *z) <= 8 && pen.contains(*x, *z) && !bad.iter().any(|(b, _)| *b == (*x, *z)))
             .filter_map(|(t, v)| v.iter().find(|(o, _)| want(*o)).map(|(o, _)| (*t, *o))).min_by_key(|((x, z), o)| (talisman(*o).is_none(), w.dist(*x, *z)));
         if let Some(((x, z), obj)) = loot {
@@ -528,11 +585,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     // our own kills' bones are taken before the next target (bone_step: the kill tile, the stale-pile skip). Never a quest's.
     if bury && c.g_target.is_none() {
         let qk = crate::quest::role::keeps(name);
-        if let Some((o, slot)) = [BONES, BIG_BONES].iter().filter(|o| !qk.contains(o)).find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
+        if let Some((o, slot)) = [BONES, BIG_BONES].iter().filter(|o| !qk.contains(o) && buries_obj(w, **o)).find_map(|o| w.inv.first_slot(*o).map(|s| (*o, s))) {
             if throttle(&c.g_bury, 1200) && c.flick.may_delay(w.frames, crate::duel::prayer_mask(w)) { out.op_held1(o, slot); c.g_bury = Some(Instant::now()); c.g_busy_frame = Some(w.frames); }
             return true;
         }
-        if let Some(BoneStep::Take(x, z)) = bone_step(w, pen, c, true) {
+        if let Some(BoneStep::Take(x, z)) = bone_step(w, pen, c, true).filter(|_| buries_obj(w, pen.bones)) {
             if stale_pile(name, pen.bones, (x, z), held_bones) { c.g_bad_tiles.push(((x, z), Instant::now())); return true; }
             if throttle(&c.g_loot, 1200) {
                 out.take_obj_walk(x, z, pen.bones, true); c.g_loot = Some(Instant::now()); c.g_bone_take = c.g_loot; c.g_loot_tile = Some((x, z)); c.g_op_seq = w.msg_seq;
@@ -541,19 +598,19 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         }
     }
 
-    let mut claims = CLAIMS.lock().unwrap();
+    let mut claims = CLAIMS.lock();
     if c.g_target.is_none() {
         let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == nid as i32);
         let pick = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z) && !barred(n.nid)
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
             .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z), n.ntype));
         match pick {
-            Some((nid, at, ntype)) => { TARGET_TYPE.lock().unwrap().insert(name.to_string(), ntype); idle_note(name, pen, w.base_level(0).max(w.base_level(2)), false); claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
+            Some((nid, at, ntype)) => { TARGET_TYPE.lock().insert(name.to_string(), ntype); idle_note(name, pen, w.base_level(0).max(w.base_level(2)), false); claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
             None => {
                 idle_note(name, pen, w.base_level(0).max(w.base_level(2)), true);
                 // instrument (Ora/Tam Steel stood in the chicken pen 30+ min, 2026-11-23): why no target, once per 2 min
                 { static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-                  let mut t = NOTE.lock().unwrap();
+                  let mut t = NOTE.lock();
                   if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(120)) {
                     t.insert(name.to_string(), Instant::now());
                     let seen = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype)).count();
@@ -584,17 +641,17 @@ static KILLED: LazyLock<Mutex<HashMap<String, Vec<((i32, i32), u16, Instant)>>>>
 /// talisman piles already logged: (x, z, obj) → first seen (a drop lasts 200 ticks)
 static TAL_LOGGED: LazyLock<Mutex<HashMap<(i32, i32, u16), Instant>>> = LazyLock::new(Default::default);
 fn note_kill(name: &str, at: (i32, i32)) {
-    let ntype = TARGET_TYPE.lock().unwrap().get(name).copied().unwrap_or(0);
-    let mut k = KILLED.lock().unwrap();
+    let ntype = TARGET_TYPE.lock().get(name).copied().unwrap_or(0);
+    let mut k = KILLED.lock();
     let v = k.entry(name.to_string()).or_default();
     v.retain(|(_, _, t)| t.elapsed() < BONES_FOR);
     v.push((at, ntype, Instant::now()));
 }
 /// A talisman on (or a tile from) one of our own recent kill tiles: log it once, count it dropped.
 fn talisman_seen(name: &str, w: &World, pen: &Pen) {
-    let kills = KILLED.lock().unwrap().get(name).cloned().unwrap_or_default();
+    let kills = KILLED.lock().get(name).cloned().unwrap_or_default();
     if kills.is_empty() { return; }
-    let mut logged = TAL_LOGGED.lock().unwrap();
+    let mut logged = TAL_LOGGED.lock();
     logged.retain(|_, t| t.elapsed() < Duration::from_secs(300));
     for ((x, z), v) in w.objs.iter() {
         for (o, _) in v {
@@ -602,7 +659,7 @@ fn talisman_seen(name: &str, w: &World, pen: &Pen) {
             let Some((_, ntype, _)) = kills.iter().find(|(k, _, t)| t.elapsed() < BONES_FOR && (k.0 - x).abs().max((k.1 - z).abs()) <= 1) else { continue };
             if logged.contains_key(&(*x, *z, *o)) { continue; }
             logged.insert((*x, *z, *o), Instant::now());
-            let mut st = STATS.lock().unwrap();
+            let mut st = STATS.lock();
             *st.tal_dropped.entry(kind).or_default() += 1;
             eprintln!("[rcarmy] {name}: TALISMAN {kind} dropped by npc {ntype} at {x},{z} ({} pen; dropped so far {:?})", pen.name, st.tal_dropped);
         }
@@ -612,20 +669,20 @@ fn talisman_seen(name: &str, w: &World, pen: &Pen) {
 static TAL_HELD: LazyLock<Mutex<HashMap<String, Vec<(u16, u32)>>>> = LazyLock::new(Default::default);
 fn note_talismans(name: &str, w: &World) {
     let now: Vec<(u16, u32)> = TALISMANS.iter().map(|(t, _)| (*t, w.inv.count(*t))).collect();
-    let prev = TAL_HELD.lock().unwrap().insert(name.to_string(), now.clone());
+    let prev = TAL_HELD.lock().insert(name.to_string(), now.clone());
     let Some(prev) = prev else { return };
     let at_bank = crate::fleet::BANKS.iter().any(|b| w.dist(b.1, b.2) <= 8);
     for ((o, n), (_, p)) in now.iter().zip(prev.iter()) {
         if n == p { continue; }
         let kind = talisman(*o).unwrap_or("?");
-        let mut st = STATS.lock().unwrap();
+        let mut st = STATS.lock();
         let (what, m) = if n > p { ("picked up", &mut st.tal_picked) } else if at_bank { ("banked", &mut st.tal_banked) } else { ("lost", &mut st.tal_lost) };
         *m.entry(kind).or_default() += n.abs_diff(*p) as u64;
         eprintln!("[rcarmy] {name}: TALISMAN {what} {} {kind} at {:?} (picked {:?}, banked {:?}, lost {:?})", n.abs_diff(*p), w.pos(), st.tal_picked, st.tal_banked, st.tal_lost);
     }
 }
 /// free this fighter's claims (left the pen, died, mode switched)
-pub fn release(name: &str) { CLAIMS.lock().unwrap().retain(|_, (who, _)| who != name); }
+pub fn release(name: &str) { CLAIMS.lock().retain(|_, (who, _)| who != name); }
 
 /// A cow fighter hands its hides to the runner: enough to be worth a trade, or a trade already under way.
 /// (`s` is the caller's Shared guard: nothing here locks it again)
@@ -681,7 +738,7 @@ pub fn giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>,
         return;
     }
     // (bind first: partner_tick locks Shared)
-    let owner = hide_owner(&sh.lock().unwrap());
+    let owner = hide_owner(&sh.lock());
     let Some(owner) = owner else { return };
     crate::desk::partner_tick(name, &owner, &HIDE_DESK, &vec![(COW_HIDE, 0)], w, out, sh, &mut hc.desk);
     // in line: stand at the desk, so the turn starts next to the runner (a fighter at the far end of the field walks
@@ -706,7 +763,7 @@ fn altar_plan(name: &str, w: &World, pen: &Pen) -> Option<Vec<Action>> {
     if base < 4 || pts as u32 * 2 >= base as u32 || !(w.region() == Region::Surface || in_dungeon(w)) { return None; }
     static TRIED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
     let &(x, z) = ALTARS.iter().min_by_key(|a| w.dist(a.0, a.1))?;
-    let mut t = TRIED.lock().unwrap();
+    let mut t = TRIED.lock();
     if w.dist(x, z) > 3 {
         if t.get(name).is_some_and(|i| i.elapsed() < Duration::from_secs(600)) { return None; }
         return Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, x, z, 2))]);
@@ -727,7 +784,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     // a courier waiting at the meet with our ware: walk there (supply::courier_waiting)
     if let Some(spot) = crate::supply::courier_waiting(name, w) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, spot.0, spot.1, 2))]; }
     // a load for the pen's loot runner: to its meet spot (loot_giver_tick asks and trades there), then back to the camp
-    if let Some(spot) = loot_due(name, w).and(crate::courier::loot::spot_of(pen.name)) {
+    if let Some(spot) = loot_due(name, w).and(crate::courier::loot::spot_of(pen.runner)) {
         if w.dist(spot.0, spot.1) > 3 || w.pos().is_some_and(|p| p.2 != 0) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, spot.0, spot.1, 2))]; }
         return vec![];
     }
@@ -773,7 +830,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         // 17 min: the trip counts as arrived, tick says not here, 2026-11-23): step onto the camp itself
         if pen.near(w, 4) {
             static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
-            let mut t = NOTE.lock().unwrap();
+            let mut t = NOTE.lock();
             if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(120)) { t.insert(name.to_string(), Instant::now()); eprintln!("[rcarmy] {name}: FARM at {:?} is outside {} zone: walking to camp {:?}", w.pos(), pen.name, pen.camp); }
             return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; // (radius 2: goblins crowd the camp tile, a walk to radius 1 timed out 3 tiles short, Ula/Sol/Wyn 2026-11-26; 3249-2 stays in the zone)
         }
@@ -810,7 +867,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
 /// are loot. Gear is kept except the leather armour pieces cows drop (chaps and the like: loot, not what the supply desk equips).
 fn keeps_loot(o: u16, pen: &Pen, w: &World) -> bool {
     FOOD.contains(&o) || crate::quest::survive::FOOD.iter().any(|(f, _)| *f == o) || o == crate::ids::COINS || (o == COW_HIDE && pen.name == COWS.name)
-        || o == crate::duel::WOODEN_SHIELD || (is_bones(o) && buries(w)) || keeps_gear(o, w)
+        || o == crate::duel::WOODEN_SHIELD || (is_bones(o) && buries_obj(w, o)) || keeps_gear(o, w)
 }
 
 // ---------------------------------------------------------------- loot and Prayer (user, 2026-11-25)
@@ -820,6 +877,10 @@ fn keeps_loot(o: u16, pen: &Pen, w: &World) -> bool {
 /// for the runner (the bank keeps them for later)
 pub const PROTECT_PRAYER: u8 = 43;
 pub fn buries(w: &World) -> bool { w.base_level(crate::duel::PRAYER) < PROTECT_PRAYER }
+/// This bone is buried (`buries`), unless it is big bones while the house reserves them for the Architect (the Iron Oath's toll,
+/// toll.rs `reserve`, audit F4): then every Steel banks them through its pen's loot runner, whatever its Prayer.
+pub fn buries_obj(w: &World, o: u16) -> bool { buries_with(buries(w), o, crate::toll::reserve(BIG_BONES)) }
+pub fn buries_with(prayer_buries: bool, o: u16, big_bones_reserved: u32) -> bool { prayer_buries && !crate::hunts::keystone_drop(o) && !(o == BIG_BONES && big_bones_reserved > 0) }
 pub fn is_bones(o: u16) -> bool { o == BONES || o == BIG_BONES }
 /// unidentified herbs (content obj.pack: randomherb's table and the rest)
 const HERBS: [u16; 14] = [199, 201, 203, 205, 207, 209, 211, 213, 215, 217, 219, 2485, 3049, 3051];
@@ -840,7 +901,7 @@ fn high_gear(o: u16) -> bool { crate::gear::get(o).is_some_and(|g| g.key.starts_
 /// (iron and steel weapons and armour, beer, goblin mail) stays there. Bones: always (buried, or loot at PROTECT_PRAYER).
 pub fn is_loot(o: u16, pen: &Pen) -> bool {
     (pen.loot != 0 && o == pen.loot) || talisman(o).is_some() || is_bones(o) || o == crate::ids::COINS || rune(o) || arrow(o) || o == RUNE_JAVELIN
-        || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o)
+        || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o) || crate::hunts::hunt_loot(o) || crate::hunts::keystone_drop(o)
 }
 /// What a Steel hands its pen's loot runner (courier.rs loot): every kind in the pack it doesn't keep (keeps_loot; a quest's
 /// own items stay). Coins stay with the Steel: one slot, and they fund its own rune gear (supply.rs guild_plan: Ada Steel
@@ -866,7 +927,7 @@ pub fn load_slots(w: &World, load: &[(u16, u32)]) -> u32 {
 pub const WTS_AT: usize = 6;
 pub const LOAD_MIN: u32 = 4;
 /// the pens with a loot runner, and where it meets their Steels (courier.rs loot): both near Edgeville, the nearest bank
-pub fn has_runner(pen: &Pen) -> bool { pen.name == GIANTS.name || pen.name == HOBGOBLINS.name }
+pub fn has_runner(pen: &Pen) -> bool { !pen.runner.is_empty() }
 /// a Steel's give: since, its load and slots at the ask, the last think a trade window was up
 struct Giving { since: Instant, load: Vec<(u16, u32)>, slots: u32, window: Option<Instant>, runner: String }
 static GIVING: LazyLock<Mutex<HashMap<String, Giving>>> = LazyLock::new(Default::default);
@@ -884,7 +945,7 @@ pub fn loot_due(name: &str, w: &World) -> Option<Vec<(u16, u32)>> {
     let pen = pen_for(name, w)?;
     if !has_runner(pen) || on_shift(name) || crate::quest::role::current(name).is_some() { return None; }
     let load = runner_load(name, w, pen);
-    let mut g = GIVING.lock().unwrap();
+    let mut g = GIVING.lock();
     if let Some(cur) = g.get_mut(name) {
         if crate::army::in_trade(w) { cur.window = Some(Instant::now()); return Some(cur.load.clone()); }
         // (the frame between the trade screens, and the inventory update after the confirm: still giving)
@@ -900,7 +961,7 @@ pub fn loot_due(name: &str, w: &World) -> Option<Vec<(u16, u32)>> {
             let cur = g.remove(name).unwrap();
             drop(g);
             crate::chatmarket::clear(name); crate::courier::loot::forget(name);
-            GIVE_OFF.lock().unwrap().insert(name.to_string(), Instant::now() + GIVE_OFF_FOR);
+            GIVE_OFF.lock().insert(name.to_string(), Instant::now() + GIVE_OFF_FOR);
             eprintln!("[rcarmy] {name}: LOOT no trade with {} in {} s: the bank rule for {} min", cur.runner, GIVE_WAIT.as_secs(), GIVE_OFF_FOR.as_secs() / 60);
             return None;
         }
@@ -908,12 +969,14 @@ pub fn loot_due(name: &str, w: &World) -> Option<Vec<(u16, u32)>> {
         return Some(load);
     }
     drop(g);
-    if GIVE_OFF.lock().unwrap().get(name).is_some_and(|t| Instant::now() < *t) || load.is_empty() { return None; }
+    if GIVE_OFF.lock().get(name).is_some_and(|t| Instant::now() < *t) || load.is_empty() { return None; }
     let slots = load_slots(w, &load);
-    if !wants_runner(crate::courier::loot::open_to(name, pen.name), pen.here(w), w.free_slots(), slots) { return None; }
-    let runner = crate::courier::loot::runner_of(pen.name).unwrap_or_default();
-    eprintln!("[rcarmy] {name}: LOOT due: {slots} slots of loot ({} free) for {runner} at {:?}: {:?}", w.free_slots(), crate::courier::loot::spot_of(pen.name), load);
-    GIVING.lock().unwrap().insert(name.to_string(), Giving { since: Instant::now(), load: load.clone(), slots, window: None, runner });
+    let open = crate::courier::loot::open_to(name, pen.runner);
+    // (a full keystone in the pack goes at once: a Wilderness death would drop it, hunts.rs)
+    if !wants_runner(open, pen.here(w), w.free_slots(), slots) && !(open && pen.here(w) && crate::hunts::keystone_due(&load, &|o| w.inv.count(o))) { return None; }
+    let runner = crate::courier::loot::runner_of(pen.runner).unwrap_or_default();
+    eprintln!("[rcarmy] {name}: LOOT due: {slots} slots of loot ({} free) for {runner} at {:?}: {:?}", w.free_slots(), crate::courier::loot::spot_of(pen.runner), load);
+    GIVING.lock().insert(name.to_string(), Giving { since: Instant::now(), load: load.clone(), slots, window: None, runner });
     Some(load)
 }
 /// The Steel's side of the loot desk (rcarmy, a Duelist's think): at the meet spot, `wts loot <slots>` to the runner, and on
@@ -921,7 +984,7 @@ pub fn loot_due(name: &str, w: &World) -> Option<Vec<(u16, u32)>> {
 pub fn loot_giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl, exec_busy: bool) -> bool {
     let Some(load) = loot_due(name, w) else { return false };
     let Some(pen) = pen_for(name, w) else { return true };
-    let (Some(runner), Some(spec)) = (crate::courier::loot::runner_of(pen.name), crate::courier::loot::desk(pen.name)) else { return true };
+    let (Some(runner), Some(spec)) = (crate::courier::loot::runner_of(pen.runner), crate::courier::loot::desk(pen.runner)) else { return true };
     let trading = in_trade(w);
     if !trading && (w.pos().is_some_and(|p| p.2 != 0) || w.dist(spec.at.0, spec.at.1) > crate::chatmarket::EARSHOT) { return true; }
     crate::courier::loot::offer(name, &load);
@@ -937,6 +1000,7 @@ pub fn loot_giver_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shar
 /// Steels carried 1-7 unworn iron/steel/mithril pieces and priest gowns while wearing mithril (2026-11-25). The rest is banked.
 fn keeps_gear(o: u16, w: &World) -> bool {
     let Some(g) = crate::gear::get(o) else { return false };
+    if crate::hunts::keystone_drop(o) { return false; } // a keystone (the rune scimitar) goes to the runner, never on the Steel
     if crate::quest::train::PRODUCTS.contains(&o) { return false; }
     if g.tool.is_some() || !crate::gear::COMBAT_SLOTS.contains(&g.slot.as_str()) { return true; }
     let worn = crate::gear::worn_index(&g.slot).and_then(|i| w.worn.slots.get(i).copied().flatten()).and_then(|(x, _)| crate::gear::get(x))
@@ -950,7 +1014,7 @@ const FEATHER_BANK_AT: u32 = 500;
 /// A law or nature talisman is banked at once (rare: ~1 per 3 bot-hours, and lost on a Wilderness death).
 /// A pen whose loot runner is open to this Steel hands it the load instead (loot_due): only the law and nature talismans.
 fn bankable_loot(name: &str, w: &World, pen: &Pen) -> Vec<u16> {
-    let runner = has_runner(pen) && crate::courier::loot::open_to(name, pen.name);
+    let runner = has_runner(pen) && crate::courier::loot::open_to(name, pen.runner);
     let mut junk: Vec<u16> = if w.free_slots() > 2 || runner { if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] } }
         else { w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen, w)).collect() };
     junk.extend([LAW_TALISMAN, NATURE_TALISMAN].into_iter().filter(|t| w.has(*t)));
@@ -978,7 +1042,7 @@ fn gear_fetch_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     static LAST: LazyLock<Mutex<HashMap<(String, u16), Instant>>> = LazyLock::new(Default::default);
     let held_at_bank = matches!(crate::fleet::nearest_bank(rt, w)?, Ok(_));
     {
-        let mut t = LAST.lock().unwrap();
+        let mut t = LAST.lock();
         let key = (name.to_string(), obj);
         // the trip's own re-plans (walking there) keep the first stamp; only a finished visit (at the bank) arms the wait
         if t.get(&key).is_some_and(|i| i.elapsed() < Duration::from_secs(600)) { return None; }
@@ -1030,16 +1094,16 @@ pub fn runner_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<M
     // banked: the hides we carried vanished at the Draynor bank
     {
         let hides = w.inv.count(COW_HIDE);
-        let mut seen = HIDES_SEEN.lock().unwrap();
+        let mut seen = HIDES_SEEN.lock();
         let prev = seen.insert(name.to_string(), hides).unwrap_or(hides);
         drop(seen); // lock order: never Shared with a module static held (bots/tools/lock-order.py)
         if hides == 0 && prev > 0 && w.dist(DRAYNOR_BANK.0, DRAYNOR_BANK.1) <= 6 {
-            { let mut st = STATS.lock().unwrap(); st.hides_banked += prev as u64; st.trips += 1; }
-            sh.lock().unwrap().event(format!("{name}: FARM banked {prev} cow hides at Draynor")); // in the log: survives reloads
+            { let mut st = STATS.lock(); st.hides_banked += prev as u64; st.trips += 1; }
+            sh.lock().event(format!("{name}: FARM banked {prev} cow hides at Draynor")); // in the log: survives reloads
         }
     }
     // (bind first: owner_tick locks Shared)
-    let owner = resolve_owner(&mut sh.lock().unwrap());
+    let owner = resolve_owner(&mut sh.lock());
     if owner.as_deref() == Some(name) && !exec.busy() { crate::desk::owner_tick(name, &[&HIDE_DESK], w, out, sh, ctl, &hide_load); }
 }
 
@@ -1049,9 +1113,13 @@ pub fn runner_tick(name: &str, w: &World, out: &mut Out, exec: &Exec, sh: &Arc<M
 // back to work. It keeps its job (Job::Fisher): fleet::think calls `shift_note` / `shift_tick`, fleet::plan `shift_plan`.
 // The schedule is stateless (epoch arithmetic, survives reloads): pilot i of n starts at i x DAY/n into each UTC day, so
 // SHIFT_SECS / (DAY/n) are on shift at once (40 pilots: 3-4). Food: anchovies (then shrimps) from the bot's own bank (last
-// shift's leftovers) or the cooks' food desk; eat below half hp (farm::tick). Kit: the pieces in its own bank that beat what it
-// wears (supply::bank_fetch), withdrawn at the shift's bank and banked again after (gatherers work without armour, decision
-// 2026-11-25). Stock from the Quartermaster's bank is a later slice: the pilot trains unarmoured without it.
+// shift's leftovers) or the cooks' food desk; eat below half hp (farm::tick). Kit (user, 2026-11-28: "they should kit with combat
+// gear"): the house stock's best piece per combat slot for its Attack and Defence (steel at 5, mithril at 20, adamant at 30), on the
+// Steels' book (supply.rs `Orderer::Pilot`, `kit_tick` below): at most supply::KIT_ORDERERS pilots order at once, the soonest windows
+// first; a Smith hands it on from its bank (or smiths it, never past the toll reserve), the armour courier carries it to the pilot's
+// pen during its shift, and the pilot wears it there. After the shift the kit is banked with the rest (gatherers work without armour,
+// decision 2026-11-25), and the next shift's bank visit takes it out again with the food (supply::bank_kit, one bank visit). A
+// higher tier is a new order; the piece it replaces is banked after that shift.
 
 /// the jobs that take combat shifts (the pilot: Fishers; then the Diggers, backlog item 2, 2026-11-26). The RC group's jobs
 /// (Miner, BankFerry, Crafter...) are never here: Runelord is supply-bound on its ferries
@@ -1077,8 +1145,6 @@ const SHIFT_FOOD_MIN: u32 = 3;
 pub const ANCHOVIES: u16 = 319;
 const RAW_SHRIMPS: u16 = 317;
 const RAW_ANCHOVIES: u16 = 321;
-/// kit withdrawals per shift (one piece per bank op; bank_fetch can't loop past this)
-const KIT_PIECES: u32 = 6;
 /// how long a bot waits at the cooks' food desk before it goes on without (the desk's own FOOD_WAIT is 150 s)
 /// bot -> (bank looked stocked, desk timer set, a pantry) when its walk to the pen was refused for no food (the postponed line says it)
 static POSTPONE_WHY: LazyLock<Mutex<HashMap<String, (bool, bool, bool)>>> = LazyLock::new(Default::default);
@@ -1087,7 +1153,9 @@ const DESK_TRY: Duration = Duration::from_secs(200);
 /// per job, its pilots in window order
 static PILOTS: LazyLock<Mutex<Vec<(Job, Vec<String>)>>> = LazyLock::new(Default::default);
 /// (`food`: the food held at the last think, for the DIED line: a death on shift with food 0 is a bug)
-struct OnShift { start: u64, xp0: u64, lv0: [u8; 4], since: Instant, desk_at: Option<Instant>, banked: bool, kit: u32, refill_at: Option<Instant>, deaths: u32, food: u32, unnoted: bool }
+/// (`kit`: pieces withdrawn at the shift's bank; `guardian`: a skill guardian came for it this shift, logged once; `retaliated`: it hit
+/// the guardian, auto-retaliate, logged once)
+struct OnShift { start: u64, xp0: u64, lv0: [u8; 4], since: Instant, desk_at: Option<Instant>, banked: bool, kit: u32, refill_at: Option<Instant>, deaths: u32, food: u32, unnoted: bool, guardian: bool, retaliated: bool, worn: u32 }
 /// this many deaths in one shift end it, and the bot goes back to fishing (user, 2026-11-25: covers no food in the bank or at the
 /// desk); the window it was ended in is not restarted
 pub const SHIFT_DEATHS: u32 = 2;
@@ -1098,7 +1166,7 @@ static POSTPONED: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> = LazyLock::
 const POSTPONE: Duration = Duration::from_secs(300);
 /// bots whose shift just ended or was postponed: fleet::think drops their running action (a Travel to the pen outlives the shift)
 static ENDED: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
-pub fn take_ended(name: &str) -> bool { ENDED.lock().unwrap().remove(name) }
+pub fn take_ended(name: &str) -> bool { ENDED.lock().remove(name) }
 static ON: LazyLock<Mutex<HashMap<String, OnShift>>> = LazyLock::new(Default::default);
 /// the fighting state of each shift fighter (the fleet Sess has none: duel::tick's timers live here)
 static CTL: LazyLock<Mutex<HashMap<String, DuelCtl>>> = LazyLock::new(Default::default);
@@ -1131,27 +1199,27 @@ pub fn pilots_of(fishers: &[&str], n: usize) -> Vec<String> { let mut v: Vec<&st
 /// (every Digger is listed, the Ardougne hub's too, so a hub Digger dealt east keeps everyone's slot: shift_note skips a hub
 /// site's Digger instead, the recruit pens are two boats away)
 pub fn shift_refresh(s: &Shared) {
-    let want = SHIFT_PILOTS.lock().unwrap().clone();
+    let want = SHIFT_PILOTS.lock().clone();
     let lists: Vec<(Job, Vec<String>)> = want.iter().map(|(job, n)| {
         let of: Vec<&str> = s.roster.iter().filter(|m| m.job == *job && !m.retired).map(|m| m.name.as_str()).collect();
         (*job, pilots_of(&of, *n))
     }).collect();
-    *PILOTS.lock().unwrap() = lists;
+    *PILOTS.lock() = lists;
 }
 fn pilot_window(name: &str, now: u64) -> Option<u64> {
     is_pilot(name).then(|| window_at(offset_of(name), now)).flatten()
 }
 /// the job's pilots and its cap, for the bot `name`
-fn pilot_job(name: &str) -> Option<(Job, Vec<String>)> { PILOTS.lock().unwrap().iter().find(|(_, l)| l.iter().any(|x| x == name)).cloned() }
-pub fn is_pilot(name: &str) -> bool { PILOTS.lock().unwrap().iter().any(|(_, l)| l.iter().any(|x| x == name)) }
+fn pilot_job(name: &str) -> Option<(Job, Vec<String>)> { PILOTS.lock().iter().find(|(_, l)| l.iter().any(|x| x == name)).cloned() }
+pub fn is_pilot(name: &str) -> bool { PILOTS.lock().iter().any(|(_, l)| l.iter().any(|x| x == name)) }
 /// on a combat shift right now (fighting, or on the way to it)
-pub fn on_shift(name: &str) -> bool { ON.lock().unwrap().contains_key(name) }
+pub fn on_shift(name: &str) -> bool { ON.lock().contains_key(name) }
 /// A death on shift lost the food and kit: the next think redoes the supply round (bank, else the cooks' desk) before the pen,
 /// instead of walking back in unfed (Hugo Fletch died 3 times in 17 min that way, 2026-11-25)
 /// (the SHIFT_DEATHS-th ends the shift: shift_note, on the next think)
 /// Returns the food it held at its last think when it was on shift (the DIED line's "shift food N")
 pub fn shift_died(name: &str) -> Option<u32> {
-    let mut on = ON.lock().unwrap();
+    let mut on = ON.lock();
     let o = on.get_mut(name)?;
     o.banked = false; o.unnoted = false; o.desk_at = None; o.kit = 0; o.deaths += 1;
     Some(o.food)
@@ -1215,7 +1283,7 @@ pub fn bank_has_food(w: &World) -> bool {
 fn food_source(w: &World, name: &str, sh: &Arc<Mutex<Shared>>) -> bool {
     let bank = w.bank_seen.then(|| bank_has_food(w));
     if food_held(w) >= SHIFT_FOOD_MIN || bank != Some(false) { return true; }
-    let s = sh.lock().unwrap();
+    let s = sh.lock();
     let source = match crate::fleet::desk_site_of(&s, name).filter(|d| crate::pantry::is_pantry(d)) {
         Some(d) => crate::pantry::cooked_stock(d).get(&crate::pantry::SHIFT_ASK_OBJ).copied().unwrap_or(0).saturating_sub(crate::pantry::SHIFT_LOBSTERS - 1),
         None => crate::fleet::cook_food_stock_pub(&s) + if crate::questsupply::food_desk_ok(name) && crate::courier::food::stocked() { 1 } else { 0 },
@@ -1226,7 +1294,7 @@ fn food_source(w: &World, name: &str, sh: &Arc<Mutex<Shared>>) -> bool {
 pub fn wants_pantry_food(name: &str, w: &World) -> bool {
     let notes = crate::quest::survive::FOOD.iter().any(|(o, _)| w.inv.count(*o + 1) > 0);
     let bank_food = bank_has_food(w);
-    ON.lock().unwrap().get(name).is_some_and(|o| o.desk_at.is_some_and(|t| t.elapsed() < DESK_TRY)) && food_held(w) < SHIFT_FOOD_MIN && !notes && !bank_food
+    ON.lock().get(name).is_some_and(|o| o.desk_at.is_some_and(|t| t.elapsed() < DESK_TRY)) && food_held(w) < SHIFT_FOOD_MIN && !notes && !bank_food
 }
 
 /// Once per think (fleet::think, the SHIFT_JOBS): start or end this bot's shift and say so. A shift starts inside the pilot's window
@@ -1235,25 +1303,25 @@ pub fn wants_pantry_food(name: &str, w: &World) -> bool {
 pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, bool) {
     let now = crate::army::epoch();
     let win = pilot_window(name, now);
-    let (cur, deaths) = ON.lock().unwrap().get(name).map_or((None, 0), |o| (Some(o.start), o.deaths));
-    let quit = QUIT.lock().unwrap().get(name).copied();
+    let (cur, deaths) = ON.lock().get(name).map_or((None, 0), |o| (Some(o.start), o.deaths));
+    let quit = QUIT.lock().get(name).copied();
     let decide = shift_decide(win, cur, deaths, quit);
     if decide == Decide::Keep {
-        if let Some(o) = ON.lock().unwrap().get_mut(name) { o.food = food_held(w); }
+        if let Some(o) = ON.lock().get_mut(name) { o.food = food_held(w); o.worn = worn_kit(w).len() as u32; }
         return (Shift::Fight, false);
     }
-    if decide == Decide::Quit { if let Some(c) = cur { QUIT.lock().unwrap().insert(name.to_string(), c); } }
+    if decide == Decide::Quit { if let Some(c) = cur { QUIT.lock().insert(name.to_string(), c); } }
     let stats_in = w.stats.get(&3).is_some_and(|x| x.0 > 0);
     let (postponed, say) = {
-        let mut p = POSTPONED.lock().unwrap();
+        let mut p = POSTPONED.lock();
         match p.get_mut(name) {
             Some((t, said)) if t.elapsed() < POSTPONE => { let first = !*said; *said = true; (true, first) }
             _ => (false, false),
         }
     };
     if say {
-        let why = POSTPONE_WHY.lock().unwrap().remove(name).map(|(b, d, p)| format!(" [bank food {b}, desk tried {d}, pantry {p}]")).unwrap_or_default();
-        sh.lock().unwrap().event(format!("{name}: SHIFT postponed: no food (bank and cooks' desk empty){why}, again in {} min", POSTPONE.as_secs() / 60));
+        let why = POSTPONE_WHY.lock().remove(name).map(|(b, d, p)| format!(" [bank food {b}, desk tried {d}, pantry {p}]")).unwrap_or_default();
+        sh.lock().event(format!("{name}: SHIFT postponed: no food (bank and cooks' desk empty){why}, again in {} min", POSTPONE.as_secs() / 60));
     }
     if let (Some(st), Decide::MayStart, false) = (win, decide, postponed) {
         // (a shift already under way, its record lost to a hot reload: in a pen, or carrying the kit or the shift's food, resumes
@@ -1263,28 +1331,28 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
         // nothing at the cooks and died at the cow pen, 2026-11-25)
         let fed = resuming || food_source(w, name, sh);
         // (a Digger at the Ardougne hub: the recruit pens are two boats away; its window passes unused)
-        let hub = { let s = sh.lock().unwrap(); s.roster.iter().find(|m| m.name == name).and_then(|m| m.site.as_deref()).and_then(|n| crate::fleet::sites().site(n)).is_some_and(|x| x.hub.is_some()) };
+        let hub = { let s = sh.lock(); s.roster.iter().find(|m| m.name == name).and_then(|m| m.site.as_deref()).and_then(|n| crate::fleet::sites().site(n)).is_some_and(|x| x.hub.is_some()) };
         // (the job's cap: its pilots already on shift; a reload's resume counts too, so a full pen of them never doubles)
-        let full = !resuming && pilot_job(name).is_some_and(|(_, l)| { let on = ON.lock().unwrap(); l.iter().filter(|n| on.contains_key(n.as_str())).count() >= shift_cap(l.len()) });
+        let full = !resuming && pilot_job(name).is_some_and(|(_, l)| { let on = ON.lock(); l.iter().filter(|n| on.contains_key(n.as_str())).count() >= shift_cap(l.len()) });
         if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && fed && !hub && !full && stats_in && start_place(w) && !crate::army::in_trade(w) {
             let lv = combat_levels(w);
-            ON.lock().unwrap().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None, deaths: 0, food: food_held(w), unnoted: false });
-            CTL.lock().unwrap().insert(name.to_string(), DuelCtl::default());
-            sh.lock().unwrap().event(format!("{name}: SHIFT start ({} min left; att/str/def/hp {}/{}/{}/{}, food {}, at {:?})",
+            ON.lock().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None, deaths: 0, food: food_held(w), unnoted: false, guardian: false, retaliated: false, worn: worn_kit(w).len() as u32 });
+            CTL.lock().insert(name.to_string(), DuelCtl::default());
+            sh.lock().event(format!("{name}: SHIFT start ({} min left; att/str/def/hp {}/{}/{}/{}, food {}, at {:?})",
                 (st + SHIFT_SECS - now) / 60, lv[0], lv[1], lv[2], lv[3], food_held(w), w.pos()));
             return (Shift::Fight, true);
         }
     }
-    let ended = ON.lock().unwrap().remove(name);
+    let ended = ON.lock().remove(name);
     if let Some(o) = ended {
-        ENDED.lock().unwrap().insert(name.to_string());
-        CTL.lock().unwrap().remove(name);
+        ENDED.lock().insert(name.to_string());
+        CTL.lock().remove(name);
         release(name);
         let lv = combat_levels(w);
         let gained = combat_xp_of(w).saturating_sub(o.xp0);
         let mins = o.since.elapsed().as_secs().max(60) / 60;
         let why = if decide == Decide::Quit { format!(" ({} deaths: back to work for the rest of the window)", o.deaths) } else { String::new() };
-        sh.lock().unwrap().event(format!("{name}: SHIFT end{why}: +{gained} combat xp in {mins} min ({}/h); att {}->{} str {}->{} def {}->{} hp {}->{}",
+        sh.lock().event(format!("{name}: SHIFT end{why}: +{gained} combat xp in {mins} min ({}/h); att {}->{} str {}->{} def {}->{} hp {}->{}",
             gained * 60 / mins, o.lv0[0], lv[0], o.lv0[1], lv[1], o.lv0[2], lv[2], o.lv0[3], lv[3]));
     }
     (if is_pilot(name) && shift_leftovers(w) { Shift::Return } else { Shift::Off }, false)
@@ -1306,31 +1374,30 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
     // out of food and hurt in the pen: the whole supply round again (deaths are fine, but the fight goes on longer fed)
     if pen.here(w) && food == 0 && hurt {
         // (once per 20 min: a bank and desk with no food send it straight back, and the round is not repeated in a loop)
-        if let Some(o) = ON.lock().unwrap().get_mut(name) {
+        if let Some(o) = ON.lock().get_mut(name) {
             if o.banked && o.refill_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1200)) { o.banked = false; o.desk_at = None; o.refill_at = Some(Instant::now()); }
         }
     }
-    let (banked, desk_at, kit, unnoted) = { let on = ON.lock().unwrap(); on.get(name).map(|o| (o.banked, o.desk_at, o.kit, o.unnoted)).unwrap_or((true, None, KIT_PIECES, true)) };
+    let (banked, desk_at, unnoted) = { let on = ON.lock(); on.get(name).map(|o| (o.banked, o.desk_at, o.unnoted)).unwrap_or((true, None, true)) };
     // cooked notes in the pack (the pantry's trade) after the bank visit already happened (it found no food): one more visit
     // unnotes them (`banked` was true, so the bank step was skipped and the Fisher walked to the pen with notes, never food)
     let banked = banked && (unnoted || !crate::quest::survive::FOOD.iter().any(|(o, _)| w.inv.count(*o + 1) > 0));
     // the supply round is done (own bank, then the cooks' desk tried) and no food: no fight, keep fishing, try again in 20 min
     let bank_any = bank_has_food(w);
     let postpone = || {
-        POSTPONED.lock().unwrap().insert(name.to_string(), (Instant::now(), false));
-        ON.lock().unwrap().remove(name);
-        CTL.lock().unwrap().remove(name);
-        ENDED.lock().unwrap().insert(name.to_string());
+        POSTPONED.lock().insert(name.to_string(), (Instant::now(), false));
+        ON.lock().remove(name);
+        CTL.lock().remove(name);
+        ENDED.lock().insert(name.to_string());
         release(name);
     };
     // (waiting on a food desk's courier is not a dry desk: questsupply::trip falls back after its own wait)
     let desk_wait = pantry.is_none() && crate::questsupply::asking(name).is_some_and(|(o, _)| o == crate::questsupply::FOOD);
     if food == 0 && banked && !bank_any && !desk_wait && desk_at.is_some_and(|t| t.elapsed() >= DESK_TRY) { postpone(); return vec![]; }
+    // the kit in the pack (withdrawn at the bank, or just delivered in the pen by the armour courier): all of it on before anything else
+    let wear = crate::supply::equip_all(w);
+    if !wear.is_empty() { return wear.into_iter().map(|obj| Action::Wield { obj, until: crate::exec::Cond::Worn(obj), timeout: 10 }).collect(); }
     if pen.here(w) && (banked || food > 0 || !hurt) { return vec![]; }
-    // a piece in the pack that beats what we wear (just withdrawn): on before anything else
-    if let Some((obj, _)) = crate::supply::equip_pick(w, &crate::supply::stats_of(w), false, false) {
-        return vec![Action::Wield { obj, until: crate::exec::Cond::Worn(obj), timeout: 10 }];
-    }
     if raw_held(w) > 0 {
         let keep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !RAW_ALL.contains(o)).collect();
         return vec![Action::Drop { keep }];
@@ -1347,12 +1414,12 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
         let t = crate::questsupply::trip(name, "shift", &[(crate::questsupply::FOOD, short)], w, &mut lines);
         for l in lines { eprintln!("[rcarmy] {l}"); }
         if let Some(crate::questsupply::Trip::Go(v)) = t {
-            if let Some(o) = ON.lock().unwrap().get_mut(name) { o.desk_at.get_or_insert_with(Instant::now); }
+            if let Some(o) = ON.lock().get_mut(name) { o.desk_at.get_or_insert_with(Instant::now); }
             return v;
         }
     }
     if food < SHIFT_FOOD_MIN && !bank_food && !notes && desk_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1800)) {
-        if let Some(o) = ON.lock().unwrap().get_mut(name) { o.desk_at = Some(Instant::now()); }
+        if let Some(o) = ON.lock().get_mut(name) { o.desk_at = Some(Instant::now()); }
         if let Some(p) = pantry {
             let st = crate::pantry::stand(p);
             if let Some(v) = crate::fleet::go(rt, w, st, &[], 3) { if !v.is_empty() { return v; } }
@@ -1368,37 +1435,30 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
             None => if crate::courier::by_cooks(w, 12) { return vec![]; },
         }
     }
-    let at_bank = matches!(crate::fleet::nearest_bank(rt, w), Some(Ok(_)));
     if !banked {
         match crate::fleet::nearest_bank(rt, w) {
             Some(Ok(b)) => {
-                if let Some(o) = ON.lock().unwrap().get_mut(name) { o.banked = true; }
-                let ops = supply_ops(w, food);
+                // (the kit comes out in the same visit: supply::bank_kit, the best banked piece of each slot)
+                let kit = crate::supply::bank_kit(w);
+                if let Some(o) = ON.lock().get_mut(name) { o.banked = true; o.kit += kit.len() as u32; }
+                let mut ops = supply_ops(w, food);
+                ops.extend(kit.into_iter().map(BankOp::WithdrawOne));
                 let unn: u32 = crate::quest::survive::FOOD.iter().map(|(f, _)| w.inv.count(*f + 1)).sum();
                 if unn > 0 {
-                    if let Some(o) = ON.lock().unwrap().get_mut(name) { o.unnoted = true; }
+                    if let Some(o) = ON.lock().get_mut(name) { o.unnoted = true; }
                     eprintln!("[rcarmy] {name}: SHIFT food: unnoted {unn} {}", crate::quest::survive::FOOD.iter().filter(|(f, _)| w.inv.count(*f + 1) > 0).map(|(f, _)| f.to_string()).collect::<Vec<_>>().join("+"));
                 }
                 return vec![Action::BankOps { booth: b, ops, timeout: 60 }];
             }
             Some(Err(trip)) => return trip,
-            None => { if let Some(o) = ON.lock().unwrap().get_mut(name) { o.banked = true; } }
-        }
-    }
-    // the kit: one banked piece per bank op, while we stand at the bank
-    if at_bank && kit < KIT_PIECES {
-        if let Some(obj) = crate::supply::bank_fetch(w) {
-            if let (Some(Ok(b)), Some(o)) = (crate::fleet::nearest_bank(rt, w), ON.lock().unwrap().get_mut(name)) {
-                o.kit += 1;
-                return vec![Action::BankOps { booth: b, ops: vec![BankOp::WithdrawOne(obj)], timeout: 45 }];
-            }
+            None => { if let Some(o) = ON.lock().get_mut(name) { o.banked = true; } }
         }
     }
     // (never walk to the pen unfed: the supply round found nothing, whatever the desk timer says. A Travel set earlier is dropped by
     // fleet::think through take_ended)
     // (also with a bank that looks stocked: a withdrawal that brought nothing sent Edda Miller, a guild Fisher, to the cow pen with no
     // food, 2026-11-26. Food or notes in the pack, or no walk)
-    if food == 0 && !notes && !pen.here(w) { POSTPONE_WHY.lock().unwrap().insert(name.to_string(), (bank_any, desk_at.is_some(), pantry.is_some())); postpone(); return vec![]; }
+    if food == 0 && !notes && !pen.here(w) { POSTPONE_WHY.lock().insert(name.to_string(), (bank_any, desk_at.is_some(), pantry.is_some())); postpone(); return vec![]; }
     if pen.here(w) { return vec![]; }
     if pen.near(w, 4) { return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; } // (radius 2, see tick)
     vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))]
@@ -1436,7 +1496,7 @@ fn supply_ops(w: &World, food: u32) -> Vec<BankOp> {
 /// After a shift: take the kit off and bank it with the leftover food and any loot at the nearest bank, then fish again
 fn return_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     {
-        let mut r = RETURNS.lock().unwrap();
+        let mut r = RETURNS.lock();
         let e = r.entry(name.to_string()).or_insert((0, Instant::now()));
         if e.1.elapsed() > Duration::from_secs(3600) { *e = (0, Instant::now()); }
         if e.0 >= 3 { return None; }
@@ -1447,7 +1507,7 @@ fn return_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
     }
     match crate::fleet::nearest_bank(rt, w)? {
         Ok(b) => {
-            RETURNS.lock().unwrap().entry(name.to_string()).or_insert((0, Instant::now())).0 += 1;
+            RETURNS.lock().entry(name.to_string()).or_insert((0, Instant::now())).0 += 1;
             let mut dep: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !shift_keeps(*o)).collect();
             dep.sort(); dep.dedup();
             Some(vec![Action::BankOps { booth: b, ops: dep.into_iter().map(BankOp::DepositAll).collect(), timeout: 60 }])
@@ -1459,22 +1519,85 @@ fn return_plan(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>> {
 /// fleet::think, a shift fighter with nothing else to do: fight in its pen (duel::tick: levels, weapon, style, farm::tick)
 pub fn shift_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) {
     if !on_shift(name) || !pen_for(name, w).is_some_and(|p| p.here(w)) { return; }
+    // (a courier handing over its kit: stand for the trade; a skill guardian on us: the events walk us off, no cow first)
+    if crate::supply::picking(name) || guardian_on_me(w).is_some() { return; }
     // (the ctl out of its map while duel::tick runs: it locks Shared, never with a module static held)
-    let mut c = CTL.lock().unwrap().remove(name).unwrap_or_default();
+    let mut c = CTL.lock().remove(name).unwrap_or_default();
     crate::duel::tick(name, w, out, sh, &mut c);
-    CTL.lock().unwrap().insert(name.to_string(), c);
+    CTL.lock().insert(name.to_string(), c);
 }
 
 /// rcarmy's frame branch, a shift fighter: its combat prayers at zero drain (duel::flick_frame on the fight's own DuelCtl, which
 /// holds the target and last op). farm::tick turned them on with each attack and nothing turned them off, so a shift drained
 /// its prayer points. At Prayer 1 that is Thick Skin (+5% Defence), more as Prayer rises. True when it queued packets
 pub fn shift_flick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>) -> bool {
-    if !on_shift(name) { return false; }
+    if !on_shift(name) || crate::supply::picking(name) { return false; }
     // (out of its map while flick_frame runs: it locks Shared, never with a module static held)
-    let Some(mut c) = CTL.lock().unwrap().remove(name) else { return false };
+    let Some(mut c) = CTL.lock().remove(name) else { return false };
+    // a skill guardian on us (the prayer zombie, 419-424, scaled to our combat): the events walk us off. Drop the cow, or the flick's
+    // OPNPC2 re-attack on it cancels the walk every frame and holds us in the guardian's reach
+    if guardian_on_me(w).is_some() && c.g_target.is_some() { release(name); c.g_target = None; c.g_target_at = None; c.last_op = None; }
     let sent = crate::duel::flick_frame(name, w, out, sh, &mut c);
-    CTL.lock().unwrap().insert(name.to_string(), c);
+    CTL.lock().insert(name.to_string(), c);
     sent
+}
+
+/// The start (epoch s) of the window at day offset `off` that is open at `now`, else of the next one (the kit queue's rank)
+pub fn next_window(off: u64, now: u64) -> u64 {
+    window_at(off, now).unwrap_or_else(|| now + (off + DAY - now % DAY) % DAY)
+}
+/// a window with less than this left is no time to deliver a kit in: the pilot ranks by its next one
+pub const KIT_LEAD: u64 = 1800;
+/// A pilot's place in the kit queue (lower first; supply::KIT_TIER per tier): on shift, most time left first; then inside its window,
+/// not on shift yet (waiting for food or the cap), the same; then by its next window's start. A window with under KIT_LEAD left
+/// counts as tomorrow's.
+pub fn kit_rank(off: u64, now: u64, on_shift: bool) -> u64 {
+    let t = crate::supply::KIT_TIER;
+    match window_at(off, now) {
+        Some(st) if now - st + KIT_LEAD <= SHIFT_SECS => (if on_shift { 0 } else { t }) + (now - st),
+        Some(st) => 2 * t + (st + DAY - now),
+        None => 2 * t + (next_window(off, now) - now),
+    }
+}
+/// A skill guardian (events::is_guardian: the prayer zombie 419-424, shade, watchman...) within 8 tiles that faces us: (type, nid)
+pub fn guardian_on_me(w: &World) -> Option<(u16, u16)> {
+    let mine = w.pid.map(|p| p.wrapping_add(32768))?; // (face-entity of a player: slot + 32768)
+    w.npcs.list.iter().find(|n| crate::events::is_guardian(n.ntype) && n.face == mine && w.dist(n.x, n.z) <= 8).map(|n| (n.ntype, n.nid))
+}
+const KIT_EVERY: Duration = Duration::from_secs(5);
+/// fleet::think, every pilot (on shift or not): its kit orders on the book (supply.rs `Orderer::Pilot`), and on its shift in its pen
+/// the courier's delivery. A hub Digger (never on shift) orders nothing.
+pub fn kit_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, ctl: &mut DeskCtl) {
+    if !is_pilot(name) { return; }
+    let hub = { let s = sh.lock(); s.roster.iter().find(|m| m.name == name).and_then(|m| m.site.as_deref()).and_then(|n| crate::fleet::sites().site(n)).is_some_and(|x| x.hub.is_some()) };
+    if hub { return; }
+    let rank = kit_rank(offset_of(name), crate::army::epoch(), on_shift(name));
+    let receive = on_shift(name) && pen_for(name, w).is_some_and(|p| p.here(w)) && guardian_on_me(w).is_none();
+    // (127 pilots: away from a delivery, the orders every KIT_EVERY are enough; the book recomputes them every 4 s anyway)
+    {
+        static LAST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+        let mut l = LAST.lock();
+        if !receive && !in_trade(w) && l.get(name).is_some_and(|t| t.elapsed() < KIT_EVERY) { return; }
+        l.insert(name.to_string(), Instant::now());
+    }
+    crate::supply::fighter_tick(name, w, out, exec, sh, ctl, crate::supply::Orderer::Pilot { rank, receive });
+}
+/// fleet::think, a pilot on shift: a skill guardian that came for it is left to the events' walk-off (no fight: shift_tick and
+/// shift_flick drop the cow). Said once a shift; and once more if the fighter hit it anyway (the server's auto-retaliate swings back
+/// whenever it stands still between flee steps: fine, but worth knowing)
+pub fn shift_guardian(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) {
+    let Some((t, nid)) = guardian_on_me(w) else { return };
+    let hit = w.npcs.hits.iter().any(|(n, _)| *n == nid);
+    let (first, retal) = {
+        let mut on = ON.lock();
+        let Some(o) = on.get_mut(name) else { return };
+        let first = !o.guardian; o.guardian = true;
+        let retal = hit && !o.retaliated; if retal { o.retaliated = true; }
+        (first, retal)
+    };
+    let kit = worn_kit(w).len();
+    if first { sh.lock().event(format!("{name}: SHIFT guardian npc {t} #{nid} on us at {:?} (hp {}/{}, kit {kit} worn): walking off, no fight", w.pos(), w.level(3), w.base_level(3))); }
+    if retal { sh.lock().event(format!("{name}: SHIFT guardian npc {t} #{nid} hit by us (auto-retaliate while leaving; hp {}/{}, kit {kit} worn)", w.level(3), w.base_level(3))); }
 }
 
 /// The style a shift fighter trains (decision 2026-11-25): Attack to 5, then Defence to 5 (steel kit), then the lowest of the
@@ -1491,17 +1614,19 @@ pub fn shift_train(att: u8, str_: u8, def: u8) -> Train {
 pub fn shifts_json(s: &Shared) -> serde_json::Value {
     let now = crate::army::epoch();
     // (per job: its pilots and how many of their windows are open now)
-    let jobs: Vec<(Job, Vec<String>)> = PILOTS.lock().unwrap().clone();
+    let jobs: Vec<(Job, Vec<String>)> = PILOTS.lock().clone();
     let pilots: usize = jobs.iter().map(|(_, l)| l.len()).sum();
     let open: usize = jobs.iter().map(|(_, l)| windows_open(l, now)).sum();
     let by_job: serde_json::Map<String, serde_json::Value> = jobs.iter().map(|(j, l)| (format!("{j:?}"), serde_json::json!({ "pilots": l.len(), "windows_open": windows_open(l, now), "cap": shift_cap(l.len()) }))).collect();
     // (copied out first: pen_of locks MOVED and ASSIGN, never under ON)
-    let rows: Vec<(String, u64, u64, u64, [u8; 4], u32, bool)> = ON.lock().unwrap().iter().map(|(n, o)| (n.clone(), o.since.elapsed().as_secs(), o.start, o.xp0, o.lv0, o.kit, o.banked)).collect();
-    let on: Vec<serde_json::Value> = rows.iter().map(|(n, secs, start, xp0, lv0, kit, banked)| {
+    let rows: Vec<(String, u64, u64, u64, [u8; 4], u32, bool, u32)> = ON.lock().iter().map(|(n, o)| (n.clone(), o.since.elapsed().as_secs(), o.start, o.xp0, o.lv0, o.kit, o.banked, o.worn)).collect();
+    let worn_total: u32 = rows.iter().map(|r| r.7).sum();
+    let kitted = rows.iter().filter(|r| r.7 >= 4).count();
+    let on: Vec<serde_json::Value> = rows.iter().map(|(n, secs, start, xp0, lv0, kit, banked, worn)| {
         let st = s.duel.stats.get(n);
         serde_json::json!({ "name": n, "job": s.roster.iter().find(|m| &m.name == n).map(|m| format!("{:?}", m.job)), "mins": secs / 60, "left_min": (start + SHIFT_SECS).saturating_sub(now) / 60,
             "gained": st.map(|v| v.4.saturating_sub(*xp0)).unwrap_or(0), "lv0": lv0, "lv": st.map(|v| [v.0, v.1, v.2, v.3]),
-            "hp_now": s.duel.hp_now.get(n), "pen": pen_of(n).map(|p| p.name), "kit": kit, "banked": banked })
+            "hp_now": s.duel.hp_now.get(n), "pen": pen_of(n).map(|p| p.name), "kit": kit, "worn": worn, "banked": banked })
     }).collect();
     // (uptake, backlog 8: the open windows of pilots that are not at the hub, and why each one that is not fighting isn't)
     let on_names: std::collections::HashSet<&str> = rows.iter().map(|r| r.0.as_str()).collect();
@@ -1513,19 +1638,19 @@ pub fn shifts_json(s: &Shared) -> serde_json::Value {
         if hub { continue; }
         open_nh += 1;
         if on_names.contains(n.as_str()) { fighting += 1; continue; }
-        let post = POSTPONED.lock().unwrap().get(n.as_str()).is_some_and(|(t, _)| t.elapsed() < POSTPONE);
-        let quit = QUIT.lock().unwrap().get(n.as_str()).is_some();
+        let post = POSTPONED.lock().get(n.as_str()).is_some_and(|(t, _)| t.elapsed() < POSTPONE);
+        let quit = QUIT.lock().get(n.as_str()).is_some();
         let why = if !s.live.get(n.as_str()).is_some_and(|l| l.online) { "offline" } else if post { "postponed (no food)" } else if quit { "ended by deaths" } else { "waiting: not on the surface / holding ore / cap" };
         idle.push(serde_json::json!({ "name": n, "why": why }));
     } }
-    serde_json::json!({ "pilots": pilots, "windows_open": open, "open_non_hub": open_nh, "fighting_non_hub": fighting, "idle": idle, "jobs": by_job, "on": on })
+    serde_json::json!({ "pilots": pilots, "windows_open": open, "worn_pieces": worn_total, "kitted_on_shift": kitted, "open_non_hub": open_nh, "fighting_non_hub": fighting, "idle": idle, "jobs": by_job, "on": on })
 }
 
 /// (tests) put a bot on shift without the clock
 #[cfg(test)]
 pub(crate) fn test_on_shift(name: &str, on: bool) {
-    if on { ON.lock().unwrap().insert(name.to_string(), OnShift { start: 0, xp0: 0, lv0: [1, 1, 1, 10], since: Instant::now(), desk_at: None, banked: false, kit: 0, refill_at: None, deaths: 0, food: 0, unnoted: false }); }
-    else { ON.lock().unwrap().remove(name); }
+    if on { ON.lock().insert(name.to_string(), OnShift { start: 0, xp0: 0, lv0: [1, 1, 1, 10], since: Instant::now(), desk_at: None, banked: false, kit: 0, refill_at: None, deaths: 0, food: 0, unnoted: false, guardian: false, retaliated: false, worn: 0 }); }
+    else { ON.lock().remove(name); }
 }
 
 #[cfg(test)]
@@ -1587,7 +1712,7 @@ mod tests {
         let w = World::default();
         test_on_shift("Pantry Asker", true);
         assert!(!wants_pantry_food("Pantry Asker", &w), "no desk timer yet");
-        ON.lock().unwrap().get_mut("Pantry Asker").unwrap().desk_at = Some(Instant::now());
+        ON.lock().get_mut("Pantry Asker").unwrap().desk_at = Some(Instant::now());
         assert!(wants_pantry_food("Pantry Asker", &w));
         assert!(!wants_pantry_food("Someone Else", &w), "not on a shift");
         // (c) cooked fish banked, noted or not, is food: no ask
@@ -1616,7 +1741,7 @@ mod tests {
         let mut hc = HideCtl::default();
 
         // the runner holds the desk
-        assert_eq!(resolve_owner(&mut sh.lock().unwrap()).as_deref(), Some("R"));
+        assert_eq!(resolve_owner(&mut sh.lock()).as_deref(), Some("R"));
         // the fighter joins the line and walks to the desk while it waits
         let mut o = out();
         giver_tick("F", &wf, &mut o, &sh, &mut hc, true);
@@ -1646,7 +1771,7 @@ mod tests {
     #[test]
     fn not_giving_leaves_the_line() {
         let sh = Arc::new(Mutex::new(Shared::default()));
-        sh.lock().unwrap().desks.entry(HIDE_DESK.name).or_default().queue.push_back("F".into());
+        sh.lock().desks.entry(HIDE_DESK.name).or_default().queue.push_back("F".into());
         giver_tick("F", &fighter_world(SOUTH, 3), &mut out(), &sh, &mut HideCtl::default(), false);
         assert!(!crate::desk::in_line(&sh, &HIDE_DESK, "F"));
     }
@@ -1719,13 +1844,21 @@ mod tests {
         // the stale-pile skip: the same tile with nothing landing for 10 s gives up (per item: a hide try doesn't reset it)
         assert!(!stale_pile("stale-test", BONES, KILL, 0));
         assert!(!stale_pile("stale-test", COW_HIDE, (1, 1), 0));
-        LOOT_TRY.lock().unwrap().get_mut(&("stale-test".to_string(), BONES)).unwrap().1 = Instant::now() - Duration::from_secs(11);
+        LOOT_TRY.lock().get_mut(&("stale-test".to_string(), BONES)).unwrap().1 = Instant::now() - Duration::from_secs(11);
         assert!(stale_pile("stale-test", BONES, KILL, 0));
         assert!(!stale_pile("stale-test", BONES, KILL, 0), "a fresh try after the skip");
     }
 
     /// a held bone the farm picked up is buried before the next pickup; quest bones (never picked up by the farm, or a
     /// quest that keeps them) never are; and a live target means no Prayer at all (the kill loop comes first)
+    #[test]
+    fn big_bones_reserved_are_banked_not_buried() {
+        assert!(buries_with(true, BIG_BONES, 0));
+        assert!(!buries_with(true, BIG_BONES, 22_400), "the Oath's toll: banked");
+        assert!(buries_with(true, BONES, 22_400), "plain bones still buried");
+        assert!(!buries_with(false, BONES, 0), "Prayer 43+: bones are loot");
+    }
+
     #[test]
     fn buries_only_the_farms_bones() {
         let w = pen_world((3230, 3298), vec![(crate::duel::BRONZE_SWORD, 1), (BONES, 1)], &[KILL]);
@@ -1743,7 +1876,7 @@ mod tests {
     /// claimed (the respawn gap), it takes the bones, counts the one that lands as owed, and buries it
     #[test]
     fn full_pack_fighter_banks_its_loot_keeping_food_and_gear() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let rt = Routes::default();
         let mut w = pen_world((3253, 3280), vec![(COW_HIDE, 1), (526, 1)], &[]);
         let mut slots: Vec<Option<(u16, u32)>> = vec![Some((crate::ids::COINS, 50)), Some((FOOD[0], 2)), Some((crate::duel::WOODEN_SHIELD, 1)), Some((COW_HIDE, 3))];
@@ -1775,7 +1908,7 @@ mod tests {
     /// giants first and only for fighters who can take them (hp 40+, attack/strength 25+); the rest deal over the open pens
     #[test]
     fn giants_take_only_strong_fighters_and_fill_first() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let names: Vec<String> = (0..14).map(|i| format!("S{i:02}")).collect();
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
         let strong = assign_by(&refs, &PENS, &stats_ok(55, 40));
@@ -1787,11 +1920,46 @@ mod tests {
         assert_eq!(weak.len(), 14);
         assert!(assign_by(&refs, &PENS, &stats_ok(55, 20)).values().all(|p| p.name != GIANTS.name));
     }
+    /// the wizards pen (fire/water talismans, altar.rs) fills after the hobgoblins and the giants: live there are ~20 Steels
+    /// over its gate (2026-11-29), so Steels 15 and 16 take it; fewer than 15 strong fighters leave it empty
+    #[test]
+    fn wizards_pen_fills_after_hobgoblins_and_giants() {
+        let _t = SERIAL.lock();
+        let names: Vec<String> = (0..30).map(|i| format!("W{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let a = assign_by(&refs, &PENS, &stats_ok(60, 60));
+        assert_eq!(a.values().filter(|p| p.name == DARK_WIZARDS.name).count(), DARK_WIZARDS.cap);
+        let before: usize = PENS.iter().take_while(|p| p.name != DARK_WIZARDS.name).map(|p| p.cap).sum();
+        assert_eq!(a[&format!("W{before:02}")].name, DARK_WIZARDS.name, "the wizards take the fighters after every gated pen before them");
+        assert!(DARK_WIZARDS.loot == 0 && DARK_WIZARDS.food == 0);
+        let few = &refs[..HOBGOBLINS.cap + GIANTS.cap];
+        let few = &few[..few.len().min(before)];
+        assert!(assign_by(few, &PENS, &stats_ok(60, 60)).values().all(|p| p.name != DARK_WIZARDS.name));
+        assert!(assign_by(&refs, &PENS, &stats_ok(30, 60)).values().all(|p| p.name != DARK_WIZARDS.name), "under 40 hp stays out");
+    }
+    /// the wizards' holders keep the pen against the name-order deal and a Prayer-43 rank; the idle re-deal waits out the respawn
+    #[test]
+    fn wizard_holders_stay_and_wait_out_the_respawn() {
+        let _t = SERIAL.lock();
+        let names: Vec<String> = (0..30).map(|i| format!("W{i:02}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let ok = stats_ok(60, 60);
+        let base = assign_by(&refs, &PENS, &ok);
+        let hold: Vec<&str> = refs.iter().copied().filter(|n| base[*n].name != DARK_WIZARDS.name).take(2).collect();
+        let keep = |n: &str| hold.contains(&n).then_some(DARK_WIZARDS.name);
+        let a = assign_sticky(&refs, &PENS, &ok, &|n| if hold.contains(&n) { 0 } else { 2 }, &|p| p.cap, &keep);
+        for n in &hold { assert_eq!(a[*n].name, DARK_WIZARDS.name, "{n} keeps the wizards"); }
+        assert_eq!(a.values().filter(|p| p.name == DARK_WIZARDS.name).count(), DARK_WIZARDS.cap, "still at the cap");
+        assert!(idle_redeal(&DARK_WIZARDS) > Duration::from_secs(60) && idle_redeal(&GOBLINS) == IDLE_REDEAL);
+        assert_eq!(wizard_cap_with(true, None), 2);
+        assert_eq!(wizard_cap_with(false, Some(Duration::from_secs(60))), 2, "dwell after the need");
+        assert_eq!(wizard_cap_with(false, None), 1);
+    }
     /// Steels (Attack/Strength above the recruit ceiling) never deal into the cows or chickens, even when the better pens
     /// are full: they overflow onto goblins and warriors; recruits still take the low pens
     #[test]
     fn strong_fighters_leave_the_low_pens_to_recruits() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let names: Vec<String> = (0..20).map(|i| format!("S{i:02}")).collect();
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
         let lvl = |l: u8| move |_: &str, p: &Pen| l >= p.min_att && recruit_ok(p, l);
@@ -1809,7 +1977,7 @@ mod tests {
     /// the talisman pen: up to its cap (6) of fighters with hp 40+ and attack/strength 25+, before the giants; nobody weaker
     #[test]
     fn talisman_pen_deals_to_its_cap_and_level_gate() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let names: Vec<String> = (0..20).map(|i| format!("T{i:02}")).collect();
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
         let a = assign_by(&refs, &PENS, &stats_ok(45, 50));
@@ -1835,9 +2003,9 @@ mod tests {
     /// died twice at the cows without eating: the pen's own food list was shrimp, anchovies, bread, 2026-11-26)
     #[test]
     fn hurt_cow_fighter_eats_lobster() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let w = pen_world(COWS.camp, vec![(379, 2)], &[]);
-        ASSIGN.lock().unwrap().insert("Eat Test".into(), &COWS);
+        ASSIGN.lock().insert("Eat Test".into(), &COWS);
         let mut o = out();
         assert!(tick("Eat Test", &w, &mut o, &mut DuelCtl::default(), 3, 10));
         let mut want = out(); want.op_held1(379, 0);
@@ -1847,24 +2015,24 @@ mod tests {
     /// and nature go to the bank at once, the others with the next loot trip
     #[test]
     fn talismans_are_taken_and_banked() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let (cx, cz) = HOBGOBLINS.camp;
         let mut w = pen_world((cx, cz), vec![(379, 1); 6], &[]);
         w.stats.insert(3, (15000, 45));
         w.objs.insert((cx + 1, cz), vec![(BONES, 1), (NATURE_TALISMAN, 1)]);
-        ASSIGN.lock().unwrap().insert("Tal Test".into(), &HOBGOBLINS);
-        KILLED.lock().unwrap().insert("Tal Test".into(), vec![((cx + 1, cz), 122, Instant::now())]);
+        ASSIGN.lock().insert("Tal Test".into(), &HOBGOBLINS);
+        KILLED.lock().insert("Tal Test".into(), vec![((cx + 1, cz), 122, Instant::now())]);
         let mut c = DuelCtl::default();
         let mut o = out();
         assert!(tick("Tal Test", &w, &mut o, &mut c, 45, 45));
         let mut want = out(); want.take_obj_walk(cx + 1, cz, NATURE_TALISMAN, true);
         assert_eq!(o.buf, want.buf, "the talisman is picked up");
-        assert!(STATS.lock().unwrap().tal_dropped.get("nature").is_some_and(|n| *n >= 1), "the drop is counted");
+        assert!(STATS.lock().tal_dropped.get("nature").is_some_and(|n| *n >= 1), "the drop is counted");
         // the giants (loot 0) take a body talisman too
         let (gx, gz) = GIANTS.camp;
         let mut g = pen_world((gx, gz), vec![(379, 1); 6], &[]);
         g.objs.insert((gx, gz + 1), vec![(1446, 1)]);
-        ASSIGN.lock().unwrap().insert("Tal Gi".into(), &GIANTS);
+        ASSIGN.lock().insert("Tal Gi".into(), &GIANTS);
         let mut o = out();
         assert!(tick("Tal Gi", &g, &mut o, &mut DuelCtl::default(), 45, 45));
         let mut want = out(); want.take_obj_walk(gx, gz + 1, 1446, true);
@@ -1883,29 +2051,29 @@ mod tests {
         let [Action::BankOps { ops, .. }] = p.as_slice() else { panic!("{p:?}") };
         assert!(matches!(ops.as_slice(), [BankOp::DepositAll(LAW_TALISMAN)]), "{ops:?}");
         // the counts: held at the bank, then gone there = banked; gone away from a bank = lost
-        TAL_HELD.lock().unwrap().remove("Tal Count");
+        TAL_HELD.lock().remove("Tal Count");
         note_talismans("Tal Count", &at);
         at.inv.slots[1] = None;
-        let before = STATS.lock().unwrap().tal_banked.get("law").copied().unwrap_or(0);
+        let before = STATS.lock().tal_banked.get("law").copied().unwrap_or(0);
         note_talismans("Tal Count", &at);
-        assert_eq!(STATS.lock().unwrap().tal_banked.get("law").copied().unwrap_or(0), before + 1);
+        assert_eq!(STATS.lock().tal_banked.get("law").copied().unwrap_or(0), before + 1);
     }
     #[test]
     fn a_banked_better_weapon_sends_the_fighter_to_a_bank() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let rt = Routes::default();
         let mut w = pen_world((crate::fleet::BANKS[0].1, crate::fleet::BANKS[0].2), vec![], &[]);
         w.worn.slots = vec![None; 14]; w.inv.slots = vec![None; 28]; w.bank_seen = true;
         w.stats.insert(3, (1154, 40)); w.stats.insert(0, (273742, 50)); w.stats.insert(2, (273742, 50));
         w.bank.slots = vec![Some((1329, 1))];
-        ASSIGN.lock().unwrap().insert("Fetch Test".into(), &GOBLINS);
+        ASSIGN.lock().insert("Fetch Test".into(), &GOBLINS);
         let p = gear_fetch_plan("Fetch Test", &w, &rt).expect("a withdraw plan");
         assert!(matches!(p.as_slice(), [Action::BankOps { ops, .. }] if matches!(ops.as_slice(), [BankOp::WithdrawOne(1329)])), "{p:?}");
         assert!(gear_fetch_plan("Fetch Test", &w, &rt).is_none(), "once per piece per 10 min");
     }
 
     fn giant_fighter(name: &str, pos: (i32, i32), inv: Vec<(u16, u32)>, hp: (u8, u32)) -> World {
-        ASSIGN.lock().unwrap().insert(name.to_string(), &GIANTS);
+        ASSIGN.lock().insert(name.to_string(), &GIANTS);
         let mut w = pen_world(pos, inv, &[]);
         w.stats.insert(3, (hp.1, hp.0)); // (xp, current)
         w
@@ -1913,7 +2081,7 @@ mod tests {
     /// the way to the giants: food first (Draynor bank), then one webwalk trip; in the dungeon nothing is "lost"
     #[test]
     fn giant_fighter_fetches_food_then_travels_down() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let rt = Routes::default();
         let w = giant_fighter("Gi Plan", (3230, 3297), vec![(crate::duel::BRONZE_SWORD, 1)], (55, 15000));
         // no food: the food desks first (none known yet: it waits for a courier's first think), the bank once that falls back
@@ -1938,8 +2106,8 @@ mod tests {
     /// the bank looked at and holding no food (or a trip that brought none): the fighter works the goblins, not a livelock
     #[test]
     fn prayer_43_steels_take_the_giants_first_and_lower_holders_do_not_swap() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let ok = |_: &str, _: &Pen| true;
+        let _t = SERIAL.lock();
+        let ok = |_: &str, p: &Pen| p.min_prayer == 0; // (the Prayer-gated hunts are hunts.rs' test)
         let holders = |m: &HashMap<String, &'static Pen>| { let mut v: Vec<String> = m.iter().filter(|(_, p)| p.name == GIANTS.name).map(|(n, _)| n.clone()).collect(); v.sort(); v };
         // 16 Steels: the hobgoblins fill first, the rest (the last names) hold the giants
         let names: Vec<String> = (0..24).map(|i| format!("S{i:02}")).collect();
@@ -1971,10 +2139,10 @@ mod tests {
         note_fetch("Nf Test", 0);
         std::thread::sleep(Duration::from_millis(5));
         note_fetch("Nf Test", 0);
-        { let m = FETCHED.lock().unwrap(); assert!(m["Nf Test"].0.elapsed() >= Duration::from_millis(5)); }
-        FETCHED.lock().unwrap().insert("Nf Test".into(), (Instant::now() - Duration::from_secs(30), 0));
+        { let m = FETCHED.lock(); assert!(m["Nf Test"].0.elapsed() >= Duration::from_millis(5)); }
+        FETCHED.lock().insert("Nf Test".into(), (Instant::now() - Duration::from_secs(30), 0));
         note_fetch("Nf Test", 3);
-        assert_eq!(FETCHED.lock().unwrap()["Nf Test"].1, 3, "an old stamp is replaced by the next trip");
+        assert_eq!(FETCHED.lock()["Nf Test"].1, 3, "an old stamp is replaced by the next trip");
         assert_eq!(bar_secs(-2), 600);
         assert_eq!(bar_secs(-1), 10);
     }
@@ -1982,15 +2150,15 @@ mod tests {
     #[test]
     fn fighter_just_west_of_the_goblin_zone_walks_onto_the_camp() {
         let mut w = World::default(); w.me.pos = Some((3246, 3243, 0));
-        ASSIGN.lock().unwrap().insert("Edge Test".into(), &GOBLINS);
+        ASSIGN.lock().insert("Edge Test".into(), &GOBLINS);
         let v = fighter_plan("Edge Test", &w, &Routes::default());
-        ASSIGN.lock().unwrap().remove("Edge Test");
+        ASSIGN.lock().remove("Edge Test");
         assert!(matches!(v.as_slice(), [Action::WalkNear(3249, 3243, 2)]), "{v:?}");
     }
 
     #[test]
     fn fence_edge_of_the_goblin_pen_is_not_stranded() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let mut w = World::default(); w.me.pos = Some((3243, 3243, 0));
         assert!(!GOBLINS.here(&w) && in_pen(&w), "3243,3243 (west of the zone) counts as pen work");
         w.me.pos = Some((3230, 3243, 0));
@@ -1999,35 +2167,35 @@ mod tests {
 
     #[test]
     fn giant_fighter_without_bankable_food_works_the_goblins() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let mut w = giant_fighter("Gi Dry", (3230, 3297), vec![], (55, 15000));
         assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "bank not looked at yet: go fetch");
         w.bank_seen = true;
         assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "no bank food: the cooks' desk");
-        COOK_OFF.lock().unwrap().insert("Gi Dry".into(), Instant::now() + Duration::from_secs(60));
+        COOK_OFF.lock().insert("Gi Dry".into(), Instant::now() + Duration::from_secs(60));
         assert!(pen_for("Gi Dry", &w).unwrap().name == GOBLINS.name, "the cooks gave nothing: goblins");
-        COOK_OFF.lock().unwrap().remove("Gi Dry");
+        COOK_OFF.lock().remove("Gi Dry");
         w.bank.slots.push(Some((379, 9)));
         assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "the bank has lobsters");
-        FETCHED.lock().unwrap().insert("Gi Dry".into(), (Instant::now() - Duration::from_secs(60), 0));
+        FETCHED.lock().insert("Gi Dry".into(), (Instant::now() - Duration::from_secs(60), 0));
         assert!(pen_for("Gi Dry", &w).unwrap().name == GIANTS.name, "a bank trip that brought nothing: the cooks");
-        COOK_OFF.lock().unwrap().insert("Gi Dry".into(), Instant::now() + Duration::from_secs(60));
+        COOK_OFF.lock().insert("Gi Dry".into(), Instant::now() + Duration::from_secs(60));
         assert!(pen_for("Gi Dry", &w).unwrap().name == GOBLINS.name, "a trip that brought nothing");
-        COOK_OFF.lock().unwrap().remove("Gi Dry");
+        COOK_OFF.lock().remove("Gi Dry");
     }
     /// hungry for the giants with an empty bank: to the cooks' desk, and wait there (cook_tick trades)
     #[test]
     fn giant_fighter_goes_to_the_cooks_for_shrimps() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
         let rt = Routes::default();
         let (cx, cz) = crate::fleet::cook_food_desk().at;
         let mut w = giant_fighter("Gi Cook", (3230, 3297), vec![], (55, 15000));
         w.bank_seen = true;
         assert!(cook_hungry(&GIANTS, &w) && !can_fetch("Gi Cook", &w));
-        COOK_OFF.lock().unwrap().insert("Gi Cook".into(), Instant::now() + Duration::from_secs(60));
+        COOK_OFF.lock().insert("Gi Cook".into(), Instant::now() + Duration::from_secs(60));
         assert!(!cooks_ok("Gi Cook"));
-        COOK_OFF.lock().unwrap().remove("Gi Cook");
+        COOK_OFF.lock().remove("Gi Cook");
         let at = giant_fighter("Gi Cook", (cx, cz), vec![], (55, 15000));
         let mut at = at; at.bank_seen = true;
         assert!(crate::courier::by_cooks(&at, 10), "the desk is by the cooks' wait tile");
@@ -2041,7 +2209,7 @@ mod tests {
     /// out of food and hurt in the pen: tick hands the bot back to the planner, which walks it to the bank
     #[test]
     fn giant_fighter_retreats_without_food_and_buries_big_bones() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let rt = Routes::default();
         let mut w = giant_fighter("Gi Out", (3112, 9835), vec![], (20, 15000));
         w.stats.insert(3, (15000, 20));
@@ -2072,7 +2240,7 @@ mod tests {
     /// giants Steel left coins, runes, herbs and big bones on the floor. Now it takes them (and leaves the junk).
     #[test]
     fn ivo_root_cause_giants_steel_picks_up_loot() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         assert_eq!(GIANTS.loot, 0, "the giants have no pen item: the pickup must not depend on it");
         for o in [crate::ids::COINS, 561, 563, 207, 1623, 225, 985, 1446, 532, 526, 1161 /* adamant full helm */] { assert!(is_loot(o, &GIANTS), "{o} is loot"); }
         for o in [1203 /* iron dagger */, 1153 /* iron full helm */, 1917 /* beer */, 1191 /* iron kiteshield */] { assert!(!is_loot(o, &GIANTS), "{o} is junk"); }
@@ -2105,7 +2273,7 @@ mod tests {
     /// at 43 the bones are loot and go with the runner's load
     #[test]
     fn bones_are_buried_below_43_and_loot_at_43() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let (gx, gz) = GIANTS.camp;
         let mut w = with_prayer(giant_fighter("Bury Test", (gx, gz), vec![(379, 4), (BIG_BONES, 1)], (52, 50000)), 13_000);
         w.npcs.list.push(npc(9, 117, gx + 2, gz));
@@ -2129,7 +2297,7 @@ mod tests {
     /// the pen, at WTS_AT free slots and a LOAD_MIN-slot load.
     #[test]
     fn steel_wts_loot_trigger() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let (cx, cz) = HOBGOBLINS.camp;
         let mut w = with_prayer(pen_world((cx, cz), vec![(379, 4), (crate::ids::COINS, 3200), (NATURE_TALISMAN, 1), (225, 1), (225, 1), (1623, 1), (561, 12)], &[]), 13_000);
         w.inv.slots.extend((0..13).map(|_| Some((COW_HIDE, 1))));
@@ -2146,7 +2314,7 @@ mod tests {
         assert!(!wants_runner(true, true, 0, LOAD_MIN - 1), "a pack of food and gear: nothing worth the trip");
         // the runner open: a full pack hands back to the planner (loot_due), which walks to the meet spot; banking waits
         w.inv.slots.extend((0..4).map(|_| Some((1163, 1)))); // rune full helms: 27 used, 1 free
-        ASSIGN.lock().unwrap().insert("Wts Test".into(), &HOBGOBLINS);
+        ASSIGN.lock().insert("Wts Test".into(), &HOBGOBLINS);
         crate::courier::loot::test_open("hobgoblins", true);
         assert_eq!(bankable_loot("Wts Test", &w, &HOBGOBLINS), vec![NATURE_TALISMAN], "only the nature talisman would go to the bank itself");
         let due = loot_due("Wts Test", &w).expect("due");
@@ -2159,7 +2327,7 @@ mod tests {
         w.inv.slots.retain(|x| x.is_some_and(|(o, _)| o == 379));
         w.inv.slots.push(Some((crate::ids::COINS, 3200)));
         assert!(loot_due("Wts Test", &w).is_none());
-        assert!(!GIVING.lock().unwrap().contains_key("Wts Test"), "the give is over");
+        assert!(!GIVING.lock().contains_key("Wts Test"), "the give is over");
         // a full pack with the runner closed: not due (the bank rule)
         w.inv.slots.extend((0..24).map(|_| Some((1163, 1))));
         crate::courier::loot::test_open("hobgoblins", false);
@@ -2170,7 +2338,7 @@ mod tests {
     /// trip was surface-only)
     #[test]
     fn full_pack_in_the_dungeon_banks_without_a_runner() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _t = SERIAL.lock();
         let (gx, gz) = GIANTS.camp;
         let mut w = with_prayer(giant_fighter("Dung Test", (gx, gz), vec![(379, 4)], (52, 50000)), 13_000);
         w.inv.slots.extend((0..26).map(|_| Some((207, 1))));
@@ -2202,8 +2370,8 @@ mod tests {
     /// a camp trip for a pen the fighter is no longer dealt is dropped; its own pen's trip and other trips are kept
     #[test]
     fn stale_camp_trip_is_dropped() {
-        let _t = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        ASSIGN.lock().unwrap().insert("Stale Test".into(), &HOBGOBLINS);
+        let _t = SERIAL.lock();
+        ASSIGN.lock().insert("Stale Test".into(), &HOBGOBLINS);
         let w = with_prayer(pen_world((3200, 3400), vec![(379, 6)], &[]), 13_000);
         assert_eq!(stale_trip("Stale Test", &w, "travel to 0,3249,3243~3"), Some(GOBLINS.name));
         assert_eq!(stale_trip("Stale Test", &w, "travel to 0,3088,3758~3"), None, "its own pen");
@@ -2216,11 +2384,11 @@ mod tests {
         let load = |p: &Pen| if p.name == "cows" { COWS.cap } else if p.name == "chickens" { 1 } else { 2 };
         assert_eq!(redeal_pick(&GOBLINS, 1, &load).unwrap().name, "chickens");
         assert!(redeal_pick(&GOBLINS, 1, &|p: &Pen| p.cap).is_none());
-        IDLE.lock().unwrap().insert("Idler Test".into(), Instant::now() - IDLE_REDEAL - Duration::from_secs(1));
-        ASSIGN.lock().unwrap().insert("Idler Test".into(), &GOBLINS);
+        IDLE.lock().insert("Idler Test".into(), Instant::now() - IDLE_REDEAL - Duration::from_secs(1));
+        ASSIGN.lock().insert("Idler Test".into(), &GOBLINS);
         idle_note("Idler Test", &GOBLINS, 1, true);
         assert_ne!(pen_of("Idler Test").unwrap().name, "goblins");
-        ASSIGN.lock().unwrap().remove("Idler Test"); MOVED.lock().unwrap().remove("Idler Test");
+        ASSIGN.lock().remove("Idler Test"); MOVED.lock().remove("Idler Test");
     }
 
     #[test]
@@ -2248,7 +2416,7 @@ mod tests {
     #[test]
     fn prayer_bones_before_the_next_fight() {
         let me = "Prayer Gap Test";
-        ASSIGN.lock().unwrap().insert(me.into(), &CHICKENS);
+        ASSIGN.lock().insert(me.into(), &CHICKENS);
         let mut w = pen_world((3230, 3298), vec![(crate::duel::BRONZE_SWORD, 1)], &[KILL]);
         w.objs.insert(KILL, vec![(BONES, 1)]); // (feathers would come first: the pen's loot, before any target)
         w.npcs.list.push(npc(4001, 41, 3233, 3299));
@@ -2260,7 +2428,7 @@ mod tests {
         assert_eq!(c.g_target, None);
         // the chicken is someone else's too: the same
         release(me); c = ctl_killed(KILL, 2);
-        CLAIMS.lock().unwrap().insert(4001, ("someone else".into(), Instant::now()));
+        CLAIMS.lock().insert(4001, ("someone else".into(), Instant::now()));
         let mut o = out();
         assert!(tick(me, &w, &mut o, &mut c, 10, 10));
         let mut take = out(); take.take_obj_walk(KILL.0, KILL.1, BONES, true);
@@ -2276,7 +2444,7 @@ mod tests {
         w.inv.slots.pop();
         assert!(tick(me, &w, &mut out(), &mut c, 10, 10));
         assert_eq!(c.g_bones_owed, 0);
-        CLAIMS.lock().unwrap().remove(&4001);
+        CLAIMS.lock().remove(&4001);
     }
 
     /// the runner only takes a fighter that still holds hides
@@ -2387,14 +2555,14 @@ mod tests {
         let pantry = crate::fleet::sites().site("fish_guild");
         assert!(pantry.is_some_and(|p| crate::pantry::is_pantry(p)));
         test_on_shift(me, true);
-        ASSIGN.lock().unwrap().insert(me.into(), &COWS);
+        ASSIGN.lock().insert(me.into(), &COWS);
         let mut w = shift_world((2586, 3419));
         w.bank_seen = true;
         w.bank.slots = vec![Some((379, 12))]; // the bank looks stocked, the withdrawal brought nothing
         w.inv.slots = vec![Some((crate::fleet::NET, 1))];
         {
-            let mut on = ON.lock().unwrap(); let o = on.get_mut(me).unwrap();
-            o.banked = true; o.desk_at = Some(Instant::now() - DESK_TRY - Duration::from_secs(1)); o.kit = KIT_PIECES;
+            let mut on = ON.lock(); let o = on.get_mut(me).unwrap();
+            o.banked = true; o.desk_at = Some(Instant::now() - DESK_TRY - Duration::from_secs(1));
         }
         let plan = fight_plan(me, &w, &rt, pantry);
         assert!(!plan.iter().any(|a| matches!(a, Action::Travel(_) | Action::WalkNear(..))), "no walk to the pen unfed: {plan:?}");
@@ -2416,10 +2584,82 @@ mod tests {
         let me = "Pilot Fisher-notes";
         crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
         test_on_shift(me, true);
-        ASSIGN.lock().unwrap().insert(me.into(), &CHICKENS);
-        ON.lock().unwrap().get_mut(me).unwrap().banked = true;
+        ASSIGN.lock().insert(me.into(), &CHICKENS);
+        ON.lock().get_mut(me).unwrap().banked = true;
         w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((380, 5))];
         let _ = fight_plan(me, &w, &Routes::default(), None);
+    }
+
+    /// shift kits (2026-11-28): the queue's rank is the open-or-next window start; the kit comes out with the food in one bank visit,
+    /// a delivered piece is worn in the pen, and a guardian on us is never fought
+    #[test]
+    fn shift_kit_windows_bank_visit_pen_and_guardian() {
+        let day0 = 1_795_564_800u64;
+        assert_eq!(next_window(3600, day0 + 3600 + 50), day0 + 3600, "open: its own start (in the past)");
+        assert_eq!(next_window(3600, day0 + 600), day0 + 3600, "later today");
+        assert_eq!(next_window(3600, day0 + 3600 + SHIFT_SECS), day0 + DAY + 3600, "just closed: tomorrow's");
+        assert_eq!(next_window(DAY - 600, day0 + 100), day0 - 600, "a window that wrapped past midnight is open");
+        // the kit queue's rank: on shift (most time left first), then in a window not on shift yet, then the soonest next window;
+        // under KIT_LEAD left counts as tomorrow's window
+        let t = crate::supply::KIT_TIER;
+        let (a, b) = (3600u64, 7200u64);
+        let now = day0 + 9000; // a: 90 min into its window (30 left), b: 30 min in (90 left)
+        assert!(kit_rank(b, now, true) < kit_rank(a + 1, now, true), "on shift: the one with more time left first");
+        assert!(kit_rank(a + 1, now, true) < kit_rank(b, now, false), "on shift before in-window-not-on-shift");
+        assert_eq!(kit_rank(a - 100, now, true) / t, 2, "28 min left is under KIT_LEAD: tomorrow's window");
+        assert!(kit_rank(b, now, false) < kit_rank(10_000, now, false), "an open window before one an hour off");
+        assert_eq!(kit_rank(10_000, now, false), 2 * t + 1000);
+        let mut q: Vec<(String, u64)> = [("Late", a - 100), ("Fresh", b), ("Soon", 10_000), ("Waiting", b + 60)].iter().map(|(n, o)| (n.to_string(), kit_rank(*o, now, *n != "Waiting"))).collect();
+        q.push(("Tomorrow".into(), kit_rank(60, now, false)));
+        assert_eq!(crate::supply::kit_admit(&q, 3), vec!["Fresh", "Waiting", "Soon"]);
+        let me = "Kit Fisher-test";
+        crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
+        let rt = Routes::default();
+        test_on_shift(me, true);
+        ASSIGN.lock().insert(me.into(), &CHICKENS);
+        // at the shift's bank (Draynor), food and the banked kit in the one visit
+        let mut w = shift_world((3092, 3245));
+        for s in [0u8, 1, 2] { w.stats.insert(s, (crate::world::xp_for_level(16), 16)); }
+        w.inv.slots = vec![Some((crate::fleet::NET, 1))];
+        w.worn.slots = vec![None; 14];
+        w.bank_seen = true;
+        w.bank.slots = vec![Some((ANCHOVIES, 20)), Some((1119, 1)), Some((1069, 1)), Some((1325, 1))];
+        let plan = fight_plan(me, &w, &rt, None);
+        match plan.as_slice() {
+            [Action::BankOps { ops, .. }] => {
+                assert!(ops.iter().any(|o| matches!(o, BankOp::WithdrawN { obj: ANCHOVIES, .. })), "{ops:?}");
+                for k in [1119u16, 1069, 1325] { assert!(ops.iter().any(|o| matches!(o, BankOp::WithdrawOne(x) if *x == k)), "kit {k}: {ops:?}"); }
+            }
+            other => panic!("expected one bank visit, got {other:?}"),
+        }
+        assert_eq!(ON.lock().get(me).map(|o| (o.banked, o.kit)), Some((true, 3)));
+        // in the pen with a delivered kit and food: everything worn first, then the fight tick owns it
+        let mut w = shift_world(CHICKENS.camp);
+        for s in [0u8, 1, 2] { w.stats.insert(s, (crate::world::xp_for_level(16), 16)); }
+        w.worn.slots = vec![None; 14];
+        w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((ANCHOVIES, 3)), Some((1119, 1)), Some((1325, 1))];
+        let plan = fight_plan(me, &w, &rt, None);
+        assert!(plan.len() == 2 && plan.iter().all(|a| matches!(a, Action::Wield { .. })), "{plan:?}");
+        w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((ANCHOVIES, 3))];
+        w.worn.slots[4] = Some((1119, 1)); w.worn.slots[3] = Some((1325, 1));
+        assert!(fight_plan(me, &w, &rt, None).is_empty());
+        // a guardian (the prayer zombie, 419) facing us: no fight, logged once
+        w.pid = Some(7);
+        assert!(guardian_on_me(&w).is_none());
+        w.npcs.list = vec![rs_proto::npc::Npc { nid: 40, ntype: 419, x: CHICKENS.camp.0 + 1, z: CHICKENS.camp.1, anim: 0, anim_n: 0, face: 7 + 32768 }];
+        assert_eq!(guardian_on_me(&w), Some((419, 40)));
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        shift_guardian(me, &w, &sh);
+        w.npcs.hits = vec![(40, 2)];
+        shift_guardian(me, &w, &sh);
+        shift_guardian(me, &w, &sh);
+        let ev: Vec<String> = sh.lock().events.iter().filter(|e| e.contains("SHIFT guardian")).cloned().collect();
+        assert_eq!(ev.len(), 2, "once on sight, once for the auto-retaliate hit: {ev:?}");
+        // a cow facing us is no guardian
+        w.npcs.list[0].ntype = 81;
+        assert!(guardian_on_me(&w).is_none());
+        test_on_shift(me, false);
+        ASSIGN.lock().remove(me);
     }
 
     #[test]
@@ -2427,7 +2667,7 @@ mod tests {
         let me = "Pilot Fisher-test";
         crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
         test_on_shift(me, true);
-        ASSIGN.lock().unwrap().insert(me.into(), &CHICKENS);
+        ASSIGN.lock().insert(me.into(), &CHICKENS);
         let rt = Routes::default();
         let mut w = shift_world(CHICKENS.camp);
         w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((ANCHOVIES, 1)), Some((ANCHOVIES, 1))];
@@ -2435,12 +2675,12 @@ mod tests {
         // hurt with no food: the supply round (bank, desk) starts again
         w.inv.slots = vec![Some((crate::fleet::NET, 1))];
         w.stats.insert(3, (1154, 4));
-        ON.lock().unwrap().get_mut(me).unwrap().banked = true;
+        ON.lock().get_mut(me).unwrap().banked = true;
         let _ = fight_plan(me, &w, &rt, None);
-        assert!(!ON.lock().unwrap().get(me).unwrap().banked, "out of food and hurt: the supply round starts again");
+        assert!(!ON.lock().get(me).unwrap().banked, "out of food and hurt: the supply round starts again");
         // once per 20 min: a second empty-handed return doesn't start another round
-        ON.lock().unwrap().get_mut(me).unwrap().banked = true;
-        assert!(fight_plan(me, &w, &rt, None).is_empty() && ON.lock().unwrap().get(me).unwrap().banked, "no refill loop");
+        ON.lock().get_mut(me).unwrap().banked = true;
+        assert!(fight_plan(me, &w, &rt, None).is_empty() && ON.lock().get(me).unwrap().banked, "no refill loop");
         // raw fish in the pack (a reload mid-shift away from the pen): dropped, everything else kept
         let mut w = shift_world((2991, 3168));
         w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((RAW_SHRIMPS, 1)), Some((ANCHOVIES, 1))];
@@ -2449,9 +2689,9 @@ mod tests {
             other => panic!("expected a drop, got {other:?}"),
         }
         test_on_shift(me, false);
-        ASSIGN.lock().unwrap().remove(me);
+        ASSIGN.lock().remove(me);
         // after the shift (a pilot, kit worn): unwield it, then the bank
-        PILOTS.lock().unwrap().push((Job::Fisher, vec![me.into()]));
+        PILOTS.lock().push((Job::Fisher, vec![me.into()]));
         let mut w = shift_world((3200, 3250));
         let sword = crate::duel::BRONZE_SWORD;
         w.worn.slots = vec![None; 14]; w.worn.slots[3] = Some((sword, 1));
@@ -2463,7 +2703,7 @@ mod tests {
         w.inv.slots = vec![Some((crate::fleet::NET, 1)), Some((crate::courier::SHRIMPS, 1)), Some((crate::courier::SHRIMPS, 1))];
         assert!(!shift_leftovers(&w));
         assert!(shift_plan(me, &w, &rt, None).is_none());
-        PILOTS.lock().unwrap().retain(|(_, l)| !l.iter().any(|n| n == me));
+        PILOTS.lock().retain(|(_, l)| !l.iter().any(|n| n == me));
     }
 
     /// the control: a number is the Fishers' count, an object names each job; a Digger pilot list has its own schedule
@@ -2477,20 +2717,20 @@ mod tests {
         assert_eq!(j("null"), vec![]);
         assert!(shift_job(Job::Digger) && shift_job(Job::Fisher) && !shift_job(Job::Miner) && !shift_job(Job::BankFerry) && !shift_job(Job::Crafter));
         let day0 = 1_795_564_800u64;
-        PILOTS.lock().unwrap().extend([(Job::Fisher, vec!["F0-t".into()]), (Job::Digger, vec!["D0-t".into(), "D1-t".into()])]);
+        PILOTS.lock().extend([(Job::Fisher, vec!["F0-t".into()]), (Job::Digger, vec!["D0-t".into(), "D1-t".into()])]);
         let off = offset_of("D1-t");
         assert_eq!(pilot_window("D1-t", day0 + off + 60), Some(day0 + off));
         assert_eq!(pilot_window("Nobody", day0 + off + 60), None, "not a pilot: no window");
         assert_eq!(pilot_job("D1-t").map(|(j, l)| (j, l.len())), Some((Job::Digger, 2)));
         assert!(is_pilot("D0-t") && !is_pilot("Nobody"));
-        PILOTS.lock().unwrap().retain(|(_, l)| !l.iter().any(|n| n.ends_with("-t")));
+        PILOTS.lock().retain(|(_, l)| !l.iter().any(|n| n.ends_with("-t")));
     }
 
     /// a Digger's shift: it starts only with no ore and no ore notes in the pack (right after a hand-in); its bank visits keep
     /// its pickaxes (the rune pickaxe it carries and can't wield yet) and bank the rest; after the shift it keeps them too
     #[test]
     fn digger_shift_keeps_its_pickaxes() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = SERIAL.lock();
         let me = "Dig Pilot-test";
         crate::fleet::load_sites(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fleet-sites.json")).unwrap();
         let rt = Routes::default();
@@ -2504,7 +2744,7 @@ mod tests {
         assert_eq!(catch_held(&w), 0);
         // on shift at the bank, not banked yet: the junk goes in, the pickaxe and coins stay, the shift's food comes out
         test_on_shift(me, true);
-        ASSIGN.lock().unwrap().insert(me.into(), &CHICKENS);
+        ASSIGN.lock().insert(me.into(), &CHICKENS);
         w.inv.slots = vec![Some((rune, 1)), Some((crate::ids::COINS, 30)), Some((1625, 1))]; // an uncut gem: junk
         w.bank_seen = true;
         w.bank.slots = vec![Some((ANCHOVIES, 20))];
@@ -2517,10 +2757,10 @@ mod tests {
             other => panic!("expected the bank visit, got {other:?}"),
         }
         test_on_shift(me, false);
-        ASSIGN.lock().unwrap().remove(me);
+        ASSIGN.lock().remove(me);
         // after the shift, with leftover food: banked, the pickaxe kept
-        PILOTS.lock().unwrap().push((Job::Digger, vec![me.into()]));
-        RETURNS.lock().unwrap().remove(me);
+        PILOTS.lock().push((Job::Digger, vec![me.into()]));
+        RETURNS.lock().remove(me);
         w.inv.slots = vec![Some((rune, 1)), Some((ANCHOVIES, 1)), Some((ANCHOVIES, 1)), Some((ANCHOVIES, 1))];
         assert!(shift_leftovers(&w));
         match shift_plan(me, &w, &rt, None).as_deref() {
@@ -2530,8 +2770,8 @@ mod tests {
             }
             other => panic!("expected the return bank visit, got {other:?}"),
         }
-        PILOTS.lock().unwrap().retain(|(_, l)| !l.iter().any(|n| n == me));
-        RETURNS.lock().unwrap().remove(me);
+        PILOTS.lock().retain(|(_, l)| !l.iter().any(|n| n == me));
+        RETURNS.lock().remove(me);
     }
 
     /// a shift fighter takes no loot (no hides for the Steels' hide desk, no feathers to bank)
@@ -2539,7 +2779,7 @@ mod tests {
     fn shift_fighter_takes_no_loot() {
         let me = "Loot Fisher-test";
         test_on_shift(me, true);
-        ASSIGN.lock().unwrap().insert(me.into(), &COWS);
+        ASSIGN.lock().insert(me.into(), &COWS);
         let mut w = shift_world(COWS.camp);
         w.objs.insert((COWS.camp.0 + 1, COWS.camp.1), vec![(COW_HIDE, 1)]);
         let mut c = DuelCtl::default();
@@ -2547,7 +2787,7 @@ mod tests {
         assert!(tick(me, &w, &mut o, &mut c, 10, 10));
         assert!(c.g_loot_tile.is_none(), "no hide pickup");
         test_on_shift(me, false);
-        ASSIGN.lock().unwrap().remove(me);
+        ASSIGN.lock().remove(me);
     }
 
     /// two deaths in one shift end it, and the same window doesn't start it again; the next window does
@@ -2556,10 +2796,10 @@ mod tests {
         let me = "Zed Deathtest";
         test_on_shift(me, true);
         shift_died(me);
-        assert_eq!(ON.lock().unwrap()[me].deaths, 1);
+        assert_eq!(ON.lock()[me].deaths, 1);
         assert_eq!(shift_decide(Some(0), Some(0), 1, None), Decide::Keep, "one death: the supply round again, the shift goes on");
         shift_died(me);
-        let d = ON.lock().unwrap()[me].deaths;
+        let d = ON.lock()[me].deaths;
         assert_eq!(d, SHIFT_DEATHS);
         assert_eq!(shift_decide(Some(0), Some(0), d, None), Decide::Quit);
         // ended in window 0: not restarted inside it (the bot fishes), but the next day's window starts fresh

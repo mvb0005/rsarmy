@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>The Roster</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+        .tools input[type="search"] { flex: 1 1 220px; min-width: 0; }
+        .tools .count { color: var(--faint); font-size: 12.5px; margin-left: auto; }
+        .summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+        .summary button { display: flex; gap: 6px; align-items: center; }
+        .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+        .tbl th { cursor: pointer; user-select: none; position: sticky; top: 0; background: var(--surface); }
+        .tbl th.on::after { content: " ▾"; color: var(--accent); }
+        .tbl th.on.up::after { content: " ▴"; }
+        .tbl td { white-space: nowrap; }
+        .tbl td.wrap { white-space: normal; min-width: 180px; max-width: 340px; }
+        .tbl a { text-decoration: none; font-weight: 600; }
+        .tbl a:hover { text-decoration: underline; }
+        .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); margin-right: 6px; } /* offline: a ring; online: filled (not colour alone) */
+        .dot.on { background: var(--ok); box-shadow: none; }
+        .err { color: var(--bad); font-size: 12px; }
+        .h { display: inline-flex; gap: 5px; align-items: center; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page" style="max-width:1400px">
+    <div class="page-head">
+        <h1>The Roster</h1>
+        <span class="sub">Every bot in the army: its house, job and what it is doing. A name opens its profile, ▶ watches it.</span>
+        <span class="right" id="age"></span>
+    </div>
+    <div id="msg"></div>
+    <div class="summary" id="summary"></div>
+    <div class="tools">
+        <input type="search" id="q" placeholder="search names, jobs, sites, states, errors…" autocomplete="off" spellcheck="false">
+        <select id="house" aria-label="house"><option value="">every house</option></select>
+        <select id="job" aria-label="job"><option value="">every job</option></select>
+        <select id="show" aria-label="show">
+            <option value="">online and offline</option>
+            <option value="online">online</option>
+            <option value="offline">offline</option>
+            <option value="incident">with an incident</option>
+            <option value="error">with an error</option>
+        </select>
+        <span class="count num" id="count"></span>
+    </div>
+    <div class="scroll"><table class="tbl" id="tbl"><thead></thead><tbody></tbody></table></div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, HOUSES, ago, store } = RS;
+    const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
+    let bots = [], players = new Map(), sortKey = 'name', sortUp = true;
+    const params = new URLSearchParams(location.search);
+    for (const id of ['q', 'house', 'job', 'show']) if (params.get(id)) document.getElementById(id).value = params.get(id);
+
+    const COLS = [
+        ['name', 'Name', b => b.name.toLowerCase()],
+        ['house', 'House', b => house(b.faction)?.short ?? '~'],
+        ['job', 'Job', b => b.job ?? '~'],
+        ['where', 'Site', b => b.site ?? b.task ?? '~'],
+        ['state', 'State', b => b.state ?? '~'],
+        ['combat', 'Cb', b => -(players.get(norm(b.name))?.combat ?? -1)],
+        ['total', 'Total', b => -(players.get(norm(b.name))?.total ?? -1)],
+        ['xph', 'xp/h', b => -(players.get(norm(b.name))?.xph ?? -1)],
+        ['hp', 'HP', b => b.hp ? b.hp[0] / (b.hp[1] || 1) : 2],
+        ['pos', 'Position', b => b.pos ? b.pos[0] * 1e5 + b.pos[1] : 9e9],
+        ['incident', 'Incident', b => b.incident ? -Date.parse(b.incident.at) : 0],
+        ['fails', 'Fails', b => -(b.fails ?? 0)]
+    ];
+
+    function visible() {
+        const q = document.getElementById('q').value.trim().toLowerCase();
+        const h = document.getElementById('house').value, j = document.getElementById('job').value, show = document.getElementById('show').value;
+        const list = bots.filter(b => {
+            const on = players.has(norm(b.name));
+            if (h && (h === '-' ? b.faction : b.faction !== h)) return false;
+            if (j && b.job !== j) return false;
+            if (show === 'online' && !on) return false;
+            if (show === 'offline' && on) return false;
+            if (show === 'incident' && !b.incident) return false;
+            if (show === 'error' && !b.error) return false;
+            return !q || [b.name, b.job, b.site, b.state, b.task, b.error, b.group, b.incident?.class].some(s => s && String(s).toLowerCase().includes(q));
+        });
+        const key = COLS.find(c => c[0] === sortKey)[2];
+        list.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : a.name.localeCompare(b.name)) * (sortUp ? 1 : -1); });
+        return list;
+    }
+
+    function render() {
+        const list = visible();
+        document.getElementById('count').textContent = `${list.length} shown · ${bots.length} bots`;
+        document.querySelector('#tbl thead').innerHTML = `<tr>${COLS.map(([k, l]) => `<th data-k="${k}" class="${['combat', 'total', 'xph', 'fails'].includes(k) ? 'r' : ''} ${k === sortKey ? 'on' + (sortUp ? '' : ' up') : ''}">${l}</th>`).join('')}</tr>`;
+        document.querySelector('#tbl tbody').innerHTML = list.slice(0, 1000).map(b => {
+            const p = players.get(norm(b.name)), h = house(b.faction);
+            const inc = b.incident;
+            return `<tr>
+                <td><span class="dot ${p ? 'on' : ''}" title="${p ? 'online' : 'offline'}"></span><a href="${RS.botHref(b.name)}">${esc(b.name)}</a>${p ? ` <a href="/spectate?sel=${encodeURIComponent(b.name)}" class="faint" title="watch ${esc(b.name)}" style="font-weight:400">▶</a>` : ''}${b.role ? ` <span class="pill gold">${esc(b.role)}</span>` : ''}${b.shunned ? ' <span class="pill warn">shunned</span>' : ''}${b.paused ? ' <span class="pill">paused</span>' : ''}</td>
+                <td>${h ? `<span class="h">${RS.mark(h.key)}${esc(h.short)}</span>` : `<span class="faint">${esc(b.group ?? '–')}</span>`}</td>
+                <td>${esc(b.job ?? '–')}</td>
+                <td>${esc(b.task ? `quest ${b.task}` : b.site ?? '–')}</td>
+                <td class="wrap">${esc(b.state ?? '–')}${b.error ? `<div class="err" title="${esc(b.error)}">${esc(b.error.length > 90 ? b.error.slice(0, 89) + '…' : b.error)}</div>` : ''}</td>
+                <td class="r num">${p?.combat ?? ''}</td>
+                <td class="r num">${p?.total ?? ''}</td>
+                <td class="r num">${p?.xph ? kfmt(p.xph) : ''}</td>
+                <td class="num ${b.hp && b.hp[0] < b.hp[1] / 3 ? 'bad' : ''}">${b.hp ? `${b.hp[0]}/${b.hp[1]}` : ''}</td>
+                <td class="num faint">${b.pos ? b.pos.join(', ') : ''}</td>
+                <td>${inc ? `<span class="pill bad" title="${esc(inc.detail ?? '')}">${esc(inc.class)}</span> <span class="faint">${ago(inc.at)}</span>` : ''}</td>
+                <td class="r num ${b.fails ? 'warn' : 'faint'}">${b.fails ?? 0}</td>
+            </tr>`;
+        }).join('');
+        // the house summary chips double as the house filter
+        const cur = document.getElementById('house').value;
+        document.getElementById('summary').innerHTML = HOUSES.map(x => {
+            const m = bots.filter(b => b.faction === x.id);
+            return `<button class="btn ${cur === x.id ? 'on' : ''}" data-h="${x.id}">${RS.mark(x.key)}${esc(x.short)} <span class="num muted">${m.filter(b => players.has(norm(b.name))).length}/${m.length}</span></button>`;
+        }).join('');
+    }
+
+    function fillSelects() {
+        const hs = document.getElementById('house'), js = document.getElementById('job');
+        if (hs.options.length === 1) hs.insertAdjacentHTML('beforeend', HOUSES.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('') + '<option value="-">no house</option>');
+        const jobs = [...new Set(bots.map(b => b.job).filter(Boolean))].sort();
+        const want = js.value || params.get('job') || '';
+        js.innerHTML = '<option value="">every job</option>' + jobs.map(j => `<option>${esc(j)}</option>`).join('');
+        js.value = want;
+        if (params.get('house') && !hs.dataset.init) { hs.value = params.get('house'); hs.dataset.init = 1; }
+    }
+
+    function saveUrl() {
+        const p = new URLSearchParams();
+        for (const id of ['q', 'house', 'job', 'show']) { const v = document.getElementById(id).value; if (v) p.set(id, v); }
+        history.replaceState(null, '', p.toString() ? `?${p}` : location.pathname);
+    }
+    for (const id of ['q', 'house', 'job', 'show']) document.getElementById(id).addEventListener('input', () => { saveUrl(); render(); });
+    document.getElementById('summary').addEventListener('click', e => {
+        const b = e.target.closest('[data-h]');
+        if (!b) return;
+        const hs = document.getElementById('house');
+        hs.value = hs.value === b.dataset.h ? '' : b.dataset.h;
+        saveUrl(); render();
+    });
+    document.getElementById('tbl').addEventListener('click', e => {
+        const th = e.target.closest('th[data-k]');
+        if (!th) return;
+        if (sortKey === th.dataset.k) sortUp = !sortUp; else { sortKey = th.dataset.k; sortUp = true; }
+        render();
+    });
+
+    async function poll() {
+        try {
+            const [b, p] = await Promise.all([getJSON('/api/bots'), RS.players().catch(() => null)]);
+            bots = b.bots ?? [];
+            if (p) players = new Map(p.players.map(x => [norm(x.name), x]));
+            document.getElementById('msg').innerHTML = b.error ? `<div class="banner bad">The army's records: ${esc(b.error)}</div>` : p ? '' : '<div class="banner">The world is unreachable: online, combat and xp/h are unknown.</div>';
+            document.getElementById('age').textContent = b.ageS != null ? `records ${RS.age(b.ageS)} old` : '';
+            RS.status(p ? `<span class="ok">●</span> ${p.players.length} online` : '<span class="bad">world unreachable</span>');
+        } catch (e) {
+            document.getElementById('msg').innerHTML = `<div class="banner bad">Can't reach the site's API: ${esc(e.message)}. Retrying.</div>`;
+        }
+        fillSelects();
+        render();
+    }
+    poll();
+    setInterval(poll, 15000);
+</script>
+</body>
+</html>

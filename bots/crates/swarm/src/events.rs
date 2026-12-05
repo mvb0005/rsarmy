@@ -98,6 +98,11 @@ pub fn maze_resume(x: i32, z: i32) -> Option<(&'static str, i32, i32)> {
 
 #[derive(Default)]
 pub struct EventCtl {
+    /// the crafter: a strange plant on a tile beside his own is picked in a free tick of his trade cycle
+    /// (army::crafter_plant_due), never by a plan that stands him beside it while it ripens (31 s idle, 2026-12-01)
+    pub defer_plants: bool,
+    /// a trade is on (window open, between its screens, or just closed): the crafter's blind craft is in flight, so event actions wait (cube, calls)
+    pub trade_hot: bool,
     /// npc index we're answering, and when we last started talking to one
     talked: Vec<(u16, Instant)>,
     /// event npcs that called our name (nid, type, when): kept 60 s until the talk is ordered and not cancelled (a desk trade opening cancelled Talc's talk and the dwarf turned angry, 2026-11-24)
@@ -135,6 +140,8 @@ pub struct EventCtl {
     mime_anim_n: u32,
     mime_last_click: Option<Instant>,
     cube_last: Option<Instant>,
+    cube_since: Option<Instant>,
+    cube_diag: Option<Instant>,
     /// strange plants that answered "It's not here for you." (someone else's event)
     /// + when: kept 5 min (a plant lives ~54 s, then turns hostile), not "while in view". Dropping it the moment the plant
     /// left our npc list re-picked it the next time it showed: Ivo Steel "It's not here for you." over and over (2026-11-19)
@@ -318,7 +325,8 @@ impl EventCtl {
             }
         }
         if !trading {
-            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !self.plant_not_ours.iter().any(|(p, _)| *p == n.nid) && !others(n.nid) && plant_turn.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
+            let defer = self.defer_plants;
+            let plant = w.npcs.list.iter().filter(|n| n.ntype == NPC_PLANT && !(defer && crate::army::plant_beside(w, n.x, n.z)) && !self.plant_not_ours.iter().any(|(p, _)| *p == n.nid) && !others(n.nid) && plant_turn.contains(&n.nid) && w.dist(n.x, n.z) <= 2).min_by_key(|n| w.dist(n.x, n.z)).map(|n| n.nid);
             if let Some(nid) = plant {
                 if self.plant_try.is_none_or(|(_, t)| t.elapsed() > Duration::from_secs(if self.plant_wait.is_some() { 2 } else { 4 })) {
                     if self.plant_try.is_none_or(|(n, _)| n != nid) { let pp = w.npcs.list.iter().find(|n| n.nid == nid).map(|n| (n.x, n.z, n.face)); self.log.push(format!("triffid event: strange plant #{nid} next to us; picking (me {:?}, plant {:?}, busy {busy}, hurt {})", w.pos(), pp, w.hurt_recently(10))); }
@@ -471,6 +479,13 @@ impl EventCtl {
                             self.log.push(format!("flee: from {x},{z} level {} downstairs to near {},{} (origin {ox},{oz}, try {tries}, hp {:?})", w.pos().map(|p| p.2).unwrap_or(1), g.0, g.1, w.stats.get(&3)));
                             return Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, g.0, g.1, 6))]);
                         }
+                        // the mugger flee (Varrock, 3254,3398 to 3290,3385): move_click's simulated end is past a fence the walk cannot cross, 13+8 Miners timed
+                        // out short at 3287,3412 (2026-11-28): webwalk goes round through the doors
+                        if hostile.is_some_and(|h| h.2 == NPC_MUGGER) && walk.is_some() {
+                            self.flee_to = None;
+                            self.log.push(format!("flee: from {x},{z} travel to near {},{} (mugger; origin {ox},{oz}, try {tries}, hp {:?})", to.0, to.1, w.stats.get(&3)));
+                            return Some(vec![Action::Travel(crate::webwalk::render::Goal::near(0, to.0, to.1, 6))]);
+                        }
                         self.flee_to = Some((to.0, to.1, Instant::now()));
                         // instrument (triffid deaths 2026-11-21: Fen Dyer / Nia Miller stayed on their tile after 'leaving'): where from/to, try, hp
                         self.log.push(format!("flee: from {x},{z} to {},{} (origin {ox},{oz}, try {tries}, hp {:?}, poison due {})", to.0, to.1, w.stats.get(&3), w.poison_left()));
@@ -517,11 +532,14 @@ impl EventCtl {
             // inside the maze the Old Man has said his piece: talking to him again broke Runelord's maze walk 29 s in
             // ("npc 410 called us" → FAIL op1 npc → re-plan, 2026-11-25); the only way out is the centre
             if region == Region::Maze { continue; }
+            // the crafter's trade first (a call or an op closes it): the caller waits, and the free ticks between cycles answer it
+            if self.trade_hot && self.called.iter().any(|(n, _, t)| n == nid && t.elapsed() < Duration::from_secs(20)) { continue; }
             self.talked.push((*nid, Instant::now()));
             self.claims.push((*nid, "called us"));
             self.log.push(format!("random event: npc {ntype} called us; talking to it (trading {trading})"));
             return Some(vec![
-                Action::OpNpcId { op: 1, nid: *nid, until: Cond::ChatOpen, timeout: 15 },
+                // the caller may be gone before we reach it (event ended, box given, another bot answered): that is done, not a FAIL (157 bots, 2026-11-30)
+                Action::OpNpcId { op: 1, nid: *nid, until: Cond::Any(vec![Cond::ChatOpen, Cond::NpcIdGone(*nid)]), timeout: 15 },
                 Action::Dialog { choices: vec![], until: Cond::All(vec![]), timeout: 20 },
             ]);
         }
@@ -580,8 +598,10 @@ impl EventCtl {
 
     /// Strange box: open it and answer, one box at a time. Returns true while we hold one (the caller then skips
     /// planning: the box can't be dropped, and it replicates while we ignore it).
+    pub fn call_pending(&self) -> bool { self.called.iter().any(|(n, _, _)| !self.talked.iter().any(|(t, _)| t == n)) }
+
     pub fn cube_tick(&mut self, w: &World, out: &mut crate::net::Out) -> bool {
-        if !w.has(OBJ_STRANGE_BOX) { return false; }
+        if !w.has(OBJ_STRANGE_BOX) { self.cube_since = None; return false; }
         if self.cube_last.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) { return true; }
         if w.main_if == Some(IF_CUBE) {
             match cube_answer(w) {
@@ -591,6 +611,12 @@ impl EventCtl {
         } else if w.chat.is_some() { out.resume(); }
         else if w.main_if.is_none() { if let Some(slot) = w.inv.first_slot(OBJ_STRANGE_BOX) { out.op_held1(OBJ_STRANGE_BOX, slot); } }
         else { out.close_modal(); }
+        // diagnostic (Flint's box stall, 2026-11-30): every ~15 s while we hold a box, say what the handler sees
+        let since = *self.cube_since.get_or_insert_with(Instant::now);
+        if self.cube_diag.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
+            self.cube_diag = Some(Instant::now());
+            self.log.push(format!("random event: strange box held {} s: main_if {:?} chat {:?} in_trade {} q {:?}", since.elapsed().as_secs(), w.main_if, w.chat, crate::army::in_trade(w), w.texts.get(&COM_CUBE_QUESTION)));
+        }
         self.cube_last = Some(Instant::now());
         true
     }
@@ -824,7 +850,7 @@ mod tests {
         w.npcs.list = vec![rs_proto::npc::Npc { nid: 40, ntype: 152, x: 3101, z: 3340, anim: 0, anim_n: 0, face: if face_us { 7 + 32768 } else { 0xffff } }];
         w
     }
-    fn flees(p: &Option<Vec<Action>>) -> bool { matches!(p.as_deref(), Some([Action::WalkNear(..)])) }
+    fn flees(p: &Option<Vec<Action>>) -> bool { matches!(p.as_deref(), Some([Action::WalkNear(..)]) | Some([Action::Travel(..)])) }
 
     /// upstairs (the Cutler's room, level 1) a flee is a webwalk Travel down to level 0, not a same-floor walk
     #[test]

@@ -3,9 +3,12 @@
 //! (the real `deliver::tick`: fetch from the bank, walk to the stand, PM the Work, trade, return). Cases:
 //!  1. 5,000 steel bars as notes, from the giver's bank       2. a mixed trade: yew logs + big bones + swordfish, noted
 //!  3. 700 law runes (stackable, offer-X)                     4. a gift: 123 coins (obj995, on no toll list)
+//!  5. a fleet-job giver (a Fisher in the roster, driven by the real `fleet::think`, audit F1) with a full pack: it banks its
+//!     non-essentials before the withdraw (deliver::make_room), then gives the 300 law runes case 3 left in its bank
 //!   RSARMY_TALLY=/path/ledger.jsonl cargo run --release --bin architecttest -- --port 53624 --web-port 18918
 use anyhow::{Context, Result};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 use swarm::army::Shared;
 use swarm::desk::DeskCtl;
@@ -47,6 +50,7 @@ async fn main() -> Result<()> {
     let rt = Arc::new({ let mut r = swarm::routes::load(&format!("{root}/data/routes.json"))?; r.extend(swarm::routes::load(&format!("{root}/data/fleet-routes.json"))?); r });
     let ap = Arc::new(swarm::routes::load_approach(&format!("{root}/data/routes.json"))?);
     let ep = Endpoint::new(&host, port, web_port, &key).await?;
+    swarm::fleet::load_sites(&format!("{root}/data/fleet-sites.json"))?;
     let sh = Arc::new(Mutex::new(Shared::default()));
     let mut a = Bot::login(&ep, swarm::architect::ACCOUNT, &rt, &ap).await?;
     let mut g = Bot::login(&ep, &giver_name, &rt, &ap).await?;
@@ -79,12 +83,21 @@ async fn main() -> Result<()> {
         ("2 mixed trade", vec![("yew_logs", 300), ("big_bones", 40), ("swordfish", 12)], Some("farming")),
         ("3 runes", vec![("lawrune", 700)], None),
         ("4 gift (coins)", vec![("obj995", 123)], None),
+        ("5 fleet Fisher giver, full pack", vec![("lawrune", 300)], Some("slayer")),
     ];
+    let (mut fsess, mut fev) = (swarm::fleet::Sess::default(), swarm::events::EventCtl::default());
     let mut actx = DeskCtl::default();
     let tally = std::env::var("RSARMY_TALLY").unwrap_or_else(|_| ".tui/architect-tally.jsonl".into());
     let mut failed = 0;
     for (i, (label, items, work)) in cases.into_iter().enumerate() {
         if only != 0 && only != i + 1 { continue; }
+        // case 5: the giver joins the roster as a fleet Fisher and fills its pack with logs
+        let fleet = i + 1 == 5;
+        if fleet {
+            sh.lock().roster.push(swarm::army::Member { name: giver_name.clone(), job: swarm::army::Job::Fisher, stage: swarm::army::stage::DONE, retired: false, site: Some("fish_guild".into()), anvil: None });
+            for _ in 0..3 { g.ss.out.cheat("give logs 28"); g.ss.flush().await?; g.pump(700).await?; a.pump(10).await?; }
+            println!("fleet giver: pack {} used, {} free, bank law {}", g.w.inv.used(), g.w.free_slots(), g.w.bank.count(563));
+        }
         let lines0 = std::fs::read_to_string(&tally).map(|t| t.lines().count()).unwrap_or(0);
         let tag = format!("t{}", std::process::id());
         swarm::deliver::request(swarm::deliver::Delivery { from: giver_name.clone(), items: items.iter().map(|(i, n)| (i.to_string(), *n)).collect(), work: work.map(str::to_string), tag });
@@ -97,13 +110,22 @@ async fn main() -> Result<()> {
             let (an, gn) = (a.name.clone(), g.name.clone());
             swarm::architect::tick(&an, &a.w, &mut a.ss.out, &mut a.exec, &sh, &mut actx);
             let _ = a.exec.tick(&a.w, &mut a.ss.out);
-            let working = swarm::deliver::tick(&gn, &g.w, &mut g.ss.out, &mut g.exec, &sh, true);
-            let _ = g.exec.tick(&g.w, &mut g.ss.out);
+            let working = if fleet {
+                // the whole fleet think (it runs deliver and exec itself); a relog request ends the case
+                if let Some(end) = swarm::fleet::think(&gn, &mut g.w, &mut g.ss.out, &mut g.exec, &sh, &mut fsess, &mut fev) { anyhow::bail!("case {label}: fleet think ended the session: {end}"); }
+                swarm::deliver::busy(&gn)
+            } else {
+                let working = swarm::deliver::tick(&gn, &g.w, &mut g.ss.out, &mut g.exec, &sh, true);
+                let _ = g.exec.tick(&g.w, &mut g.ss.out);
+                working
+            };
             a.w.messages.clear(); g.w.messages.clear();
             a.ss.flush().await?; g.ss.flush().await?;
             let done = !working && !swarm::deliver::busy(&gn);
             let lines = std::fs::read_to_string(&tally).map(|t| t.lines().count()).unwrap_or(0);
             if done && lines > lines0 && !a.exec.busy() && a.w.inv.used() == 0 && a.w.bank_seen { break; }
+            // (the fleet giver goes back to its job once done: the Architect banking ends the case)
+            if fleet && done && lines > lines0 { break; }
             if done { idle_since.get_or_insert(Instant::now()); if idle_since.unwrap().elapsed() > Duration::from_secs(60) { println!("FAIL case {label}: delivery ended with no ledger line"); failed += 1; break; } }
         }
         let rec: Vec<String> = std::fs::read_to_string(&tally).unwrap_or_default().lines().skip(lines0).map(str::to_string).collect();
@@ -111,7 +133,7 @@ async fn main() -> Result<()> {
         println!("  Architect bank now: steel {} yew {} bones {} swordfish {} law {} coins {}", a.w.bank.count(2353), a.w.bank.count(1515), a.w.bank.count(532), a.w.bank.count(373), a.w.bank.count(563), a.w.bank.count(995));
         if rec.len() != 1 { println!("FAIL case {label}: expected exactly one ledger line, got {}", rec.len()); failed += 1; }
     }
-    let ev: Vec<String> = sh.lock().unwrap().events.iter().filter(|e| e.contains("RATE") || e.contains("TALLY")).cloned().collect();
+    let ev: Vec<String> = sh.lock().events.iter().filter(|e| e.contains("RATE") || e.contains("TALLY")).cloned().collect();
     for e in ev { println!("{e}"); }
     a.ss.out.logout(); g.ss.out.logout(); a.ss.flush().await?; g.ss.flush().await?;
     tokio::time::sleep(Duration::from_secs(2)).await;

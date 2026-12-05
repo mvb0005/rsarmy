@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>The Muster</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .hero { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; margin: 4px 0 18px; }
+        .hero h1 { font: 700 26px/1.1 var(--pixel); margin: 0; letter-spacing: .5px; }
+        .hero .edict { font-style: italic; color: var(--muted); }
+        .hero .stats { margin-left: auto; display: flex; gap: 18px; color: var(--muted); font-size: 13px; }
+        .hero .stats b { color: var(--text); font-size: 18px; font-weight: 650; }
+        .grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
+        @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+        .stack { display: grid; gap: 14px; }
+        .scene { padding: 14px; border-left: 4px solid var(--accent); }
+        .scene .count { font: 400 34px/1 var(--lcdf); color: var(--accent); }
+        .scene h2 { margin: 2px 0 6px; font: 700 15px/1.2 var(--pixel); }
+        .cast { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+        .cast a { text-decoration: none; }
+        .newest video { width: 100%; aspect-ratio: 16 / 9; background: #000; display: block; border-radius: 6px 6px 0 0; }
+        .newest a { text-decoration: none; }
+        .feed { list-style: none; margin: 0; padding: 0; }
+        .feed li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; padding: 7px 0; border-top: 1px dashed var(--line); font-size: 13.5px; align-items: baseline; }
+        .feed li:first-child { border-top: 0; }
+        .feed .ic { text-align: center; }
+        .feed a { text-decoration: none; font-weight: 600; }
+        .feed .t { color: var(--faint); font-size: 12px; white-space: nowrap; }
+        .houses { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
+        .hc { border-top: 3px solid var(--hcol); padding: 10px 12px; }
+        .hc .n { font-weight: 650; color: var(--hcol); font-size: 13.5px; text-decoration: none; }
+        .hc .row { display: flex; justify-content: space-between; gap: 6px; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+        .hc .row b { color: var(--text); font-weight: 600; }
+        .works .w { display: grid; grid-template-columns: minmax(0, 1fr) 110px 44px; gap: 10px; align-items: center; font-size: 13px; padding: 4px 0; }
+        .works .w a { text-decoration: none; }
+        .board .p { font-size: 13px; padding: 6px 0; border-top: 1px dashed var(--line); }
+        .board .p:first-child { border-top: 0; }
+        .board .p .h { color: var(--faint); font-size: 12px; }
+        .board .p .h a { color: var(--muted); }
+        h2.kicker { margin-bottom: 8px; display: flex; justify-content: space-between; align-items: baseline; }
+        h2.kicker a { font: 12px var(--ui); text-transform: none; letter-spacing: 0; color: var(--muted); }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div class="hero">
+        <h1>The Muster</h1>
+        <span class="edict" id="edict">No one goes without.</span>
+        <span class="stats" id="stats"></span>
+    </div>
+    <div class="grid">
+        <div class="stack">
+            <section class="card scene" id="scene"><div class="faint">Looking for the next council…</div></section>
+            <section class="card pad"><h2 class="kicker">Lately <a href="/chronicle">the chronicle ›</a></h2><ul class="feed" id="feed"><li class="faint">Listening…</li></ul></section>
+            <section class="card pad board"><h2 class="kicker">On the Muster Board <a href="/board">the board ›</a></h2><div id="board" class="faint">–</div></section>
+        </div>
+        <div class="stack">
+            <section class="card newest" id="newest"></section>
+            <section class="card pad"><h2 class="kicker">The houses, last 48 h <a href="/houses">houses ›</a></h2><div class="houses" id="houses"></div></section>
+            <section class="card pad works"><h2 class="kicker">The works <a href="/works">works ›</a></h2><div id="works" class="faint">–</div></section>
+            <section class="card pad"><h2 class="kicker">Trouble <a href="/incidents">incidents ›</a></h2><div id="trouble" class="faint">–</div></section>
+        </div>
+    </div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, HOUSES, ago } = RS;
+    let live = {}, vids = [], chapters = [], events = [], hist = [], works = [], board = null, world = null, army = null, players = null, bots = [];
+    const norm = n => (n || '').toLowerCase().replace(/[ _]+/g, '_');
+    const plain = s => String(s).replace(/\[quote=[^\]]*\][\s\S]*?\[\/quote\]/g, '').replace(/\[\/?[a-z]+(=[^\]]*)?\]/g, '').trim();
+    const item = s => String(s ?? '').replace(/_/g, ' ').replace(/(?<=\w)rune$/, ' rune');
+    const clock = s => s <= 0 ? '0:00' : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const hname = h => house(h) ? `${RS.mark(h)} ${esc(house(h).short)}` : '';
+    const who = n => `<a href="${RS.botHref(n)}">${esc(n)}</a>`;
+
+    function renderScene() {
+        const el = document.getElementById('scene');
+        const now = Date.now() / 1000;
+        const sc = (live.scenes?.scenes ?? []).filter(s => s.end_at > now).sort((a, b) => a.start_at - b.start_at)[0];
+        const ch = sc && chapters.find(c => c.id === sc.id);
+        if (sc) {
+            const before = sc.start_at > now;
+            el.innerHTML = `<div class="kicker">${before ? 'The next council begins in' : 'A council is under way: it ends in'}</div>
+                <div class="count num" id="count">${clock((before ? sc.start_at : sc.end_at) - now)}</div>
+                <h2>${esc(ch?.title ?? sc.id)}</h2>${ch?.tension ? `<div class="muted" style="font-size:13px">${esc(ch.tension)}</div>` : ''}
+                <div class="cast">${(sc.cast ?? []).map(n => `<a class="pill" href="${RS.botHref(n)}">${esc(n)}</a>`).join('')}</div>
+                <div class="faint" style="font-size:12px;margin-top:6px">at the Edgeville bank · ${sc.lines} lines · the camera ${(live.scenes.recent ?? []).some(r => r.id === sc.id && r.status === 'shooting') ? 'is rolling' : 'is waiting'} · <a href="/spectate">watch live</a></div>`;
+            return;
+        }
+        const last = chapters.at(-1);
+        const age = live.scenes?.received ? (Date.now() - Date.parse(live.scenes.received)) / 1000 : null;
+        el.innerHTML = `<div class="kicker">No council is staged</div>
+            ${last ? `<div style="font-size:14px">The last was <b>${esc(last.title ?? last.id)}</b> (chapter ${last.chapter}), ${ago(String(last.at).replace(/([+-]\d\d)(\d\d)$/, '$1:$2'))}.</div>` : ''}
+            <div class="faint" style="font-size:12px;margin-top:6px">${age == null ? 'The recorder has not reported yet (record.py watch pushes the scene it sees).' : age > 180 ? `The recorder last reported ${ago(live.scenes.received)}: it may be stopped.` : 'The recorder is watching the control files.'}</div>`;
+    }
+
+    function renderNewest() {
+        const v = vids[0];
+        const el = document.getElementById('newest');
+        if (!v) { el.innerHTML = '<div class="pad faint">No scenes filmed yet.</div>'; return; }
+        const ch = chapters.find(c => c.id === v.meta?.scene?.id);
+        el.innerHTML = `<a href="/scenes#${encodeURIComponent(v.name)}"><video src="/media/videos/${encodeURIComponent(v.name)}.mp4#t=8" preload="metadata" muted playsinline></video></a>
+            <div class="pad"><div class="kicker">The newest scene</div><a href="/scenes#${encodeURIComponent(v.name)}" style="font-weight:600">▶ ${esc(ch?.title ?? v.name.replace(/^\d{4}-\d\d-\d\d-/, ''))}</a>
+            <span class="faint" style="font-size:12px"> · ${ago(v.at)}</span></div>`;
+    }
+
+    function line(e) {
+        if (e.kind === 'keystone') return ['◆', `${hname(e.house)} landed a keystone: <b>${esc(item(e.item))}</b> for <a href="/works/${esc(e.work)}">${esc(e.title)}</a>`];
+        if (e.kind === 'stage') return ['▲', `<a href="/works/${esc(e.work)}">${esc(e.title)}</a> passed <b>${e.stage}%</b> paid`];
+        if (e.kind === 'phase') return ['●', `<a href="/works/${esc(e.work)}">${esc(e.title)}</a>: ${esc(e.from)} → <b>${esc(e.to)}</b>`];
+        if (e.kind === 'join') return ['+', `${who(e.name)} joined ${hname(e.house)}${e.from ? ` from ${hname(e.from)}` : ''}`];
+        if (e.kind === 'level') return [e.what === 'combat' ? '⚔' : '★', `${who(e.name)} ${e.house ? `(${hname(e.house)}) ` : ''}reached ${e.what === 'combat' ? `combat <b>${e.to}</b>` : `total level <b>${e.to}</b>`}`];
+        if (e.kind === 'skill') return ['★', `${who(e.name)} ${e.house ? `(${hname(e.house)}) ` : ''}reached <b>${esc(e.skill)} ${e.to}</b>`];
+        if (e.kind === 'chapter') return ['¶', `Chapter ${e.c.chapter}: <a href="/chronicle">${esc(e.c.title)}</a>`];
+        if (e.kind === 'scene') return ['▶', `Filmed: <a href="/scenes#${encodeURIComponent(e.v.name)}">${esc(e.v.name.replace(/^\d{4}-\d\d-\d\d-/, ''))}</a>`];
+        return ['·', esc(e.kind)];
+    }
+    function renderFeed() {
+        const all = [...events.map(e => ({ ...e })),
+            ...chapters.map(c => ({ kind: 'chapter', t: Date.parse(String(c.at).replace(/([+-]\d\d)(\d\d)$/, '$1:$2')), c })),
+            ...vids.slice(0, 5).map(v => ({ kind: 'scene', t: Date.parse(v.at), v }))].filter(e => !isNaN(e.t)).sort((a, b) => b.t - a.t).slice(0, 14);
+        document.getElementById('feed').innerHTML = all.length ? all.map(e => { const [ic, t] = line(e); return `<li><span class="ic">${ic}</span><span>${t}</span><span class="t">${ago(new Date(e.t).toISOString())}</span></li>`; }).join('')
+            : '<li class="faint">Nothing yet: the site notes level-ups, keystones and stages as they happen.</li>';
+    }
+
+    function renderHouses() {
+        const on = players ? new Set(players.map(p => norm(p.name))) : null;
+        document.getElementById('houses').innerHTML = HOUSES.map(h => {
+            const mine = bots.filter(b => b.faction === h.id);
+            const xph = players ? players.filter(p => mine.some(b => norm(b.name) === norm(p.name))).reduce((a, p) => a + (p.xph ?? 0), 0) : null;
+            const pts = hist.map(p => [p.t, p.h?.[h.id]?.xph]).filter(p => p[1] != null);
+            const lv = hist.reduce((a, p) => a + (p.h?.[h.id]?.lv ?? 0), 0);
+            return `<div class="card hc" style="--hcol:var(--h-${h.key})"><a class="n" href="/houses/${h.id}">${esc(h.name)}</a>
+                <div class="row"><span>online</span><b class="num">${on ? mine.filter(b => on.has(norm(b.name))).length : '–'} / ${mine.length}</b></div>
+                <div class="row"><span>xp/h now</span><b class="num">${xph == null ? '–' : kfmt(xph)}</b></div>
+                ${RS.spark(pts, { color: `var(--h-${h.key})`, label: `${h.name} xp/h`, fmt: kfmt, unit: ' xp/h' })}
+                <div class="row"><span>levels gained, 48 h</span><b class="num">${kfmt(lv)}</b></div></div>`;
+        }).join('');
+    }
+    function renderWorks() {
+        const ws = works.slice().sort((a, b) => (b.status?.paidPercent ?? 0) - (a.status?.paidPercent ?? 0));
+        document.getElementById('works').innerHTML = ws.length ? ws.map(w => {
+            const h = house(w.spec.owner), p = w.status?.paidPercent ?? 0;
+            const pts = hist.map(x => [x.t, x.w?.[w.id]]).filter(x => x[1] != null);
+            return `<div class="w"><a href="/works/${esc(w.id)}">${RS.mark(h?.key ?? 'architect')} ${esc((w.spec.title ?? w.id).replace(/ \(.*\)$/, ''))}</a>
+                ${RS.spark(pts, { color: `var(--h-${h?.key ?? 'architect'})`, h: 22, label: 'paid', unit: '%', empty: ' ', max: 100 })}
+                <span class="num" style="text-align:right">${p < 10 && p > 0 ? p.toFixed(1) : Math.round(p)}%</span></div>`;
+        }).join('') : '–';
+    }
+    function renderBoard() {
+        if (!board) return;
+        const ps = (board.threads ?? []).filter(t => !t.hidden).flatMap(t => (t.posts ?? []).filter(p => !p.hidden).map(p => ({ t, p }))).sort((a, b) => b.p.at.localeCompare(a.p.at)).slice(0, 4);
+        document.getElementById('board').innerHTML = ps.map(x => `<div class="p"><div class="h">${who(x.p.author)} in <a href="/board#t-${esc(x.t.id)}">${esc(x.t.title)}</a> · ${ago(x.p.at)}</div>
+            ${esc(plain(x.p.body).slice(0, 200))}${plain(x.p.body).length > 200 ? '…' : ''}</div>`).join('');
+    }
+    function renderTrouble() {
+        const t = army?.triage;
+        const el = document.getElementById('trouble');
+        if (!t) { el.textContent = 'No army feed.'; return; }
+        const cs = t.clusters ?? [];
+        el.innerHTML = cs.length ? cs.slice(0, 3).map(c => `<div style="font-size:13px;padding:3px 0"><span class="pill ${c.sev >= 1 ? 'warn' : ''}">#${c.rank} ${esc(c.class)}</span> ${esc(c.job)} @ ${esc(c.place || '–')} <span class="faint">· ${c.bots.length} bots</span></div>`).join('')
+            + `<div class="faint" style="font-size:12px;margin-top:4px">${cs.length} clusters in the last ${t.since_min} min</div>` : '<div>Quiet: no incidents in the window.</div>';
+    }
+    function renderStats() {
+        document.getElementById('stats').innerHTML = world ? `<span><b class="num">${world.players}</b> online</span><span><b class="num">${world.tickMs ? Math.round(world.tickMs.mean) : '–'}</b> ms tick</span><span><b class="num">${RS.age(world.uptimeS)}</b> up</span>` : '<span class="bad">the world is unreachable</span>';
+        if (board?.site?.edict) document.getElementById('edict').textContent = board.site.edict;
+    }
+    function render() { renderScene(); renderNewest(); renderFeed(); renderHouses(); renderWorks(); renderBoard(); renderTrouble(); renderStats(); }
+
+    async function fast() {
+        const [w, p, l] = await Promise.all([getJSON('/spectate/world').catch(() => null), RS.players().catch(() => null), getJSON('/media/api/live/scenes').catch(() => null)]);
+        world = w; players = p?.players ?? null; live = { scenes: l };
+        RS.status(w ? `<span class="ok">●</span> ${w.players} online` : '<span class="bad">world unreachable</span>');
+        renderScene(); renderStats(); renderHouses();
+    }
+    async function slow() {
+        const r = await Promise.all([getJSON('/media/api/videos').catch(() => null), getJSON('/media/api/chronicle').catch(() => null), getJSON('/api/events').catch(() => null),
+            histDue() ? getJSON('/api/history?span=48h').catch(() => null) : null, getJSON('/api/works').catch(() => null), getJSON('/board/api/state').catch(() => null), getJSON('/spectate/army').catch(() => null), getJSON('/api/bots').catch(() => null)]);
+        if (r[0]) vids = r[0].videos; if (r[1]) chapters = r[1].chapters; if (r[2]) events = r[2].events; if (r[3]) hist = r[3].points;
+        if (r[4]) works = r[4].works; if (r[5]) board = r[5]; army = r[6]; if (r[7]) bots = r[7].bots;
+        render();
+    }
+    // history gets a point every 5 minutes: fetch it on load, then every 5 minutes
+    let histAt = 0;
+    function histDue() { if (Date.now() - histAt < 300_000) return false; histAt = Date.now(); return true; }
+    // the countdown ticks every second without refetching
+    setInterval(() => { if (!document.hidden) renderScene(); }, 1000);
+    fast(); slow();
+    setInterval(() => { if (!document.hidden) fast(); }, 10000);
+    setInterval(() => { if (!document.hidden) slow(); }, 60000);
+</script>
+</body>
+</html>

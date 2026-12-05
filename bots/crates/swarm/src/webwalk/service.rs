@@ -12,7 +12,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use super::graph::{Caps, Graph};
@@ -127,7 +128,7 @@ impl Service {
     }
 
     fn finish(&self, key: Key, res: Result<Render, String>) {
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock();
         i.inflight.remove(&key);
         match res {
             Ok(r) => {
@@ -150,22 +151,22 @@ impl Service {
         // the shared service (its own pod, webwalk/remote.rs) when this process uses one and it answers
         if let Some(r) = super::remote::active() { if let Some(l) = r.lookup(&key, from, goal, caps, avoid) { return l; } }
         {
-            let mut i = self.inner.lock().unwrap();
+            let mut i = self.inner.lock();
             if let Some(r) = i.ready.get(&key).cloned() { i.hits += 1; return Lookup::Ready(r); }
             if let Some((e, t)) = i.failed.get(&key) { if t.elapsed() < FAIL_TTL { return Lookup::Failed(e.clone()); } }
             if i.inflight.contains(&key) { return Lookup::Pending; }
         }
-        if let Some(r) = self.join(&key, from) { self.inner.lock().unwrap().joins += 1; return Lookup::Ready(r); }
-        let mut i = self.inner.lock().unwrap();
+        if let Some(r) = self.join(&key, from) { self.inner.lock().joins += 1; return Lookup::Ready(r); }
+        let mut i = self.inner.lock();
         i.inflight.insert(key.clone());
         drop(i);
-        let _ = self.tx.lock().unwrap().send((key, goal.clone(), caps.clone(), avoid.clone()));
+        let _ = self.tx.lock().send((key, goal.clone(), caps.clone(), avoid.clone()));
         Lookup::Pending
     }
 
     /// A cached trip to the same goal that passes near `from`: walk onto it (one certified click), then follow it.
     fn join(&self, key: &Key, from: (u8, i32, i32)) -> Option<Arc<Render>> {
-        let cands: Vec<Arc<Render>> = self.inner.lock().unwrap().by_goal.get(&GoalKey { goal: key.goal.clone(), caps: key.caps, avoid: key.avoid }).cloned()?;
+        let cands: Vec<Arc<Render>> = self.inner.lock().by_goal.get(&GoalKey { goal: key.goal.clone(), caps: key.caps, avoid: key.avoid }).cloned()?;
         thread_local! { static PF: std::cell::RefCell<PathFinder> = std::cell::RefCell::new(PathFinder::new()); }
         let mut best: Option<(i32, Arc<Render>, usize, (i32, i32))> = None;
         for r in &cands {
@@ -197,19 +198,19 @@ impl Service {
         let tiles = steps.iter().map(|s| if let Step::Walk { tiles, .. } = s { *tiles as u32 } else { 0 }).sum();
         let j = Render { from, goal: r.goal.clone(), steps, tiles, doors: r.doors, cost: r.cost, risk: r.risk, coins: r.coins, ms: 0, version: r.version.clone() };
         let j = Arc::new(j);
-        self.inner.lock().unwrap().ready.insert(key.clone(), j.clone());
+        self.inner.lock().ready.insert(key.clone(), j.clone());
         Some(j)
     }
 
     /// Record a finished trip (measured ticks) for the ETA and the cache's stats
     pub fn measured(&self, key: &str, ticks: u64, ok: bool) {
         if let Some(r) = super::remote::active() { r.fire(serde_json::json!({ "op": "measured", "key": key, "ticks": ticks, "ok": ok })); }
-        let mut i = self.inner.lock().unwrap();
+        let mut i = self.inner.lock();
         let s = i.stats.entry(key.to_string()).or_default();
         if ok { s.n += 1; s.ticks += ticks; } else { s.fails += 1; }
         if let Some(f) = i.file.as_mut() { let _ = writeln!(f, "{}", serde_json::json!({ "stat": key, "ticks": ticks, "ok": ok })); }
     }
     /// (renders, exact hits, joins, cached trips)
-    pub fn counters(&self) -> (u64, u64, u64, usize) { let i = self.inner.lock().unwrap(); (i.renders, i.hits, i.joins, i.ready.len()) }
+    pub fn counters(&self) -> (u64, u64, u64, usize) { let i = self.inner.lock(); (i.renders, i.hits, i.joins, i.ready.len()) }
     pub fn graph(&self) -> &'static Graph { self.g }
 }

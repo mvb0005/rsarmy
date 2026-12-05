@@ -1,6 +1,7 @@
 # The RC group's pod (docs/BOTS.md): crafter, runners, ferries, miners, bank ferries, couriers, mule. The same
 # template as swarm.yaml (keeper sidecar, deploys without logouts), running --groups rc; the other groups run in
-# `swarm`. No spectate feed here yet: one feed per world (the engine keeps a single army blob).
+# `swarm`. Its feed sidecar is triage-only (triage.json for the Bot controller): the engine keeps a single army blob,
+# which swarm-0's feed owns.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata: {name: swarm-rc}
@@ -48,6 +49,19 @@ spec:
           resources:
             requests: {cpu: 500m, memory: 512Mi}
             limits: {memory: 1536Mi}
+        # the triage-only feed: this pod's .tui/triage.json each minute, for its Bot controller's lastIncident
+        # (kube_bots.rs; audit 2026-11-28 F8). It never POSTs: swarm-0's feed owns the engine's single army blob.
+        - name: feed
+          image: rsarmy/swarm:dev
+          imagePullPolicy: Never
+          command: [python3, /app/scripts/spectate-feed.py, triage]
+          env:
+            - {name: RSARMY_IN_POD, value: "1"}
+          volumeMounts:
+            - {name: state, mountPath: /app/.tui}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
   volumeClaimTemplates:
     - metadata: {name: state}
       spec:

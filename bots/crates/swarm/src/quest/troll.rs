@@ -44,7 +44,7 @@ pub const KEEP: &[u16] = &[BOOTS, PRISON_KEY, GODRIC_KEY, LAW_TALISMAN, COINS];
 
 // ---------- the areas along the way (fitted with quest::boxes fit from their seeds) ----------
 
-pub const BOXES: &[&Area] = &[&ROCKS_N, &MID, &WEST, &ARENA, &ARENA_N, &PASS, &LOWER, &TOP, &MIDDLE, &CELL_STAIRS, &PRISON, &BACK];
+pub const BOXES: &[&Area] = &[&ROCKS_N, &MID, &WEST, &ARENA, &ARENA_N, &PASS, &LOWER, &TOP, &MIDDLE, &CELL_STAIRS, &PRISON, &BACK, &HALL];
 const ROCKS_N_R: &[Rect] = &[
     (0, 2856, 2857, 3613, 3614), (0, 2855, 2856, 3615, 3615), (0, 2854, 2855, 3616, 3616),
     (0, 2853, 2854, 3617, 3617), (0, 2852, 2853, 3618, 3618), (0, 2851, 2852, 3619, 3619),
@@ -159,6 +159,24 @@ pub const PASS: Area = Area::region("troll::in_pass", PASS_R, &[(0, 2907, 10019)
 /// one walk from the pass's north exit to the stronghold door (the mountain shortcut rocks aren't needed)
 pub const LOWER: Area = Area::region("troll::in_trollheim", LOWER_R, &[(0, 2908, 3654), (0, 2840, 3690)], "Trollheim from the pass to the stronghold");
 pub const TOP: Area = Area::region("troll::stronghold_top", TOP_R, &[(2, 2837, 10090), (2, 2841, 10107)], "the stronghold's top floor (the generals)");
+/// The generals' hall (troll_general 1115-1117 spawn 2831,10086 / 2822,10073 / 2829,10100: m44_157.jm2), west of TOP's
+/// entrance strip behind a blocked strip at x 2833-2834; its one door is 3776 at 2838,10057 (fit from the spawns, doors closed).
+/// From the strip the server's path to a general ends on 2835,10086: "I can't reach that!" (Ivo, Ned, Wyn Steel, 2026-11-28).
+const HALL_R: &[Rect] = &[
+    (2, 2833, 2834, 10053, 10053), (2, 2832, 2835, 10054, 10054), (2, 2832, 2836, 10055, 10055), (2, 2831, 2836, 10056, 10056),
+    (2, 2831, 2838, 10057, 10057), (2, 2829, 2836, 10058, 10058), (2, 2828, 2836, 10059, 10060), (2, 2827, 2835, 10061, 10062),
+    (2, 2826, 2834, 10063, 10064), (2, 2826, 2833, 10065, 10066), (2, 2825, 2833, 10067, 10067), (2, 2826, 2832, 10068, 10068),
+    (2, 2822, 2832, 10069, 10069), (2, 2821, 2832, 10070, 10071), (2, 2822, 2832, 10072, 10072), (2, 2821, 2832, 10073, 10075),
+    (2, 2822, 2832, 10076, 10076), (2, 2823, 2831, 10077, 10077), (2, 2824, 2828, 10078, 10079), (2, 2825, 2828, 10080, 10080),
+    (2, 2825, 2827, 10081, 10081), (2, 2825, 2826, 10082, 10082), (2, 2824, 2830, 10083, 10083), (2, 2823, 2832, 10084, 10089),
+    (2, 2824, 2827, 10090, 10090), (2, 2824, 2829, 10091, 10091), (2, 2825, 2831, 10092, 10092), (2, 2825, 2832, 10093, 10093),
+    (2, 2826, 2832, 10094, 10094), (2, 2829, 2831, 10095, 10095), (2, 2829, 2830, 10096, 10098), (2, 2829, 2831, 10099, 10099),
+    (2, 2828, 2832, 10100, 10100), (2, 2828, 2833, 10101, 10102), (2, 2830, 2834, 10103, 10103), (2, 2831, 2834, 10104, 10104),
+    (2, 2832, 2835, 10105, 10106), (2, 2832, 2833, 10107, 10107), (2, 2833, 2833, 10108, 10109)];
+pub const HALL: Area = Area::room("troll::in_generals_hall", HALL_R, &[(2, 2830, 10086), (2, 2822, 10073), (2, 2829, 10100)]);
+/// a stand tile in the hall beside the general's spawn (web walking takes the door)
+pub const IN_HALL: (u8, i32, i32) = (2, 2830, 10086);
+pub fn in_generals_hall(w: &World) -> bool { HALL.at(w) }
 pub const MIDDLE: Area = Area::region("troll::stronghold_mid", MIDDLE_R, &[(1, 2841, 10108), (1, 2847, 10107)], "the stronghold's middle floor");
 pub const CELL_STAIRS: Area = Area::region("troll::by_prison_stairs", CELL_STAIRS_R, &[(1, 2848, 10107), (1, 2851, 10107)], "past the prison door");
 pub const PRISON: Area = Area::region("troll::in_prison", PRISON_R, &[(0, 2852, 10105), (0, 2833, 10079), (0, 2823, 10050)], "the cells and the back exit");
@@ -258,14 +276,18 @@ pub const TROLLHEIM_ROCKS_E: Do = hop!(3748, 2910, 3687, (0, 2909, 3687), (2911,
 
 pub const STRONGHOLD_IN: Do = hop!(3771, 2839, 3689, (0, 2840, 3690), (2837, 10090));
 pub const STRONGHOLD_OUT: Do = hop!(3774, 2838, 10090, (2, 2837, 10090), (2840, 3690));
-/// troll_stronghold_stairstop 2,2843,10108 (angle north: −2, −1 level) and up again by the stairs 1,2842,10108 (+3, +1)
-pub const DOWN_TO_1: Do = hop!(3789, 2843, 10108, (2, 2841, 10107), (2841, 10108), 0);
+/// troll_stronghold_stairstop 2,2843,10108 (angle north: −2, −1 level) and up again by the stairs 1,2842,10108 (+3, +1).
+/// Its `forceapproach=north` turns with the angle: a stairstop at angle north is operated from the EAST side only
+/// (2845,10108 / 2845,10109: where the stairs up land, +3), not the west or south. Standing at 2841,10107 the server's
+/// path to the loc ended with "I can't reach that!" (Ivo, Ned Steel, 2026-12-02: 6 timeouts, 'QUEST troll STUCK').
+pub const DOWN_TO_1: Do = hop!(3789, 2843, 10108, (2, 2845, 10108), (2841, 10108), 0);
 pub const UP_TO_2: Do = hop!(3788, 2842, 10108, (1, 2841, 10108), (2845, 10108));
 /// the prison door 1,2848,10107 (angle west: its tile is the east side); the key on the first opening
 pub const PRISON_DOOR_IN: Do = hop!(3780, 2848, 10107, (1, 2847, 10107), (2848, 10107), 0);
 pub const PRISON_DOOR_OUT: Do = hop!(3780, 2848, 10107, (1, 2848, 10107), (2847, 10107), 0);
 /// troll_stronghold_stairstop 1,2852,10107 (angle west: 0, −2, −1 level) and up by the stairs 0,2852,10106 (0, +3, +1)
-pub const DOWN_TO_0: Do = hop!(3789, 2852, 10107, (1, 2851, 10107), (2852, 10105));
+/// (angle west: forceapproach north stays north: operated from the north side, 2852,10109 / 2853,10109 where the stairs up land)
+pub const DOWN_TO_0: Do = hop!(3789, 2852, 10107, (1, 2852, 10109), (2852, 10105));
 pub const UP_TO_1: Do = hop!(3788, 2852, 10106, (0, 2852, 10105), (2852, 10109));
 /// troll_stronghold_exit 0,2823,10048 → 2827,3646 (the secret door's outside)
 pub const BACK_EXIT: Do = hop!(3761, 2823, 10048, (0, 2823, 10050), (2827, 3646));
@@ -389,7 +411,8 @@ fn step(stage: usize, w: &World) -> Do {
                 // Dad: fight until he gives up, then let him be
                 (10, Spot::Arena) => Do::Fight { npc: DAD, at: AT_DAD, choices: &["I'll be going now."] },
                 (10, s) => outward(s, false).unwrap_or(ARENA_IN),
-                // a general's prison key
+                // a general's prison key, from inside their hall (the entrance strip only sees them across a blocked strip)
+                (20, Spot::Top) if !w.has(PRISON_KEY) && !in_generals_hall(w) => Do::Travel { at: IN_HALL, r: 1 },
                 (20, Spot::Top) if !w.has(PRISON_KEY) => Do::Kill { npc: GENERAL, at: AT_GENERAL, drop: PRISON_KEY },
                 (20, Spot::Prison | Spot::Back) => homeward(s).unwrap(),
                 (20, s) => outward(s, true).unwrap_or(BACK_EXIT),
@@ -514,6 +537,22 @@ mod tests {
         assert_eq!(refuge(&at(2896, 3530, 0)), None, "Burthorpe: the stage's own safe spot");
     }
 
+    /// the stairs-down hops stand where the engine lets the loc be operated (the generated transports' approach tiles,
+    /// which come from reachedLoc with forceapproach): the first version stood west of the stairstop and never got down
+    #[test]
+    fn the_stairstop_hops_stand_on_the_approach_side() {
+        let Ok(t) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/webwalk/transports.json")) else { return };
+        let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+        for (hop, loc, x, z) in [(DOWN_TO_1, 3789u16, 2843, 10108), (DOWN_TO_0, 3789, 2852, 10107)] {
+            let Do::Locs { at, .. } = hop else { panic!() };
+            let ok = v["transports"].as_array().unwrap().iter().any(|tr| {
+                tr["loc"][0] == loc && tr["loc"][1] == x && tr["loc"][2] == z && tr["level"] == at.0
+                    && tr["edges"].as_array().unwrap().iter().any(|e| e[0] == at.1 && e[1] == at.2)
+            });
+            assert!(ok, "{loc} at {x},{z}: stand {at:?} is not an approach tile of the loc");
+        }
+    }
+
     #[test]
     fn steps_along_the_way() {
         let mut w = at(2896, 3530, 0);
@@ -529,7 +568,7 @@ mod tests {
             b.bank_seen = true; b.bank.slots = vec![Some((BOOTS, 19))];
             assert_eq!(step(1, &b), Do::WithdrawN { obj: BOOTS, n: 1, booth: crate::ids::LOC_BANK_BOOTH_DRAYNOR });
             let mut hut = at(2821, 3555, 0); hut.texts = w.texts.clone(); hut.inv.slots[0] = Some((COINS, 500));
-            assert!(matches!(step(1, &hut), Do::TalkFor { npc: TENZING, gets: BOOTS, .. }), "{:?}", step(1, &hut));
+            assert!(matches!(step(1, &hut), Do::TalkFor { npc: crate::quest::death::TENZING, gets: BOOTS, .. }), "{:?}", step(1, &hut));
             w.worn.slots[10] = Some((BOOTS, 1));
             let w2 = { let mut x = at(2905, 3615, 0); x.texts = w.texts.clone(); x.worn = w.worn.clone(); x };
             assert!(matches!(step(1, &w2), Do::Fight { npc: DAD, .. }));
@@ -537,10 +576,19 @@ mod tests {
             j(&mut top, "I have defeated the Troll Champion.");
             // the prayers are the flick controller's (duel::flick_frame): the spec never toggles one, on or off
             top.stats.insert(crate::duel::PRAYER, (60000, 44));
+            // the entrance strip (and the strip tile the server's path ended on, 2835,10086) walks into the generals' hall first
+            assert_eq!(step(3, &top), Do::Travel { at: IN_HALL, r: 1 });
+            let mut strip = at(2835, 10086, 2); strip.worn = w.worn.clone(); strip.texts = top.texts.clone();
+            assert_eq!(step(3, &strip), Do::Travel { at: IN_HALL, r: 1 }, "across the blocked strip from the general");
+            let mut hall = at(IN_HALL.1, IN_HALL.2, 2); hall.worn = w.worn.clone(); hall.texts = top.texts.clone();
+            hall.stats = top.stats.clone();
+            assert_eq!(spot(&hall), Some(Spot::Top), "the hall is part of TOP");
             for on in [0, 1] {
-                top.varps.insert(crate::duel::VARP_PROTECT_MELEE, on);
-                assert!(matches!(step(3, &top), Do::Kill { npc: GENERAL, drop: PRISON_KEY, .. }), "Protect {on}");
+                hall.varps.insert(crate::duel::VARP_PROTECT_MELEE, on);
+                assert!(matches!(step(3, &hall), Do::Kill { npc: GENERAL, drop: PRISON_KEY, .. }), "Protect {on}");
             }
+            for (x, z) in [(2822, 10073), (2829, 10100)] { assert!(HALL.has(x, z, 2), "general spawn {x},{z} in the hall"); }
+            for (x, z) in [(2835, 10086), (2837, 10090), (2841, 10107)] { assert!(!HALL.has(x, z, 2), "{x},{z} is the entrance strip"); }
             top.inv.slots[1] = Some((PRISON_KEY, 1));
             assert_eq!(step(3, &top), DOWN_TO_1, "key in hand, Protect still on: on down");
             let mut pr = at(2835, 10080, 0); pr.worn = w.worn.clone();

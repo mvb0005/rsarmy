@@ -13,6 +13,13 @@ pub const FAL_WEST_BOOTH: (u16, i32, i32) = (LOC_BANK_BOOTH, 2946, 3367);
 pub const NATURE_TALISMAN: u16 = 1462; // nature_talisman (runecraft.obj)
 pub const NATURE_RUNE: u16 = 561; // naturerune
 pub const CERT_BODY_TALISMAN: u16 = 1447; // noted body talisman (deposit un-notes it)
+// the elemental altars (obj.pack; notes are obj + 1)
+pub const FIRE_RUNE: u16 = 554; // firerune
+pub const WATER_RUNE: u16 = 555; // waterrune
+pub const EARTH_RUNE: u16 = 557; // earthrune
+pub const EARTH_TALISMAN: u16 = 1440;
+pub const FIRE_TALISMAN: u16 = 1442;
+pub const WATER_TALISMAN: u16 = 1444;
 pub const BRONZE_PICKAXE: u16 = 1265;
 pub const COINS: u16 = 995;
 pub const NPC_GENERAL_STORE: u16 = 520; // generalshopkeeper1, Lumbridge (3209,3247)

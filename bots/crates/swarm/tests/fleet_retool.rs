@@ -6,7 +6,8 @@
 // - Eli Potter (421 coins, 25 raw fish) timed out at Bob's counter: no free slot for the pickaxe;
 // - Juno Baker (28 iron ore, 0 coins) sat at the coin desk: a trade can't put coins in a full pack holding none.
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use swarm::army::{Job, Live, Member, Shared};
 use swarm::exec::{Action, BankOp, Cond, Exec};
 use swarm::routes::Route;
@@ -54,7 +55,7 @@ fn bot(at: (i32, i32), inv: &[(u16, u32)]) -> World {
 
 fn plan(m: &Member, w: &World, rt: &HashMap<String, Route>, sh: &Arc<Mutex<Shared>>) -> Vec<Action> { swarm::fleet::plan(m, w, rt, &mut Default::default(), sh) }
 fn labels(v: &[Action]) -> Vec<String> { v.iter().map(|a| a.label()).collect() }
-fn need(sh: &Arc<Mutex<Shared>>, name: &str) -> Option<u32> { sh.lock().unwrap().fleet.coin_need.get(name).copied() }
+fn need(sh: &Arc<Mutex<Shared>>, name: &str) -> Option<u32> { sh.lock().fleet.coin_need.get(name).copied() }
 fn banks(v: &[Action]) -> bool { v.iter().any(|a| matches!(a, Action::BankOps { .. } | Action::Bank { .. })) }
 fn withdraws_coins(v: &[Action]) -> bool { v.iter().any(|a| matches!(a, Action::BankOps { ops, .. } if ops.iter().any(|o| matches!(o, BankOp::Withdraw { obj: COINS, .. })))) }
 
@@ -90,7 +91,7 @@ fn paid_worker_walks_to_the_shop_with_its_coins() {
     // went back into the bank (the fisher then asked the treasury again, forever)
     let pip = member("Pip Delver", Job::Fisher, "fish_rimmington");
     let sh = shared(10_000, true, &pip);
-    sh.lock().unwrap().fleet.coin_need.insert("Pip Delver".into(), 5);
+    sh.lock().fleet.coin_need.insert("Pip Delver".into(), 5);
     let p = plan(&pip, &bot(TREASURY, &[(COINS, 5), (1623, 1)]), &rt, &sh);
     assert!(!p.is_empty() && !banks(&p), "Lumbridge → Gerrant's: {:?}", labels(&p));
     assert_eq!(need(&sh, "Pip Delver"), None, "off the treasury's book once paid");
@@ -159,21 +160,21 @@ fn coin_desk_lets_go_of_an_unpayable_worker() {
     // Juno Baker at the coin desk: 28 iron ore, no coins, 3,700 registered for an adamant pickaxe
     let juno = member("Juno Baker", Job::Digger, "iron_rimmington");
     let sh = shared(3958, true, &juno);
-    sh.lock().unwrap().fleet.coin_need.insert("Juno Baker".into(), 3700);
+    sh.lock().fleet.coin_need.insert("Juno Baker".into(), 3700);
     let mut w = bot((3225, 3222), &std::iter::repeat_n((440, 1), 28).collect::<Vec<_>>());
     w.worn.slots = vec![Some((1265, 1))];
     w.stats.insert(14, (0, 32));
     let mut ex = exec(&rt);
     think("Juno Baker", &mut w, &sh, &mut ex);
-    { let s = sh.lock().unwrap(); assert_eq!(s.fleet.coin_need.get("Juno Baker"), None); assert_ne!(s.live["Juno Baker"].state, "at the desk"); }
+    { let s = sh.lock(); assert_eq!(s.fleet.coin_need.get("Juno Baker"), None); assert_ne!(s.live["Juno Baker"].state, "at the desk"); }
     assert!(ex.busy(), "plan() ran again (it banks the ore)");
     // a worker the treasury can pay stays in line
     let vic = member("Vic Cooper", Job::Woodcutter, "trees_willow");
     let sh = shared(10_000, true, &vic);
-    sh.lock().unwrap().fleet.coin_need.insert("Vic Cooper".into(), 18);
+    sh.lock().fleet.coin_need.insert("Vic Cooper".into(), 18);
     let mut w = bot((3225, 3222), &[(COINS, 3)]);
     think("Vic Cooper", &mut w, &sh, &mut exec(&rt));
-    let s = sh.lock().unwrap();
+    let s = sh.lock();
     assert_eq!(s.fleet.coin_need.get("Vic Cooper"), Some(&18));
     assert_eq!(s.live["Vic Cooper"].state, "at the desk");
     assert!(s.desks.get("coin_out").is_some_and(|d| d.queue.iter().any(|n| n == "Vic Cooper")));

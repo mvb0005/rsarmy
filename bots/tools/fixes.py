@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """The fix ledger for every job: ship, record what should change, and let the watchdog check it live.
 
-    bots/tools/fixes.py add --scope SCOPE --sha SHA --class CLASS --expect "TEXT" [--by NAME]
+    bots/tools/fixes.py add --scope SCOPE --sha SHA --class CLASS --expect "TEXT" [--by NAME] [--at X,Z[,R]] [--match REGEX]
     bots/tools/fixes.py check [--grace MIN] [--all]
     bots/tools/fixes.py close SHA --verdict confirmed|regressed|superseded [--note TEXT]
 
 SCOPE is `quest:<id>`, `job:<Job>` (e.g. job:Buyer, job:Fisher) or `bot:<Name>`. CLASS is a triage class
 (bots/tools/triage.py CLASSES: path, reach, relog-loop, recover-help, trade-watchdog, …), or for a quest scope also a
 quest-stuck class (path, stage-cap, loop, bank-missing, reach/op, …); `new` = a new feature or a diagnostic line.
+`--match REGEX` narrows it further: only an incident whose line (or STUCK report) matches counts against the fix, so a
+desk fix isn't REGRESSED by another desk's failure of the same class (439f957 / 769d1b4 by qm_iron, audit 2026-11-28 F11).
 
 A fix is assumed to work when it ships. `check` gives each open fix a verdict from what happened since it shipped
 (plus `--grace`, default 10 min, for the reload):
@@ -52,6 +54,11 @@ def qklass(why):
         if re.search(p, why): return k
     return "other"
 
+def matches(e, text):
+    """Does an incident's text count against fix `e`? Always, unless the fix has a `match` regex the text misses."""
+    rx = e.get("match")
+    return not rx or re.search(rx, text or "") is not None
+
 def entries():
     fixes, closed = {}, {}
     if LEDGER.exists():
@@ -70,6 +77,8 @@ def main():
     p.add_argument("--at", default="", help="X,Z[,R]: also REGRESSED by any severity ≥ 2 incident of a bot within R (16) "
                    "tiles of X,Z, whatever its job or class (pockets, doors, spots: the Waterfall chalice room fix was filed "
                    "as quest:waterfall recover-help while its regression showed as Duelist relog-loop and reach, 2026-11-19)")
+    p.add_argument("--match", default="", help="REGEX (Python re, searched): only an incident whose line (or STUCK report) "
+                   "matches counts against this fix; the scope x class (x --at) filter still applies")
     p = sub.add_parser("check"); p.add_argument("--time", action="store_true", help="per-stage timings on stderr"); p.add_argument("--grace", type=float, default=10); p.add_argument("--all", action="store_true")
     p = sub.add_parser("close"); p.add_argument("sha"); p.add_argument("--verdict", required=True, choices=["confirmed", "regressed", "superseded"]); p.add_argument("--note", default="")
     a = ap.parse_args()
@@ -80,6 +89,10 @@ def main():
         known = [k for k, _, _ in T.CLASSES] + [k for k, _ in QCLASSES] + ["new", "other"]
         if cls not in known: sys.exit(f"--class must be one of {sorted(set(known))}")
         e = {"t": int(time.time()), "scope": a.scope, "sha": a.sha, "class": cls, "expect": a.expect, "by": a.by}
+        if a.match:
+            try: re.compile(a.match)
+            except re.error as x: sys.exit(f"--match is not a valid regex: {x}")
+            e["match"] = a.match
         if a.at:
             xs = [int(v) for v in a.at.split(",")]
             e["at"] = [xs[0], xs[1], xs[2] if len(xs) > 2 else 16]
@@ -112,13 +125,12 @@ def main():
     # lists from its window start. The index is rebuilt (rarely) when a fix's window starts before it.
     import bisect, functools
     def who_of(msg, bot):
-        m = T.NAME.match(msg); who = m.group(1).replace("TRAVEL ", "").replace("RATE ", "") if m else bot
+        who = T.who_body(msg, bot)[0]
         d = T.DESK.search(msg)
         return d.group(2) if d else who
     @functools.lru_cache(maxsize=None)
     def klass_of(msg):  # lazy: only the rows a fix's own bots show up in are classified
-        m = T.NAME.match(msg)
-        return T.klass(msg[m.end():] if m else msg)
+        return T.klass(T.who_body(msg)[1])
     _idx = {"floor": None, "by": {}, "k": {}}
     def by_who(t0):
         if _idx["floor"] is None or t0 < _idx["floor"]:
@@ -142,15 +154,16 @@ def main():
                     if e is None: e = kk[k] = ([], [])
                     e[0].append(t); e[1].append(msg)
         return kk
-    def hits_of(whos, t0, want):
-        """[(t, class, msg300)] at/after t0 of the bots in `whos`, for the classes `want(k)` accepts."""
+    def hits_of(whos, t0, want, e=None):
+        """[(t, class, msg300)] at/after t0 of the bots in `whos`, for the classes `want(k)` accepts (and, given a fix,
+        only the lines its `match` regex finds)."""
         by = by_who(t0); out = []
         for w in whos:
             if w in by:
                 for k, (ts, ms) in by_class(w).items():
                     if want(k):
                         i = bisect.bisect_left(ts, t0)
-                        out.extend((ts[j], k, ms[j][:300]) for j in range(i, len(ts)))
+                        out.extend((ts[j], k, ms[j][:300]) for j in range(i, len(ts)) if e is None or matches(e, ms[j]))
         return out
     def last_event(whos, t0):
         by = by_who(t0)
@@ -190,19 +203,20 @@ def main():
         hits, done, active, first_active = [], 0, 0, None
         if kind == "quest":
             hits = [(s.get("t", 0), f"{s.get('bot')}: {str(s.get('why'))[:220]} | seen: {str(s.get('seen'))[:220]}") for s in stucks
-                    if s.get("t", 0) >= since and s.get("quest") == what and (e["class"] in ("new", "other") or qklass(str(s.get("why", ""))) == e["class"])]
+                    if s.get("t", 0) >= since and s.get("quest") == what and (e["class"] in ("new", "other") or qklass(str(s.get("why", ""))) == e["class"])
+                    and matches(e, f"{s.get('bot')}: {s.get('why')} | seen: {s.get('seen')}")]
             done_t = quest_done(what, since)
         else:
             bots = {n for n, j in jobs.items() if (j or "").lower() == what.lower()} if kind == "job" else {what}
             last_t = last_event(bots, since)
             if e["class"] not in ("new", "other"):
-                hits = [(t, m300) for t, k, m300 in hits_of(bots, since, lambda k, c=e["class"]: k == c)]
+                hits = [(t, m300) for t, k, m300 in hits_of(bots, since, lambda k, c=e["class"]: k == c, e)]
         if e.get("at"):
             ax, az, ar = e["at"]
             # each bot's latest position since the fix (snapshots, once a minute) near the spot
             near = {n for n, x, z in latest(db, "x, y", since)
                     if x is not None and abs(x - ax) <= ar and abs(z - az) <= ar}
-            for t, k, m300 in hits_of(near, since, lambda k: T.SEV.get(k, 0) >= 2):
+            for t, k, m300 in hits_of(near, since, lambda k: T.SEV.get(k, 0) >= 2, e):
                 if True: hits.append((t, f"[{k} near {ax},{az}] {m300[:260]}"))
         hits.sort(); tm(f"fix {e['sha'][:8]} {e['scope']}")
         recent = [h for h in hits if h[0] >= recent0]
@@ -215,7 +229,7 @@ def main():
         # (live: a refused reload kept the old binary running while three fixes counted as shipped, 2026-11-19)
         verdict = ("NOT-LIVE" if not live else "REGRESSED" if recent else "CONFIRMED" if done else "STALE" if age > 24 else "PENDING")
         lv = (f"live {live}" if live else f"not in running sha {missing[:12]}" if missing else "no restart since the commit")
-        print(f"{verdict:9} {e['sha'][:8]} {e['scope']:18} [{e['class']}] {age:4.1f} h  {lv}  regressed-since-reload: {len(recent)}"
+        print(f"{verdict:9} {e['sha'][:8]} {e['scope']:18} [{e['class']}{' ~/' + e['match'] + '/' if e.get('match') else ''}] {age:4.1f} h  {lv}  regressed-since-reload: {len(recent)}"
               f"  (lifetime {len(hits)})  — expect: {e['expect'][:90]}")
         if recent:
             t, h = recent[-1]

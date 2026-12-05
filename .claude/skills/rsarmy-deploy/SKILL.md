@@ -43,10 +43,22 @@ see the world is ready" long before it is.
    logs in last. Tell the bot sessions before and after a restart.
    **A world restart logs every bot out**, keeper or not: the keeper only covers army container restarts. So any
    change to `world.yaml`'s pod template (env, probes, image) costs the whole army a relog (~12 min). Batch them.
+   **A content change changes the cache CRCs** (2026-12-04, the Farming + Slayer release): the armies fetch `/crc`
+   once at process start, so after the restart every login fails with `login failed: 6 (revision/crc/rsa mismatch)`
+   and `players` stays 0. Redeploy the armies (which the regenerated webwalk data needs anyway):
+   `scripts/swarm.sh image && scripts/swarm.sh webwalk-deploy && for s in swarm swarm-wood swarm-rc; do SWARM=$s scripts/swarm.sh deploy; done`.
+   `scripts/gen-webwalk.sh` reads the local pack: run `npm run clean && npm run build` in `server/engine` first.
 4. On failure, use `/rsarmy-status` for logs. Typical causes:
    - `db-migrate` restarting 2–3× on a fresh cluster is normal (MariaDB is still initialising). More than ~10 means the DB is broken.
    - Engine pods stuck in `Init:0/1`: the `wait-db` init container is waiting for the DB **and** the migrated schema. Check `kubectl --context rsarmy -n rsarmy logs <pod> -c wait-db`.
    - A config value that seems ignored: the engine only reads `world.json`, which the entrypoint generates from env using the upstream legacy `.env` names (`infra/docker/entrypoint.sh`). Check the `[rsarmy] node … login … db …` line at the top of the pod log.
+
+## Pitfall (2026-11-28): up.sh applies the whole overlay, spectate-web included
+`kubectl apply -k infra/k8s/overlays/dev` also applies `spectate-web.yaml`. If a component's live manifest came from an
+unmerged branch, up.sh from main reverts it. That day the Muster Board lost its `/data` volume, `BOARD_DB` and
+`BOARD_TOKEN` (500 "unable to open database file") until `scripts/spectate-web.sh` re-ran from main; the PVC kept the
+data. Every live component must be on main before an up.sh (memory deploy-from-main). After an up.sh, check
+`curl -s -o /dev/null -w '%{http_code}' localhost:8899/board/api/state` returns 200.
 
 ## Facts (2026-11-19)
 - The world Services (`world`, `world-0`) set `publishNotReadyAddresses: true`. There's one world pod, and when its

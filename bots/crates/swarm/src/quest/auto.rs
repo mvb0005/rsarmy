@@ -62,7 +62,8 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{LazyLock, OnceLock};
+use parking_lot::Mutex;
 
 use serde::Deserialize;
 
@@ -191,7 +192,7 @@ fn way_out(w: &World) -> Option<Do> {
 }
 fn spots_raft(x: i32, z: i32) -> &'static [super::LocOp] {
     static S: LazyLock<Mutex<HashMap<(i32, i32), &'static [super::LocOp]>>> = LazyLock::new(Default::default);
-    *S.lock().unwrap().entry((x, z)).or_insert_with(|| Box::leak(Box::new([super::LocOp { loc: hazeel::RAFT, x, z, op: 1, done: Done::Chat }])))
+    *S.lock().entry((x, z)).or_insert_with(|| Box::leak(Box::new([super::LocOp { loc: hazeel::RAFT, x, z, op: 1, done: Done::Chat }])))
 }
 fn here(w: &World) -> (u8, i32, i32) { w.pos().map(|(x, z, l)| (l, x, z)).unwrap_or((0, 3222, 3218)) }
 
@@ -404,7 +405,7 @@ pub fn set_current(id: &'static str) { CURRENT.with(|c| *c.borrow_mut() = id); }
 pub fn quest(id: &str) -> Option<&'static Quest> {
     static Q: LazyLock<Mutex<HashMap<String, &'static Quest>>> = LazyLock::new(Default::default);
     graph()?.quests.get(id)?;
-    let mut m = Q.lock().unwrap();
+    let mut m = Q.lock();
     Some(*m.entry(id.to_string()).or_insert_with(|| {
         let id: &'static str = Box::leak(id.to_string().into_boxed_str());
         Box::leak(Box::new(Quest { id, step }))
@@ -415,7 +416,7 @@ pub fn quest(id: &str) -> Option<&'static Quest> {
 pub fn keep(id: &str) -> &'static [u16] {
     static K: LazyLock<Mutex<HashMap<String, &'static [u16]>>> = LazyLock::new(Default::default);
     let Some(q) = graph().and_then(|g| g.quests.get(id)) else { return &[] };
-    let mut m = K.lock().unwrap();
+    let mut m = K.lock();
     m.entry(id.to_string()).or_insert_with(|| {
         let mut v: Vec<u16> = q.objs.values().flatten().copied().collect();
         // + what an override uses (Clock Tower's bucket: banked by the bank-first rule, withdrawn again, 25 times)
@@ -427,23 +428,23 @@ pub fn keep(id: &str) -> &'static [u16] {
 /// `&'static` strings/slices for the Do steps, leaked once each
 fn s(x: &str) -> &'static str {
     static S: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::new(Default::default);
-    let mut m = S.lock().unwrap();
+    let mut m = S.lock();
     m.entry(x.to_string()).or_insert_with(|| Box::leak(x.to_string().into_boxed_str()))
 }
 fn ss(v: &[String]) -> &'static [&'static str] {
     static S: LazyLock<Mutex<HashMap<Vec<String>, &'static [&'static str]>>> = LazyLock::new(Default::default);
     let key = v.to_vec();
-    if let Some(x) = S.lock().unwrap().get(&key) { return x; }
+    if let Some(x) = S.lock().get(&key) { return x; }
     let leaked: &'static [&'static str] = Box::leak(v.iter().map(|x| s(x)).collect::<Vec<_>>().into_boxed_slice());
-    S.lock().unwrap().insert(key, leaked);
+    S.lock().insert(key, leaked);
     leaked
 }
 fn spots(v: &[(u8, i32, i32)]) -> &'static [(u8, i32, i32)] {
     static S: LazyLock<Mutex<HashMap<Vec<(u8, i32, i32)>, &'static [(u8, i32, i32)]>>> = LazyLock::new(Default::default);
     let key = v.to_vec();
-    if let Some(x) = S.lock().unwrap().get(&key) { return x; }
+    if let Some(x) = S.lock().get(&key) { return x; }
     let leaked: &'static [(u8, i32, i32)] = Box::leak(v.to_vec().into_boxed_slice());
-    S.lock().unwrap().insert(key, leaked);
+    S.lock().insert(key, leaked);
     leaked
 }
 
@@ -563,10 +564,10 @@ const TRIES: u32 = 8;
 const RESET: std::time::Duration = std::time::Duration::from_secs(600);
 fn tried(id: &str, stage: usize, w: &World, d: &Do) -> u32 {
     let k = format!("{d:?}");
-    TRIED.lock().unwrap().get(&(id.to_string(), stage, w.pid)).and_then(|(_, m)| m.get(&k).copied()).unwrap_or(0)
+    TRIED.lock().get(&(id.to_string(), stage, w.pid)).and_then(|(_, m)| m.get(&k).copied()).unwrap_or(0)
 }
 fn note(id: &str, stage: usize, w: &World, d: Do) -> Do {
-    let mut m = TRIED.lock().unwrap();
+    let mut m = TRIED.lock();
     let e = m.entry((id.to_string(), stage, w.pid)).or_insert_with(|| (std::time::Instant::now(), HashMap::new()));
     if e.0.elapsed() > RESET { *e = (std::time::Instant::now(), HashMap::new()); }
     *e.1.entry(format!("{d:?}")).or_default() += 1;

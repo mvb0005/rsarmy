@@ -95,6 +95,11 @@ skill, growth timers, patches across the map) is the big one. Castle Wars has it
    not a gate yet:** "focus on building the 5 features". **Lore posts during development:** the Architect posts in
    each work's thread as the build moves; deploys need no other sign-off.
 
+9. (2026-11-27) **Wilderness Slayer gets Larran's keys**: "even if it is just the key drops for now (we can add the
+   chest later)". Keys drop on Krystilia's tasks by the real rule; the chests are not built yet.
+   **Slayer also gets the 30-point task skip and the reward shop** ("add the 30 point skip and the reward shop too"),
+   stocked with the real rewards that can exist in our game. Blocking tasks was not asked for.
+
 ## Resources
 - `Faction` (rsarmy.dev/v1): `infra/k8s/base/faction-crd.yaml`. Objects in `infra/k8s/army/factions.yaml`
   (hand-written: title, creed, motto, seat, colour, leader, groups, covets, house, bankers, backstory).

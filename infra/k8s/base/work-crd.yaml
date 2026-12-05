@@ -39,20 +39,23 @@ spec:
                   type: array
                   items:
                     type: object
-                    required: [house, aspect, item]
+                    required: [house, aspect, item, kind]
                     properties:
                       house: {type: string}
                       aspect: {type: string, description: "the part of the build this house answers for"}
-                      item: {type: string, description: "content obj name delivered to the Architect"}
-                      share: {type: number, description: "fraction of the house's output of item over buildHours"}
-                      rate: {type: number, description: "the house's measured output of item per hour"}
-                      qty: {type: integer, description: "= ceil(rate x buildHours x share), set by works.py plan"}
-                      note: {type: string}
+                      item: {type: string, description: "content obj name delivered to the Architect (architect.rs ITEMS)"}
+                      kind: {type: string, enum: [bulk, stretch, keystone], description: "tolls v2 (docs/factions/STEWARDS.md): bulk = banked today, ~6 h of the owner's banked rate or 1-2 h of a fitting house's; stretch = ~2 h of the expected rate once a new capability is built; keystone = 1-5 rare drops or high-level items, together 40% of paid, and the gate (paid stays at or under 60% until one lands; Paid needs all)"}
+                      rate: {type: number, description: "bulk: the house's measured banked output of item per hour; stretch: the expected rate once built"}
+                      hours: {type: number, description: "bulk/stretch: hours of rate the toll asks; qty = rate x hours rounded up to 2 significant figures (works.py plan)"}
+                      qty: {type: integer, description: "items owed; set by works.py plan for bulk/stretch, by hand (1-5) for a keystone"}
+                      stock: {type: integer, description: "stretch: every house's holding of item when it was sized; qty = stock + rate x hours, so existing stock never covers a stretch (works.py size)"}
+                      note: {type: string, description: "the basis: rate, level gate, site, the house's current best level"}
             status:
               type: object
               properties:
                 phase: {type: string, description: "Pending (no estimate) / Open (collecting) / Paid / Built / Unlocked. works.py sync sets Pending/Open/Paid only; Built and Unlocked are set by the orchestrator."}
-                paid: {type: string, description: "the mean over the aspects (those with a qty) of min(1, delivered/qty), as a whole-number percentage string"}
+                paid: {type: string, description: "v2: 40% keystones + 60% bulk/stretch, each the mean of min(1, delivered/qty); at most 60% until a keystone is in full; a whole-number percentage string"}
+                keystonesLanded: {type: array, items: {type: string}, description: "keystone aspect keys 'house/item' delivered in full"}
                 paidPercent: {type: number, description: "the same, unrounded (two decimals)"}
                 delivered: {type: object, additionalProperties: {type: integer}, description: "aspect key 'house/item' -> qty delivered to the Architect (capped at the aspect's qty)"}
                 gifts: {type: object, additionalProperties: {type: integer}, description: "item -> qty the Architect received beyond every Work's need or off every list (tally-wide, the same on each Work)"}

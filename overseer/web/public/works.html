@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>The Works</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .toc { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+        .toc a { display: flex; align-items: center; gap: 8px; text-decoration: none; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 13px; }
+        .toc a:hover { background: var(--hover); }
+        .toc .meter { width: 60px; height: 6px; }
+        .work { border-top: 4px solid var(--hcol); margin-bottom: 18px; scroll-margin-top: 12px; }
+        .work .head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; padding: 14px 14px 6px; }
+        .work h2 { margin: 0; font: 700 17px/1.15 var(--pixel); letter-spacing: .3px; }
+        .work .owner { color: var(--hcol); font-weight: 600; }
+        .work .head .right { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .paid { padding: 6px 14px 12px; }
+        .paid .big { font-size: 26px; font-weight: 650; line-height: 1; }
+        .paid .meter { margin-top: 8px; }
+        .stages { position: relative; height: 34px; margin-top: 4px; font-size: 11.5px; }
+        .stages .st { position: absolute; transform: translateX(-50%); text-align: center; white-space: nowrap; color: var(--faint); top: 0; }
+        .stages .st b { display: block; font-weight: 600; }
+        .stages .st.done { color: var(--text); }
+        .stages .st.done b::before { content: "✓ "; color: var(--ok); }
+        .stages .st:last-child { transform: translateX(-100%); text-align: right; }
+        .gate { margin: 0 14px 12px; }
+        .kind { padding: 10px 14px; border-top: 1px solid var(--line); }
+        .kind .kicker { display: flex; gap: 8px; align-items: baseline; }
+        .kind .kicker .faint { font: 12px var(--ui); text-transform: none; letter-spacing: 0; }
+        .asp { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(90px, 200px) 120px; gap: 2px 12px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+        .asp:last-child { border-bottom: 0; }
+        .asp .h { display: flex; gap: 6px; align-items: center; color: var(--hc); font-weight: 600; white-space: nowrap; overflow: hidden; }
+        .asp .a { min-width: 0; }
+        .asp .a .item { color: var(--muted); font-size: 12px; }
+        .asp .n { text-align: right; white-space: nowrap; }
+        .asp .note { grid-column: 2 / -1; color: var(--faint); font-size: 12px; display: none; }
+        .asp.open .note { display: block; }
+        .asp .a { cursor: pointer; }
+        .asp.key .meter { height: 10px; }
+        .asp.landed .n { color: var(--ok); }
+        .gifts { padding: 10px 14px 14px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+        @media (max-width: 720px) {
+            .asp { grid-template-columns: minmax(0, 1fr) auto; }
+            .asp .h { grid-column: 1 / -1; }
+            .asp .meter { grid-column: 1 / -1; grid-row: 3; }
+            .asp .note { grid-column: 1 / -1; }
+        }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div class="page-head">
+        <h1>The Works</h1>
+        <span class="sub">What the Architect asks of each house to build each Season 1 feature. A feature unlocks when its toll is paid and its build has shipped.</span>
+        <span class="right" id="age"></span>
+    </div>
+    <div id="msg"></div>
+    <div style="margin:-6px 0 12px;font-size:13px">★ <a href="/architect">The Architect's desk</a>: every delivery as it lands, and where the goods go.</div>
+    <nav class="toc" id="toc"></nav>
+    <div id="works"><div class="empty">Reading the Architect's ledger…</div></div>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, ago } = RS;
+    const THREAD = { 'blast-furnace': 'build-blast', farming: 'build-farming', slayer: 'build-slayer', 'abyss-essence-pouches': 'build-abyss', 'castle-wars': 'build-castle-wars' };
+    const ORDER = ['blast-furnace', 'farming', 'slayer', 'abyss-essence-pouches', 'castle-wars']; // works.py BUILD_ORDER
+    const STAGES = [[25, 'foundations'], [50, 'frame'], [75, 'fittings'], [100, 'done']]; // docs/factions/WORKS.md
+    const KINDS = {
+        keystone: ['Keystones', '1–5 rare drops or high-level items: together 40% of the toll, and the gate. Paid stays at or under 60% until one lands.'],
+        stretch: ['Stretch', 'common once a new capability exists: about 2 h of the expected rate once it is built'],
+        bulk: ['Bulk', 'what the house mass-produces today: the owner about 6 h of its banked rate, a fitting house 1–2 h'],
+        toll: ['The toll', 'each house’s part of the build']
+    };
+    let works = null, board = null, err = null, ageS = null, hist = [], histAt = 0;
+    const open = new Set();
+    const item = s => String(s ?? '').replace(/_/g, ' ').replace(/rune$/, ' rune');
+
+    function paidOf(w) {
+        if (typeof w.status?.paidPercent === 'number') return w.status.paidPercent;
+        const a = (w.spec.aspects ?? []).filter(x => x.qty);
+        if (!a.length) return 0;
+        return 100 * a.reduce((s, x) => s + Math.min(1, (w.status?.delivered?.[`${x.house}/${x.item}`] ?? 0) / x.qty), 0) / a.length;
+    }
+    const pct = p => `${p < 10 && p > 0 ? p.toFixed(1) : Math.round(p)}%`;
+    const phaseCls = p => p === 'Unlocked' || p === 'Built' ? 'ok' : p === 'Paid' ? 'gold' : '';
+
+    function aspectRow(w, a, i) {
+        const k = `${a.house}/${a.item}`, d = w.status?.delivered?.[k] ?? 0;
+        const h = house(a.house);
+        const key = a.kind === 'keystone';
+        const landed = a.qty && d >= a.qty;
+        const id = `${w.id}:${i}`;
+        return `<div class="asp ${key ? 'key' : ''} ${landed ? 'landed' : ''} ${open.has(id) ? 'open' : ''}" data-id="${esc(id)}" style="--hc:var(--h-${h?.key ?? 'chronicle'})">
+            <span class="h">${RS.mark(h?.key ?? 'chronicle')}${esc(h?.short ?? a.house)}</span>
+            <span class="a" title="click for the basis">${esc(a.aspect)} <span class="item">· ${esc(item(a.item))}</span></span>
+            ${a.qty ? `<div class="meter"><i style="width:${Math.min(100, 100 * d / a.qty)}%;--fill:var(--h-${h?.key ?? 'chronicle'})"></i></div>
+            <span class="n num">${landed ? '✓ ' : ''}${key ? d : kfmt(d)} / ${key ? a.qty : kfmt(a.qty)}</span>` : '<span class="faint">waived</span><span></span>'}
+            ${a.note || a.rate ? `<span class="note">${esc(a.note ?? '')}${a.rate ? ` <span class="num">(rate ${kfmt(a.rate)}/h${a.hours ? ` × ${a.hours} h` : ''}${a.share ? `, share ${a.share}` : ''})</span>` : ''}</span>` : ''}
+        </div>`;
+    }
+
+    function workCard(w) {
+        const s = w.spec, st = w.status ?? {};
+        const h = house(s.owner);
+        const p = paidOf(w);
+        const posted = new Set(st.stagesPosted ?? []);
+        const asp = (s.aspects ?? []).map((a, i) => ({ a, i }));
+        const hasKinds = asp.some(x => x.a.kind);
+        const groups = hasKinds ? ['keystone', 'stretch', 'bulk'] : ['toll'];
+        const keys = asp.filter(x => x.a.kind === 'keystone' && x.a.qty);
+        const landed = keys.filter(x => (st.delivered?.[`${x.a.house}/${x.a.item}`] ?? 0) >= x.a.qty);
+        const thread = THREAD[w.id];
+        const hasThread = thread && board?.threads?.some(t => t.id === thread);
+        const gifts = Object.entries(st.gifts ?? {});
+        return `<article class="card work" id="${esc(w.id)}" style="--hcol:var(--h-${h?.key ?? 'architect'})">
+            <div class="head"><h2><a href="/works/${esc(w.id)}" style="color:inherit;text-decoration:none" title="its page: the delivery log and the ETA">${esc(s.title ?? w.id)} ›</a></h2>
+                <span class="owner">${esc(h?.name ?? s.owner ?? '')}</span>
+                <span class="right">${s.tier ? `<span class="pill">tier ${s.tier}</span>` : ''}
+                    <span class="pill">${s.buildHours != null ? `build ${s.buildHours} h` : 'not estimated'}</span>
+                    <span class="pill ${phaseCls(st.phase)}">${esc(st.phase ?? 'Pending')}</span>
+                    ${hasThread ? `<a class="pill gold" href="/board#t-${thread}" style="text-decoration:none">the Architect's thread ›</a>` : thread ? `<span class="pill" title="board thread ${esc(thread)} not found">no thread yet</span>` : ''}</span>
+            </div>
+            <div class="paid">
+                <span class="big num">${pct(p)}</span> <span class="muted">paid</span>
+                ${st.updated ? `<span class="faint" style="font-size:12px"> · synced ${ago(st.updated)}</span>` : ''}
+                <div class="meter big"><i style="width:${Math.min(100, p)}%;--fill:var(--hcol)"></i>${STAGES.slice(0, 3).map(([v]) => `<span class="tick" style="left:${v}%"></span>`).join('')}</div>
+                <div class="stages">${STAGES.map(([v, n]) => `<span class="st ${posted.has(v) ? 'done' : ''}" style="left:${v}%" title="${posted.has(v) ? 'posted in the thread' : 'not reached'}"><b>${v}%</b>${n}</span>`).join('')}</div>
+            </div>
+            <div style="padding:0 14px 10px"><div class="kicker">Paid over the last 30 days</div>${RS.spark(hist.map(p => [p.t, p.w?.[w.id]]), { color: 'var(--hcol)', label: `${s.title} paid`, unit: '%', h: 30, max: 100 })}</div>
+            ${keys.length ? `<div class="gate banner ${landed.length === keys.length ? '' : ''}">Keystones: <b class="num">${landed.length} of ${keys.length}</b> landed${landed.length ? '' : '. The toll is held at 60% until one lands'}.</div>` : ''}
+            ${groups.map(g => {
+                const rows = asp.filter(x => (x.a.kind ?? 'toll') === g);
+                if (!rows.length) return '';
+                return `<div class="kind"><div class="kicker">${KINDS[g][0]} <span class="faint">${esc(KINDS[g][1])}</span></div>${rows.map(x => aspectRow(w, x.a, x.i)).join('')}</div>`;
+            }).join('')}
+            ${gifts.length ? `<div class="gifts">Gifts to the Architect (beyond every toll): ${gifts.map(([k, n]) => `${esc(item(k))} <span class="num">${kfmt(n)}</span>`).join(' · ')}</div>` : ''}
+        </article>`;
+    }
+
+    function render() {
+        if (!works) return;
+        const rank = w => { const k = ORDER.indexOf(w.id); return k < 0 ? 99 : k; };
+        const ws = works.slice().sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+        document.getElementById('toc').innerHTML = ws.map(w => {
+            const h = house(w.spec.owner), p = paidOf(w);
+            return `<a href="#${esc(w.id)}">${RS.mark(h?.key ?? 'architect')}${esc((w.spec.title ?? w.id).replace(/ \(.*\)$/, ''))}
+                <span class="meter"><i style="width:${Math.min(100, p)}%;--fill:var(--h-${h?.key ?? 'architect'})"></i></span><span class="num muted">${pct(p)}</span></a>`;
+        }).join('');
+        document.getElementById('works').innerHTML = ws.length ? ws.map(workCard).join('') : '<div class="empty">No Works yet.</div>';
+    }
+
+    document.getElementById('works').addEventListener('click', e => {
+        const row = e.target.closest('.asp');
+        if (!row || !e.target.closest('.a')) return;
+        open.has(row.dataset.id) ? open.delete(row.dataset.id) : open.add(row.dataset.id);
+        row.classList.toggle('open');
+    });
+
+    let first = true;
+    async function poll() {
+        try {
+            // history gets a point every 5 minutes: fetch it on load, then every 5 minutes (not every poll)
+            const due = Date.now() - histAt > 300_000;
+            if (due) histAt = Date.now();
+            const [j, hi] = await Promise.all([getJSON('/api/works'), due ? getJSON('/api/history?span=30d').catch(() => null) : null]);
+            if (hi) hist = hi.points;
+            works = j.works ?? []; err = j.error; ageS = j.ageS;
+            document.getElementById('msg').innerHTML = err ? `<div class="banner bad">The army's records: ${esc(err)}${ageS != null ? ` (showing data ${RS.age(ageS)} old)` : ''}</div>` : '';
+            document.getElementById('age').textContent = ageS != null ? `records ${RS.age(ageS)} old` : '';
+        } catch (e) {
+            document.getElementById('msg').innerHTML = `<div class="banner bad">Can't reach the site's API: ${esc(e.message)}. Retrying.</div>`;
+        }
+        render();
+        if (first && works?.length && location.hash) { first = false; document.getElementById(location.hash.slice(1))?.scrollIntoView(); }
+    }
+    getJSON('/board/api/state').then(s => { board = s; render(); }).catch(() => {});
+    poll();
+    setInterval(poll, 15000);
+</script>
+</body>
+</html>

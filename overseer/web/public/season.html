@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Season 1</title>
+    <link rel="stylesheet" href="/site/shell.css">
+    <script src="/site/shell.js"></script>
+    <style>
+        .board { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); margin-bottom: 16px; }
+        .hs { border-top: 4px solid var(--hcol); padding: 12px 14px; }
+        .hs .place { font: 700 26px/1 var(--pixel); }
+        .hs .n { font-weight: 650; display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+        .hs .pts { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+        .tbl td, .tbl th { white-space: nowrap; }
+        .tbl td .rk { color: var(--faint); font-size: 11.5px; margin-left: 4px; }
+        .tbl td.best { font-weight: 650; }
+        .scroll { overflow-x: auto; }
+        .note { font-size: 12.5px; color: var(--muted); max-width: 80ch; }
+    </style>
+</head>
+<body>
+<header id="shell"></header>
+<main class="page">
+    <div class="page-head">
+        <h1>Season 1</h1>
+        <span class="sub">Volume and supply, house by house: <i>a house that hoards scores less than one that supplies.</i></span>
+        <span class="right" id="since"></span>
+    </div>
+    <div class="board" id="podium"><div class="empty">Counting…</div></div>
+    <section class="card pad"><h2 class="kicker">How each house stands</h2><div class="scroll"><table class="tbl" id="tbl"></table></div></section>
+    <p class="note" id="how"></p>
+</main>
+<script>
+    const { esc, kfmt, getJSON, house, HOUSES, ago } = RS;
+    let hist = [], deliveries = null, works = [], stewards = {}, bots = [];
+
+    function render() {
+        const members = id => bots.filter(b => b.faction === id).length || 1;
+        const owner = Object.fromEntries(works.map(w => [w.id, w.spec.owner]));
+        const rows = HOUSES.map(h => {
+            const xp = hist.reduce((a, p) => a + Object.values(p.sg?.[h.id] ?? {}).reduce((x, y) => x + y, 0), 0);
+            const lv = hist.reduce((a, p) => a + (p.h?.[h.id]?.lv ?? 0), 0);
+            const alloc = (deliveries?.alloc ?? []).filter(a => a.house === h.id);
+            const toll = alloc.reduce((a, x) => a + x.n, 0);
+            const fit = alloc.filter(x => owner[x.work] && owner[x.work] !== h.id).reduce((a, x) => a + x.n, 0);
+            const own = works.find(w => w.spec.owner === h.id);
+            const asked = (stewards[h.id]?.asked ?? []).length;
+            return { h, n: members(h.id), xp, lv, toll, fit, paid: own?.status?.paidPercent ?? 0, asked, xpm: xp / members(h.id), lvm: lv / members(h.id) };
+        });
+        // each metric ranks the houses; 1st scores 5 points, 5th 1; ties share the better place
+        const METRICS = [
+            ['xpm', 'xp / member', 'volume', true], ['lvm', 'levels / member', 'volume', true], ['paid', 'own Work', 'volume', true],
+            ['toll', 'toll items', 'supply', true], ['fit', 'for others', 'supply', true], ['asked', 'open asks', 'supply', false]
+        ];
+        for (const r of rows) { r.pts = 0; r.rk = {}; }
+        for (const [k, , , high] of METRICS) {
+            const vals = rows.map(r => r[k]);
+            for (const r of rows) {
+                const better = vals.filter(v => high ? v > r[k] : v < r[k]).length;
+                r.rk[k] = better + 1;
+                // nothing done scores nothing: a 0 in a "more is better" metric earns no points, even tied
+                r.pts += high && !r[k] ? 0 : 5 - better;
+            }
+        }
+        rows.sort((a, b) => b.pts - a.pts);
+        const medal = i => ['1st', '2nd', '3rd', '4th', '5th'][i];
+        document.getElementById('podium').innerHTML = rows.map((r, i) => `<div class="card hs" style="--hcol:var(--h-${r.h.key})">
+            <div class="place">${medal(i)}</div><div class="n">${RS.mark(r.h.key)} <a href="/houses/${r.h.id}" style="text-decoration:none;color:inherit">${esc(r.h.name)}</a></div>
+            <div class="pts">${r.pts} points · ${r.n} members</div></div>`).join('');
+        const fmt = (k, v) => k === 'paid' ? `${v < 10 && v > 0 ? v.toFixed(1) : Math.round(v)}%` : k === 'xpm' || k === 'lvm' ? (v >= 100 ? kfmt(v) : v.toFixed(1)) : kfmt(v);
+        document.getElementById('tbl').innerHTML = `<thead><tr><th>house</th><th class="r">points</th>${METRICS.map(([, l, g]) => `<th class="r" title="${g}">${esc(l)}<br><span class="faint" style="font-weight:400">${g}</span></th>`).join('')}</tr></thead>
+            <tbody>${rows.map(r => `<tr><td>${RS.mark(r.h.key)} ${esc(r.h.short)}</td><td class="r num"><b>${r.pts}</b></td>${METRICS.map(([k]) => `<td class="r num ${r.rk[k] === 1 ? 'best' : ''}">${fmt(k, r[k])}<span class="rk">#${r.rk[k]}</span></td>`).join('')}</tr>`).join('')}
+            <tr><td class="faint">totals</td><td></td>${METRICS.map(([k]) => `<td class="r num faint">${k === 'xpm' ? kfmt(rows.reduce((a, r) => a + r.xp, 0)) + ' xp' : k === 'lvm' ? rows.reduce((a, r) => a + r.lv, 0) + ' lv' : k === 'paid' ? '' : kfmt(rows.reduce((a, r) => a + r[k], 0))}</td>`).join('')}</tr></tbody>`;
+        const t0 = hist.find(p => p.sg)?.t ?? hist[0]?.t;
+        document.getElementById('since').textContent = t0 ? `counted since ${new Date(t0).toLocaleString()}` : '';
+        document.getElementById('how').innerHTML = `Provisional: the site's own count from what it can see. Each metric ranks the five houses, and 1st place scores 5 points, 5th scores 1; ties share the better place, and a house with nothing in a metric scores nothing for it.
+            <b>Volume</b> is the xp and levels each member gained (per member, so a house's size doesn't decide it; the skill reader re-reads every bot about every 17 minutes) and how far the house's own Work is paid.
+            <b>Supply</b> is the toll items its bots delivered to the Architect, the part of them that went to other houses' Works, and how many asks from other houses are open against it (fewer is better).
+            The season's official count is <code>accomplish.py</code> (docs/FACTIONS.md, slice C).`;
+    }
+
+    async function load() {
+        const [h, d, w, s, b] = await Promise.all([getJSON('/api/history?span=1y&sg=1').catch(() => null), getJSON('/media/api/live/deliveries').catch(() => null),
+            getJSON('/api/works').catch(() => null), getJSON('/media/api/stewards').catch(() => ({})), getJSON('/api/bots').catch(() => null)]);
+        if (h) hist = h.points; deliveries = d; if (w) works = w.works; stewards = s; if (b) bots = b.bots;
+        render();
+    }
+    load();
+    setInterval(() => { if (!document.hidden) load(); }, 300000);
+</script>
+</body>
+</html>

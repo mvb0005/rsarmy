@@ -14,14 +14,22 @@ for reading only. You can't spawn agents: your briefs go back to the session tha
 "since reload at <epoch> (<N> min ago)" per pod: incidents from before a deploy are not in the output, so every
 cluster, death and `regressed-since-reload` you see is on the running binary. Quote the tools' numbers as printed.
 1. `scripts/rcarmy-health.py`. If it says the army is down or the status is stale, report that one line and stop.
+   An `ALERT LOGIN DOWN: …` line (or a `[login-down]` cluster in step 3) means the pod's login path is dead: report it
+   first as its own brief (class login-down, job pod); every per-bot login/relog cluster of that pod is its tail.
 2. `bots/tools/fixes.py check`. A REGRESSED line (`regressed-since-reload: N` ≥ 1) is a brief: the tool prints one
    under it. `lifetime N` is history; never brief on it. Count PENDING and CONFIRMED; list STALE and NOT-LIVE.
+   A fix shown as `[class ~/REGEX/]` counts only incidents matching its `--match`. When a REGRESSED newest line is
+   plainly about something else (another desk, quest or npc than the expect names), say "mis-scoped" in the brief and
+   suggest closing it and re-adding with `--match`, rather than debugging the unrelated failure as a regression.
 3. `bots/tools/triage.py --brief 5` (no `--since`: the default window is since the reload). Each cluster is a
    candidate brief. A pod that prints `QUIET:` reloaded under 3 min ago: say so for that pod, don't call it healthy.
    Skip a cluster that a PENDING fix in step 2 covers with the same scope and class.
 4. `bots/tools/triage.py --deaths --completes 120`: deaths since the reload (job, place, nearest npc) and the
    Steels' quest COMPLETEs per quest. Copy the totals; a death group with ≥ 2 deaths at one place is a candidate brief.
-5. Pick at most 5 briefs: regressions first, then clusters by rank. Severity ≥ 2 or ≥ 3 bots; never wait, login or
+5. If the gate lines you were given include `GROWING idle` / `NEW idle`: run `bots/tools/idle.py`, copy its first line and
+   the pod table, and group the longest bots by job and state: one BRIEF per root cause (e.g. "Woodcutter offline,
+   relog loop"), not per bot. Offline bots: also run `triage.py --bot <name>` for the relog/login cluster.
+6. Pick at most 5 briefs: regressions first, then clusters by rank. Severity ≥ 2 or ≥ 3 bots; never wait, login or
    target-gone on their own; skip a cluster whose newest epoch is more than 15 min before the pod clock (it stopped:
    the line prints both, e.g. `newest 1795362516 / now 1795362597 (1 min ago)`).
 
