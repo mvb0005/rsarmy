@@ -54,6 +54,8 @@ but exempt. Group the longest bots by job and state: one root cause per group, n
 | panic | 4 | `PANIC (<msg>); restarting the bot`: the panic text and `RUST_BACKTRACE` in the rcarmy container log |
 | relog-loop | 4 | the "last:" failure inside it is the real class; a relog fixes nothing that's positional |
 | wedged | 4 | the exec step that never ends (exec.rs deadline) |
+| slayer-stuck | 4 | a Slayer Steel's task with no proven pen that Turael won't change, or his refusal: a bug by construction (`slayer.rs` `tests::every_task_has_a_way_out`); prove or fix the task's pen in `slayer::PENS`/`PROVEN`. Its SLAYER lines (`ASSIGNED`, `TURAEL`, `DIED on`, `TASK COMPLETE`) are in the same event stream |
+| slayer-unsafe | 2 | the task's pen has no safe route at the bot's caps; the bot swaps the task at Turael (if he takes it). Render the route (webwalk skill) |
 | quest-stuck, livelock | 3 | quest skill: `quest-stuck.py` and `.claude/skills/quest/failures.md` |
 | ping-pong | 3 | last 6+ TRAVEL trips in 15 min alternate A>B, B>A (tiles within 3); a no-progress bot that matches shows as this. Cause is a decision loop (two targets, gate vs spawn), not a path: read the step that picks the goal |
 | trade-watchdog | 3 | which side stopped running its desk code (tick-perfect skill; log both sides of the window) |
@@ -71,6 +73,7 @@ but exempt. Group the longest bots by job and state: one root cause per group, n
 | Crafter, Runner, Ferry, Miner, BankFerry, Courier, Mule, HideRunner | `rc-army` |
 | Quartermaster, Gatherer, Quester, Woodcutter, Digger, Fisher, Thief, Cook, Smith, Treasurer, Carrier | `fleet` |
 | Duelist while questing (`quest-stuck`, a `quest …` place) | `quest` |
+| Duelist with a SLAYER line (`slayer-stuck`, `slayer-unsafe`) | `docs/factions/features/slayer.md` and `slayer.rs` (no skill yet) |
 | Duelist in combat, Buyer | `docs/COMBAT.md`, `duel.rs`, `supply.rs` (no skill yet) |
 | any job, class path / path-unsafe / recover-help | `webwalk` too |
 | any trade, desk or timing class | `tick-perfect` too |

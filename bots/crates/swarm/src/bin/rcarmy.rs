@@ -667,6 +667,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     Status::Failed(why) if ev.flee_ended_short(&why) => { sh.lock().event(format!("{name}: flee ended short ({why})")); }
                     Status::Failed(why) => {
                         if questing { swarm::quest::role::failed(name, &why); }
+                        if job == Job::Duelist { swarm::slayer::failed(name, &why.why); } // a Slayer task's unsafe route (slayer.rs)
                         // a questing Steel's "no path" belongs to the quest role's budget (fare, food, then MAX_FAILS and a
                         // STUCK report): counted here too, the 6th relogged one failure before the role could give up
                         // (Wyn, Rex, Bo Steel looped on Hazeel Cult's hideout, 2026-11-21). So does a render the leg
@@ -805,6 +806,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 // hide trade, "I can't reach that!", 2026-11-17)
                 if job == Job::Duelist && !questing && !on_stage && rec.is_none() && !meeting { swarm::farm::cook_tick(name, &w, &mut ss.out, sh, &mut qfood, exec.busy()); }
                 if job == Job::Duelist { swarm::duel::publish_levels(name, &w, sh); }
+                if job == Job::Duelist { swarm::slayer::observe(name, &w); for e in swarm::slayer::drain_events() { sh.lock().event(e); } }
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !hide_job && !loot_job && !trade_recent && !meeting && !swarm::supply::picking(name) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
                 if job == Job::HideRunner && !on_stage && !handing { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut hide.desk); }
                 if job == Job::Crafter && !handing { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
@@ -1001,6 +1003,8 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     // "scene": a staged scene (scene.rs, the lore engine): its cast gathers and speaks a script; the same entry in every pod
     swarm::scene::set_control(&v["scene"]);
     swarm::deliver::set_control(&v["deliver"]);
+    // "slayer": [names] or N → those Steels run Slayer; "slayer_test": true → test-world harness cheats (slayer.rs)
+    swarm::slayer::set_control(&v["slayer"], &v["slayer_test"], &v["slayer_probe"], &v["slayer_key_test"]);
     // "reserve": {"<item>": N} / "steward": {"<house>": "<account>"} (toll.rs; docs/factions/STEWARDS.md "Control keys")
     for l in swarm::toll::set_control(&v["reserve"], &v["steward"]) { s.event(l); }
     // "orders": [{house, job, site_key, bots, level}] → the stewards' open job orders; fleet::best_site / rebalance deal them (docs/AUTONOMY.md)
@@ -1279,6 +1283,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> Result<()> {
     let mut a = args()?;
+    swarm::slayer::set_port(a.port);
     // sessions the keeper holds for us (the previous container handed them over on a deploy): resume them
     if let (Some(kp), None) = (swarm::keeper::path(), &a.resume) {
         match swarm::keeper::take(&kp) {

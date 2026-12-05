@@ -153,9 +153,9 @@ pub const RECRUIT_MAX: u8 = 20;
 /// (the talisman pen first: its cap is the user's ask; the giants take the next strong fighters)
 /// (the Oath hunts before both, 2026-11-28: hunts.rs; their Prayer gates keep everyone else out, and their caps are 3)
 pub const PENS: [&Pen; 9] = [&crate::hunts::FIRE_GIANTS, &crate::hunts::DRAGONS, &HOBGOBLINS, &GIANTS, &DARK_WIZARDS, &COWS, &CHICKENS, &GOBLINS, &WARRIORS];
-/// a pen's dungeon (the Edgeville dungeon around the giants, the deep Wilderness dungeon around the fire giants) and the way in
+/// a pen's dungeon (and the chaos druids' Wilderness dungeon, a Slayer pen: slayer.rs) (the Edgeville dungeon around the giants, the deep Wilderness dungeon around the fire giants) and the way in
 /// (level 0, z >= 6400 reads as Region::Elsewhere): not "lost"
-pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && PENS.iter().any(|p| crate::hunts::under(p, x, z))) }
+pub fn in_dungeon(w: &World) -> bool { w.pos().is_some_and(|(x, z, l)| l == 0 && PENS.iter().any(|p| crate::hunts::under(p, x, z)) || (l == 0 && (3085..=3160).contains(&x) && (9820..=9950).contains(&z))) }
 
 /// Draynor bank: stand tile and a booth (pack/loc.pack 2213 at 3091,3242-3245)
 pub const DRAYNOR_BANK: (i32, i32) = (3093, 3243);
@@ -299,6 +299,7 @@ pub fn assign_sticky(names: &[&str], pens: &[&'static Pen], ok: &dyn Fn(&str, &P
     out
 }
 pub fn pen_of(name: &str) -> Option<&'static Pen> {
+    if let Some(p) = crate::slayer::pen(name) { return Some(p); } // a Slayer Steel's task pen comes first, ahead of re-deals (slayer.rs)
     if let Some((p, until)) = MOVED.lock().get(name) { if Instant::now() < *until { return Some(p); } }
     ASSIGN.lock().get(name).copied()
 }
@@ -318,6 +319,7 @@ pub fn redeal_pick(cur: &Pen, lvl: u8, load: &dyn Fn(&Pen) -> usize) -> Option<&
 }
 /// after IDLE_REDEAL with no target, moves the fighter to another pen for REDEAL_FOR
 fn idle_note(name: &str, cur: &Pen, lvl: u8, idle: bool) {
+    if crate::slayer::pen(name).is_some() { return; } // a Slayer task's pen is not re-dealt
     let mut t = IDLE.lock();
     if !idle { t.remove(name); return; }
     let since = *t.entry(name.to_string()).or_insert_with(Instant::now);
@@ -777,6 +779,8 @@ fn altar_plan(name: &str, w: &World, pen: &Pen) -> Option<Vec<Action>> {
 /// loot at the Falador west bank (iron daggers, bones: up to 23 slots, 2026-11-17); after that, only its pen's item is
 /// ever picked up.
 pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
+    // Slayer: a gem, a task, the gem's Check (slayer.rs); then the fight below, in the task's pen
+    if let Some(v) = crate::slayer::plan(name, w) { return v; }
     let Some(pen) = pen_for(name, w) else { return vec![] };
     note_talismans(name, w);
     let (fbank, fbooth) = food_bank(pen);
@@ -837,7 +841,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         // an overflow site: one webwalk trip from anywhere on the surface (danger caps apply)
         return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))];
     }
-    let keep = |o: u16| FOOD.contains(&o) || o == crate::ids::COINS || o == COW_HIDE || o == FEATHER || o == crate::duel::WOODEN_SHIELD;
+    let keep = |o: u16| FOOD.contains(&o) || o == crate::ids::COINS || o == crate::slayer::GEM || o == COW_HIDE || o == FEATHER || o == crate::duel::WOODEN_SHIELD;
     let near_fal = w.dist(crate::ids::FAL_WEST_BANK.0, crate::ids::FAL_WEST_BANK.1) <= 25;
     if near_fal {
         let mut junk: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep(*o)).collect();
@@ -901,7 +905,7 @@ fn high_gear(o: u16) -> bool { crate::gear::get(o).is_some_and(|g| g.key.starts_
 /// (iron and steel weapons and armour, beer, goblin mail) stays there. Bones: always (buried, or loot at PROTECT_PRAYER).
 pub fn is_loot(o: u16, pen: &Pen) -> bool {
     (pen.loot != 0 && o == pen.loot) || talisman(o).is_some() || is_bones(o) || o == crate::ids::COINS || rune(o) || arrow(o) || o == RUNE_JAVELIN
-        || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o) || crate::hunts::hunt_loot(o) || crate::hunts::keystone_drop(o)
+        || HERBS.contains(&o) || GEMS.contains(&o) || KEYS.contains(&o) || o == LIMPWURT || high_gear(o) || o == crate::slayer::LARRANS_KEY || crate::hunts::hunt_loot(o) || crate::hunts::keystone_drop(o)
 }
 /// What a Steel hands its pen's loot runner (courier.rs loot): every kind in the pack it doesn't keep (keeps_loot; a quest's
 /// own items stay). Coins stay with the Steel: one slot, and they fund its own rune gear (supply.rs guild_plan: Ada Steel
@@ -1017,7 +1021,8 @@ fn bankable_loot(name: &str, w: &World, pen: &Pen) -> Vec<u16> {
     let runner = has_runner(pen) && crate::courier::loot::open_to(name, pen.runner);
     let mut junk: Vec<u16> = if w.free_slots() > 2 || runner { if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] } }
         else { w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen, w)).collect() };
-    junk.extend([LAW_TALISMAN, NATURE_TALISMAN].into_iter().filter(|t| w.has(*t)));
+    // (and Larran's keys: always lost on death [LK], so banked at once like the rare talismans; slayer.rs)
+    junk.extend([LAW_TALISMAN, NATURE_TALISMAN, crate::slayer::LARRANS_KEY].into_iter().filter(|t| w.has(*t)));
     junk.sort(); junk.dedup();
     junk
 }
