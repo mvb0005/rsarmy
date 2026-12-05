@@ -43,6 +43,11 @@ see the world is ready" long before it is.
    logs in last. Tell the bot sessions before and after a restart.
    **A world restart logs every bot out**, keeper or not: the keeper only covers army container restarts. So any
    change to `world.yaml`'s pod template (env, probes, image) costs the whole army a relog (~12 min). Batch them.
+   **A content change changes the cache CRCs** (2026-12-04, the Farming + Slayer release): the armies fetch `/crc`
+   once at process start, so after the restart every login fails with `login failed: 6 (revision/crc/rsa mismatch)`
+   and `players` stays 0. Redeploy the armies (which the regenerated webwalk data needs anyway):
+   `scripts/swarm.sh image && scripts/swarm.sh webwalk-deploy && for s in swarm swarm-wood swarm-rc; do SWARM=$s scripts/swarm.sh deploy; done`.
+   `scripts/gen-webwalk.sh` reads the local pack: run `npm run clean && npm run build` in `server/engine` first.
 4. On failure, use `/rsarmy-status` for logs. Typical causes:
    - `db-migrate` restarting 2–3× on a fresh cluster is normal (MariaDB is still initialising). More than ~10 means the DB is broken.
    - Engine pods stuck in `Init:0/1`: the `wait-db` init container is waiting for the DB **and** the migrated schema. Check `kubectl --context rsarmy -n rsarmy logs <pod> -c wait-db`.
