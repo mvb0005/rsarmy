@@ -808,6 +808,11 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::Duelist { swarm::duel::publish_levels(name, &w, sh); }
                 if job == Job::Duelist { swarm::slayer::observe(name, &w); for e in swarm::slayer::drain_events() { sh.lock().event(e); } }
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && rec.is_none() && !hide_job && !loot_job && !trade_recent && !meeting && !swarm::supply::picking(name) { swarm::duel::tick(name, &w, &mut ss.out, sh, &mut duel); }
+                else if job == Job::Duelist && !questing && swarm::farm::in_pen(&w) {
+                    // instrument (Ada Steel stood 110 min at the Rogues' Castle with no fight and no "FARM no target", 2026-12-09): what blocks the combat tick
+                    swarm::farm::gate_note(name, &w, &format!("on_stage {on_stage} exec_busy {} ({}) rec {} hide {hide_job} loot {loot_job} trade_recent {trade_recent} meeting {meeting} picking {}",
+                        exec.busy(), exec.label(), rec.is_some(), swarm::supply::picking(name)));
+                }
                 if job == Job::HideRunner && !on_stage && !handing { swarm::farm::runner_tick(name, &w, &mut ss.out, &exec, sh, &mut hide.desk); }
                 if job == Job::Crafter && !handing { army::crafter_rescue_tick(&w, &mut ss.out, sh, &mut tc); }
                 // a hand-over or delivery first, for every job (audit F7); (ahead of the in-altar fallback below too: crafter 2 in

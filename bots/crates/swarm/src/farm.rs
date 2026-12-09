@@ -484,6 +484,16 @@ pub fn json(s: &Shared) -> serde_json::Value {
         "desk": hide_owner(s), "hide_desk": crate::desk::status(s, &HIDE_DESK), "shifts": shifts_json(s) })
 }
 
+/// A throttled (5 min per fighter) FARM GATE line: why the fight tick did not run or handed back
+pub fn gate_note(name: &str, w: &World, why: &str) {
+    static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+    let mut t = NOTE.lock();
+    if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(300)) {
+        t.insert(name.to_string(), Instant::now());
+        eprintln!("[rcarmy] {name}: FARM GATE at {:?}: {why}", w.pos());
+    }
+}
+
 /// One think for a fighter in farm mode. Returns false when not in its pen (the planner walks it there).
 pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, hp_max: u8) -> bool {
     let Some(pen) = pen_for(name, w) else { return false };
@@ -492,7 +502,10 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
     // (a fighter with loot due at the bank hands back to the planner: loot_bank_plan walks it there and back)
     note_talismans(name, w);
     // (and one handing its loot to the pen's runner: loot_due; fighter_plan walks it to the meet, loot_giver_tick trades)
-    if !pen.here(w) || retreat(pen, w) || !bankable_loot(name, w, pen).is_empty() || loot_due(name, w).is_some() { release(name); return false; }
+    if !pen.here(w) || retreat(pen, w) || !bankable_loot(name, w, pen).is_empty() || loot_due(name, w).is_some() {
+        if pen.here(w) { gate_note(name, w, &format!("tick hands back: retreat {} bankable {:?} loot_due {} (pen {})", retreat(pen, w), bankable_loot(name, w, pen), loot_due(name, w).is_some(), pen.name)); }
+        release(name); return false;
+    }
 
     // bones we owe a bury: what the held count rose by just after our own bone pickup (never a quest's bones)
     let held_bones = w.inv.count(pen.bones);
