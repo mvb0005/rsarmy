@@ -635,6 +635,8 @@ fn site_unreachable(name: &str) -> bool { UNREACHABLE.lock().iter().any(|(n, t)|
 /// fail, relog, fail (2026-11-22, Edda Fletch, Jo Miller)
 static BOT_SKIP: Mutex<Vec<(String, String, Instant)>> = Mutex::new(Vec::new());
 const BOT_SKIP_FOR: Duration = Duration::from_secs(900);
+/// How long a bot with no safe path to its site and no other site to deal waits before planning again
+const NO_SAFE_HOLD: Duration = Duration::from_secs(120);
 fn bot_skips(name: &str, site: &str) -> bool { BOT_SKIP.lock().iter().any(|(n, x, t)| n == name && x == site && t.elapsed() < BOT_SKIP_FOR) }
 fn skip_site_for(name: &str, site: &str) {
     let mut b = BOT_SKIP.lock(); b.retain(|e| e.2.elapsed() < BOT_SKIP_FOR);
@@ -3600,10 +3602,15 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
                     redealt = member_mut(&mut s, name).is_some_and(|x| x.site.as_deref() != Some(site.as_str()));
                 }
             }
+            // no other site to deal (every one skipped, or stranded west of the mountain where every way is exposed): hold,
+            // don't burn sessions. Retrying the same refusal every second ran 12 fails and a relog, forever (Gwen Thatch,
+            // 49,821 fails, login 5 loops, 2026-12-09); the per-bot site skips expire in 15 min and the deal is retried then
+            let held = why.starts_with("webwalk: no safe path") && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) && !redealt;
+            if held { ss.backoff = Instant::now() + NO_SAFE_HOLD; }
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
             // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by
             // 2026-11-16, each a login-server bcrypt). Those count 1 in 5 toward the relog (≈15 min of nothing).
-            if !redealt && !barred_mark && (!quiet || ss.rot.fails % 5 == 0) { ss.fails_row += 1; }
+            if !redealt && !held && !barred_mark && (!quiet || ss.rot.fails % 5 == 0) { ss.fails_row += 1; }
             { let mut s = sh.lock(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
             if ss.fails_row >= 12 { out.logout(); return Some(format!("too many failures (last: {why}); relogging")); }
         }
