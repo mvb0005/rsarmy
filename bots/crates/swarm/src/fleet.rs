@@ -2527,6 +2527,10 @@ fn dwarf_plan(m: &Member, w: &World) -> Vec<Action> {
 
 // ---------------------------------------------------------------- iron smelting and smithing (Job::Smith at 15+)
 /// The Quartermaster's iron-ore desk (swarm::desk): hands a smelter iron-ore notes from its stock
+/// Whether `name` is the partner being served at the Quartermaster's iron or notes desk right now.
+fn on_qm_turn(s: &Shared, name: &str) -> bool {
+    ["qm_iron", "qm_in"].iter().any(|k| s.desks.get(*k).is_some_and(|d| d.current.as_deref() == Some(name)))
+}
 pub fn qm_iron_desk() -> crate::desk::DeskSpec {
     crate::desk::DeskSpec { level: 0, name: "qm_iron", flow: crate::desk::Flow::ToPartner, at: sites().qm(), radius: 6, timeout: Duration::from_secs(12), requeue: crate::desk::Requeue::Always }
 }
@@ -3474,8 +3478,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     // (the Steels' bar_out and the Carriers' bar_note: one owner, one partner at a time across both)
     let keeping = m.job == Job::Smith && {
         let s = sh.lock();
-        bar_owed(&s).is_some_and(|(b, _)| bar_keeper_for(&s, Some(b)).as_deref() == Some(name) && w.inv.count(b) > 0) || (in_trade(w) && bar_keeper(&s).as_deref() == Some(name))
-            || note_turn(&s, name, w)
+        // (a keeper whose turn at the Quartermaster's desks is on is a smelter then: keeping closed its qm_iron window as "no line of ours holds" on frame 4, 2026-12-09)
+        !on_qm_turn(&s, name) && (bar_owed(&s).is_some_and(|(b, _)| bar_keeper_for(&s, Some(b)).as_deref() == Some(name) && w.inv.count(b) > 0) || (in_trade(w) && bar_keeper(&s).as_deref() == Some(name))
+            || note_turn(&s, name, w))
     } && w.dist(BAR_SPOT.0, BAR_SPOT.1) <= 3 && w.region() == Region::Surface;
     if keeping && !exec.busy() { at_desk = true; }
     // the knife desk (fletching): the Cutler on the spawn while someone is in line; a woodcutter that came for a knife
@@ -3745,6 +3750,18 @@ fn publish_live(name: &str, m: &Member, w: &World, exec: &Exec, sh: &Arc<Mutex<S
 mod bar_desk_tests {
     use super::*;
     use crate::army::Live;
+
+    /// the bar keeper being served at qm_iron is not keeping (keeping closed its window)
+    #[test]
+    fn keeper_on_qm_turn_is_not_keeping() {
+        let mut s = Shared::default();
+        assert!(!on_qm_turn(&s, "Tia"));
+        s.desks.entry("qm_iron").or_default().current = Some("Tia".into());
+        assert!(on_qm_turn(&s, "Tia") && !on_qm_turn(&s, "Una"));
+        s.desks.get_mut("qm_iron").unwrap().current = None;
+        s.desks.entry("qm_in").or_default().current = Some("Una".into());
+        assert!(on_qm_turn(&s, "Una"));
+    }
 
     /// the fleet's delivery / hand-over gate (audit F1): never with a trade window (now or just closed), a fletch or bank batch
     /// running, or a desk turn of the bot; a chop or a walk is dropped for it
