@@ -1508,6 +1508,14 @@ pub fn update_stage(m: &Member, w: &World) -> Option<u8> {
     if m.job == Job::Duelist {
         return (s == stage::TUTORIAL && w.region() != Region::TutorialIsland && w.region() != Region::Unknown).then_some(stage::DONE);
     }
+    // the server says the quest isn't done (varp lost or never set: Ivo Azurite looped 3000x on Aubury's op4, 2026-12-09):
+    // learn it from the chat line, not the varp, and do the quest again from the Duke
+    if s == stage::DONE {
+        let last = |pat: &str| w.recent.iter().rposition(|(_, m)| m.contains(pat));
+        if let Some(i) = last("You need to have completed the Rune Mysteries Quest") {
+            if last("Quest complete").map_or(true, |j| j < i) { return Some(stage::DUKE); }
+        }
+    }
     let next = match s {
         stage::TUTORIAL if w.region() != Region::TutorialIsland && w.region() != Region::Unknown => stage::DUKE,
         stage::DUKE if w.has(AIR_TALISMAN) => stage::SEDRIDOR1,
@@ -2388,6 +2396,16 @@ mod stage_tests {
         let mut w = at_aubury(vec![]); w.chat = Some(1);
         w.texts.insert(2, "You hand Aubury the research package.".into());
         assert_eq!(update_stage(&runner(stage::AUBURY), &w), Some(stage::SEDRIDOR2));
+    }
+
+    /// the server refuses Aubury's teleport (quest varp lost): back to the Duke
+    #[test]
+    fn rune_mysteries_refusal_redoes_the_quest() {
+        let mut w = at_aubury(vec![]);
+        w.recent.push_back((1, "You need to have completed the Rune Mysteries Quest to use this feature.".into()));
+        assert_eq!(update_stage(&runner(stage::DONE), &w), Some(stage::DUKE));
+        w.recent.push_back((2, "Congratulations! Quest complete!".into()));
+        assert_eq!(update_stage(&runner(stage::DONE), &w), None);
     }
 
     /// Edda: an air talisman from a desk, no notes ever handed in: not done
