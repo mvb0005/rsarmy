@@ -50,10 +50,10 @@ bots/tools/record.py shoot --world http://localhost:8888 --follow "Ada Smith" --
 - **Wide shot, no cameraman (2026-12-08, user: "the camera man is visible ... zoom out and have a wide shot"):**
   `shoot` defaults to `--crop wide` (the 3D view cut to 16:9, no client chrome) and `--zoom 1.6` (orbit distance x1.6;
   the scene culls near x2). With `--at` the camera's own avatar is not drawn. Both come from the camera's own client
-  bundle, `bots/tools/record-client.js` + `record-ondemandworker.js`, which record.py serves to the camera's browser in
+  bundle, `bots/tools/record-client.js`, which record.py serves to the camera's browser in
   place of the world's `client.js` (no world restart). They are built from the webclient branch `camera`
   (`window.rsarmyCam = {zoom, hideSelf}`): after a webclient change that touches the protocol, rebuild
-  (`cd wt/webclient-camera && bun run build`) and copy `out/client.js` and `out/ondemandworker.js` over them. `watch`
+  (`cd wt/webclient-camera && bun run build`) and copy `out/client.js` over it (not the worker: a routed worker hung a cold cache, 2026-12-08). `watch`
   (scripted scenes) keeps `--crop scene` and zoom 1, with the cameraman hidden.
 - `--crop scene` (the default for `watch`) is the 3D view plus the chatbox. `viewport` is the 3D view only, and `full` is the
   whole client. Overhead text is clipped at the viewport edge, and the chatbox cuts lines past about 470 px. Keep

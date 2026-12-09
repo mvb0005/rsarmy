@@ -333,9 +333,7 @@ async def shoot(a, scene=None):
         zoom = getattr(a, "zoom", 1.0)
         if os.path.exists(CLIENT_JS):
             await page.route("**/client/client.js*", lambda r: r.fulfill(path=CLIENT_JS, content_type="text/javascript"))
-            worker = CLIENT_JS.replace("client.js", "ondemandworker.js")  # the same build: the two share mangled names
-            if os.path.exists(worker):
-                await ctx.route("**/ondemandworker.js*", lambda r: r.fulfill(path=worker, content_type="text/javascript"))
+            # the world's own ondemandworker.js stays: a routed copy hung a cold cache at "Connecting to update server"
             # hideSelf only while the camera stands in the shot: under ::spectate the local player is the subject
             await page.add_init_script(f"window.rsarmyCam = {{zoom: {zoom}, hideSelf: {'true' if a.at else 'false'}}};")
             meta["zoom"] = zoom
