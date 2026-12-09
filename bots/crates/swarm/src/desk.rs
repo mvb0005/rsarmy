@@ -205,6 +205,9 @@ pub fn enqueue(s: &mut Shared, spec: &DeskSpec, name: &str) {
     if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) { d.queue.push_back(name.to_string()); }
 }
 
+/// the owner answers a heard request at most this often (the partner asks again every 4 s)
+const ANSWER_EVERY: Duration = Duration::from_millis(3500);
+
 fn counts(w: &World, load: &Load) -> Vec<u32> { load.iter().map(|(o, _)| w.inv.count(*o)).collect() }
 
 /// Offer `want` of `obj` (0 = all we hold) into the trade: offer-all when that's everything we hold, offer-1, else
@@ -443,8 +446,11 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             ctl.acc_main = None; ctl.acc_conf = None; ctl.offered = None; ctl.x = None;
             let gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
             if let (Some((who, at, f)), Some(pid)) = (req, pid) {
-                if who.eq_ignore_ascii_case(&partner) && at.elapsed() < Duration::from_secs(4) && ctl.answered != Some(at) && w.chat.is_none() && !gap {
-                    out.op_player_trade(pid); ctl.answered = Some(at);
+                if who.eq_ignore_ascii_case(&partner) && at.elapsed() < Duration::from_secs(4) && ctl.answered.is_none_or(|a| a.elapsed() >= ANSWER_EVERY) && w.chat.is_none() && !gap {
+                    // (once per ANSWER_EVERY, not once per `at`: fleet::think keeps every ":tradereq:" in w.messages and re-hears it each think,
+                    // so `at` was fresh every frame and the owner re-opped the partner 2-5 times: the 2nd op closed the window the 1st had
+                    // opened, a 1-frame window on 160 of 168 desk failures, qm_iron/qm_in/pantry_in/loot_giants, 2026-12-09)
+                    out.op_player_trade(pid); ctl.answered = Some(Instant::now());
                     let mut s = sh.lock(); let d = state(&mut s, spec); if d.f_req.is_none() { d.f_req = Some(f); }
                 }
             }
@@ -614,6 +620,20 @@ mod tests {
         heard_request(&sh, &[&sp], "P", 1);
         assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
         assert!(!out.buf.is_empty());
+    }
+
+    /// a request re-heard every think (fleet::think retains ":tradereq:") is answered once, not once per frame
+    #[test]
+    fn reheard_request_answered_once() {
+        let (sp, sh) = (spec(Flow::ToPartner), shared((3201, 3200)));
+        sh.lock().desks.entry("test").or_default().queue.push_back("P".into());
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
+        heard_request(&sh, &[&sp], "P", 1);
+        assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300));
+        let n = out.buf.len(); assert!(n > 0);
+        for f in 2..6 { heard_request(&sh, &[&sp], "P", f); assert!(owner_tick("Q", &[&sp], &owner_world(500), &mut out, &sh, &mut ctl, &give300)); }
+        assert_eq!(out.buf.len(), n, "re-answered a request heard again");
     }
 
     /// a partner away from the desk is not picked
