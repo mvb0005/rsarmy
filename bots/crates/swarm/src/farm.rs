@@ -664,6 +664,13 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                         pen.name, claims.len(), w.pos(), c.last_op.is_some());
                   } }
                 drop(claims);
+                // a Slayer pen's camp can lie behind a door (Rogues' Castle, Ada Steel stood at the door 3289,3930 with all ten rogues barred as
+                // "can't reach", 2026-12-09): hand back, fighter_plan Travels (webwalk opens doors) and the bars are lifted for the new spot
+                if pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 {
+                    c.g_bad_tiles.retain(|(b, _)| b.0 >= 0); c.g_walk = None;
+                    gate_note(name, w, &format!("no target in {}: Travel to camp {:?}", pen.name, pen.camp));
+                    return false;
+                }
                 if w.dist(pen.camp.0, pen.camp.1) > 4 && throttle(&c.g_walk, 3000) { out.move_click(pen.camp.0, pen.camp.1, true); c.g_walk = Some(Instant::now()); }
                 return true;
             }
@@ -845,6 +852,10 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         if let Some(bank) = gear_fetch_plan(name, w, rt) { return bank; }
     }
     if let Some(v) = altar_plan(name, w, pen) { return v; }
+    // (a Slayer pen's camp behind a door: the tick handed back with no target, see tick; Travel opens the door)
+    if pen.here(w) && pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 && w.pos().is_some_and(|p| p.2 == 0) {
+        return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 2))];
+    }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
     // short of food for a hard pen: the food desks first (courier.rs food: the pantry's fish by trade, best heal first; user,
     // 2026-11-26), the own bank only once that falls back (no desk known for a minute, nothing served in 10 min)
@@ -1508,7 +1519,11 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
     // (also with a bank that looks stocked: a withdrawal that brought nothing sent Edda Miller, a guild Fisher, to the cow pen with no
     // food, 2026-11-26. Food or notes in the pack, or no walk)
     if food == 0 && !notes && !pen.here(w) { POSTPONE_WHY.lock().insert(name.to_string(), (bank_any, desk_at.is_some(), pantry.is_some())); postpone(); return vec![]; }
-    if pen.here(w) { return vec![]; }
+    if pen.here(w) {
+        // (the tick handed back: no target and the camp out of sight behind a door, tick's slayer note)
+        if pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 2))]; }
+        return vec![];
+    }
     if pen.near(w, 4) {
         if pen.name.starts_with("slayer") { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 2))]; } // (through doors)
         return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; // (radius 2, see tick)
@@ -2206,6 +2221,20 @@ mod tests {
         let w = pen_world((3296, 3931), vec![(crate::quest::survive::FOOD[0].0, 8)], &[]); // just east of the Rogues' Castle zone
         let v = fighter_plan("Rogue Edge", &w, &Routes::default());
         ASSIGN.lock().remove("Rogue Edge");
+        assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
+    }
+
+    #[test]
+    fn slayer_fighter_with_no_target_far_from_camp_hands_back_and_travels() {
+        let _t = SERIAL.lock();
+        ASSIGN.lock().insert("Rogue Door".into(), &crate::slayer::K_ROGUES);
+        let w = pen_world((3290, 3930), vec![(crate::quest::survive::FOOD[0].0, 8)], &[]);
+        let (mut o, mut c) = (out(), DuelCtl::default());
+        c.g_bad_tiles.push(((-2, 5), Instant::now()));
+        assert!(!tick("Rogue Door", &w, &mut o, &mut c, 70, 70), "no target 6 tiles from the camp: back to the planner");
+        assert!(c.g_bad_tiles.is_empty(), "the unreachable bars are lifted");
+        let v = fighter_plan("Rogue Door", &w, &Routes::default());
+        ASSIGN.lock().remove("Rogue Door");
         assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
     }
 
