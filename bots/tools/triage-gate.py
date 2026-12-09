@@ -82,7 +82,7 @@ def idle_lines(pods, prev, min_min=60):
     if n - prev["total"] >= max(3, 0.1 * prev["total"]):
         lines.append(f"GROWING idle: {prev['total']} -> {n} bots unproductive ({idle.by_job(bad)})")
     else:
-        new = sorted((b for k, b in now.items() if k not in old and b["min"] >= min_min), key=lambda b: -b["min"])
+        new = sorted((b for k, b in now.items() if k not in old and b["min"] >= min_min and not b.get("waiting")), key=lambda b: -b["min"])
         if new:
             lines.append(f"NEW idle: {len(new)} bots unproductive > {min_min} min since the last run: "
                          + ", ".join(f"{b['name']} ({b['job']}, {b['pod']}, {b['status']} {b['min']} min)" for b in new[:5])
