@@ -47,12 +47,20 @@ bots/tools/record.py shoot --world http://localhost:8888 --follow "Ada Smith" --
 - `--at x,z[,level]` uses world tiles, which the tool converts for `::tele`. `--from` and `--to` accept a unix time,
   `now`, or `+seconds`. A `+` value for `--to` counts from when the camera starts rolling.
 - With a future `--from`, it logs in 75 s early. A cold login is about 10–30 s.
-- `--crop scene` (the default) is the 3D view plus the chatbox. `viewport` is the 3D view only, and `full` is the
+- **Wide shot, no cameraman (2026-12-08, user: "the camera man is visible ... zoom out and have a wide shot"):**
+  `shoot` defaults to `--crop wide` (the 3D view cut to 16:9, no client chrome) and `--zoom 1.6` (orbit distance x1.6;
+  the scene culls near x2). With `--at` the camera's own avatar is not drawn. Both come from the camera's own client
+  bundle, `bots/tools/record-client.js` + `record-ondemandworker.js`, which record.py serves to the camera's browser in
+  place of the world's `client.js` (no world restart). They are built from the webclient branch `camera`
+  (`window.rsarmyCam = {zoom, hideSelf}`): after a webclient change that touches the protocol, rebuild
+  (`cd wt/webclient-camera && bun run build`) and copy `out/client.js` and `out/ondemandworker.js` over them. `watch`
+  (scripted scenes) keeps `--crop scene` and zoom 1, with the cameraman hidden.
+- `--crop scene` (the default for `watch`) is the 3D view plus the chatbox. `viewport` is the 3D view only, and `full` is the
   whole client. Overhead text is clipped at the viewport edge, and the chatbox cuts lines past about 470 px. Keep
   video scripts to about 65 characters a line.
 - **Don't `--follow` someone who speaks.** The engine never sends a player its own public chat, so the spectated
   player's lines are missing from the video, both overhead and in the chatbox (seen 2026-11-28). `--at` shows
-  everyone's lines, but the camera's own avatar is in the middle of the shot.
+  everyone's lines (the camera's own avatar is hidden by the camera client, see above).
 - **Verify** (the last log line prints the same): `ffprobe` shows h264 1280x720, and the sidecar's `source_fps` is
   ≥ 20 (27–29 on tw-slayer, 2026-11-28). Look at a frame:
   `ffmpeg -ss 40 -i X.mp4 -frames:v 1 /tmp/f.png`, then Read it. The chatbox lines should be sharp.
