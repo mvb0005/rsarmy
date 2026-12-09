@@ -301,6 +301,9 @@ def ok_wild(x, z):
 # rather than flee (a Digger leaves any npc that hits it: events.rs flee_attackers).
 PEN_ZONES = [(3064, 3734, 3116, 3782)]
 PEN_CAP = 6
+# PEN_ON False since 2026-12-09: the hobgoblins (npc 122, aggressive, follow a fleeing Digger) kill a Digger on every trip (11 deaths in 113 min for one
+# Digger, ~10 attacks a life, mithril ore lost on death, none banked), so the pen sites stay out until a Digger can mine there without the Steels' help.
+PEN_ON = False
 MAX_RISK = 330
 def in_pen(x, z): return any(x0 <= x <= x1 and z0 <= z <= z1 for x0, z0, x1, z1 in PEN_ZONES)
 def pen_ok(x, z):
@@ -348,6 +351,7 @@ def ore_sites(ore, partial=False, wild=False, walk=False):
         near_qm = max(abs(b[1] - QM_SPOT[0]), abs(b[2] - QM_SPOT[1])) <= 100
         # (an underground site is named after its bank above: the guild's centre is nearest Falador's park label)
         penned = wild_grp and all(in_pen(x, z) for x, z in grp)
+        if penned and not PEN_ON: continue   # 2026-12-09: Diggers there die to the hobgoblins every trip and lose the ore (header of PEN_ZONES)
         site = {'name': ore + '_' + slug(place(b[1], b[2]) + ' underground' if under else ('hobgoblin mine' if penned else place(*c))), 'kind': 'mine', 'center': c, 'locs': [[at[p], p[0], p[1]] for p in sorted(grp)],
                 'cap': min(len(grp), PEN_CAP) if penned else len(grp), 'skill': 'mine', 'min': entry_level(c, t['lvl']) if under else t['lvl'], 'haul_bank': list(b),  # one Digger per rock (fleet.rs home_rank)
                 'ore': obj_ids[t['out']], 'cert': obj_ids['cert_' + t['out']],
