@@ -577,6 +577,14 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 // a door or fence the server did not refuse with a message (Ada Steel stood 110 min at the Rogues' Castle door,
                 // 2026-12-09): bar it 10 min like "I can't reach that"
                 let me = w.pos().map(|p| (p.0, p.1)).unwrap_or_default();
+                { static TN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+                  let mut t = TN.lock();
+                  if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(60)) {
+                    t.insert(name.to_string(), Instant::now());
+                    eprintln!("[rcarmy] {name}: FARM target #{t0} in {} at {:?}, me {me:?}, last_op {:?} s ago, xp_seen {:?} s ago, hurt {:?} s ago, still {:?} s, msgs {:?}", pen.name, c.g_target_at,
+                        c.last_op.map(|o| o.elapsed().as_secs()), c.xp_seen.1.map(|o| o.elapsed().as_secs()), w.hurt_at.map(|o| o.elapsed().as_secs()), c.g_still.map(|(_, s)| s.elapsed().as_secs()),
+                        w.recent.iter().rev().take(2).map(|(_, m)| m.as_str()).collect::<Vec<_>>(), t0 = c.g_target.unwrap_or(0));
+                  } }
                 let far = c.g_target_at.is_some_and(|(x, z)| w.dist(x, z) >= 3);
                 let fighting = c.xp_seen.1.is_some_and(|x| x.elapsed().as_secs() < 15) || w.hurt_at.is_some_and(|t| t.elapsed().as_secs() < 15);
                 match c.g_still { Some((at, _)) if at == me && far && !fighting => {}, _ => c.g_still = Some((me, Instant::now())) }
