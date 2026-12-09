@@ -365,11 +365,19 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     if let Some(t) = d.closed_at {
         if open { d.closed_at = None; }
         else if t.elapsed() > Duration::from_secs(2) {
+            let (asked_ago, req_now, ppos) = {
+                let dd = &s.desks[spec.name];
+                (dd.asked.iter().find(|(k, _)| k.eq_ignore_ascii_case(&partner)).map(|(_, (t, _))| t.elapsed().as_millis()),
+                 dd.req.as_ref().map(|(who, at, _)| format!("{who} {} ms ago", at.elapsed().as_millis())),
+                 s.live.get(&partner).map(|l| format!("{:?} online {} hp {:?}", l.pos, l.online, l.hp)))
+            };
+            // (instrument 2026-12-09: who closed a 1-frame window? partner pos, how long ago it asked, the last request heard)
+            let d = state(&mut s, spec);
             d.closed_at = None; d.fails_row += 1;
             let pf = { let e = d.partner_fails.entry(partner.clone()).or_insert(0); *e += 1; *e };
             let desk_fails = d.fails_row;
-            let why = format!("owner held {:?} at the pick, {:?} now; last window {}; trace [{}]", d.before, now_c, d.peek,
-                d.trace.iter().map(|(f, m)| format!("{f}:{}", m.map(|m| m.to_string()).unwrap_or_else(|| "-".into()))).collect::<Vec<_>>().join(" "));
+            let why = format!("owner held {:?} at the pick, {:?} now; last window {}; trace [{}]; at frame {} (pick {}); partner asked {:?} ms ago, partner {:?}, last req heard {:?}", d.before, now_c, d.peek,
+                d.trace.iter().map(|(f, m)| format!("{f}:{}", m.map(|m| m.to_string()).unwrap_or_else(|| "-".into()))).collect::<Vec<_>>().join(" "), w.frames, d.f_pick, asked_ago, ppos, req_now);
             append_trade(&trade_record(spec.name, owner, &partner, "declined", 0, (d.f_pick, d.f_req, d.f_open, d.f_confirm), w.frames, d.q_pick, &format!("trade with {partner} closed without the load ({pf} in a row; {why})")));
             d.current = None;
             if pf >= 3 { d.partner_fails.remove(&partner); d.benched.insert(partner.clone(), Instant::now()); d.queue.retain(|n| n != &partner); }
@@ -414,7 +422,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     let req = d.req.clone().filter(|(_, at, _)| d.picked.is_some_and(|p| *at >= p));
     let load = d.load.clone();
     if open && d.f_open.is_none() { d.f_open = Some(w.frames); }
-    if open { d.peek = format!("mine {:?} other {:?} inv {:?} msgs {:?}", w.trade_mine.slots, w.trade_other.slots, w.inv.slots.iter().flatten().count(), w.recent.iter().rev().take(2).map(|(_, m)| m.clone()).collect::<Vec<_>>()); }
+    if open { d.peek = format!("mine {:?} other {:?} inv {:?} msgs {:?}", w.trade_mine.slots, w.trade_other.slots, w.inv.slots.iter().flatten().count(), w.recent.iter().rev().take(6).map(|(_, m)| m.clone()).collect::<Vec<_>>()); }
     if d.trace.last().is_none_or(|(_, m)| *m != w.main_if) && d.trace.len() < 12 { let f = w.frames.saturating_sub(d.f_pick); d.trace.push((f, w.main_if)); }
     if w.main_if == Some(IF_TRADECONFIRM) && d.f_confirm.is_none() { d.f_confirm = Some(w.frames); }
     drop(s);
