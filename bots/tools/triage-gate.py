@@ -16,12 +16,14 @@ One more line comes from idle.py (the whole-army census, not a cluster):
   GROWING idle: <prev> -> <n> bots unproductive (Fisher 6, BankFerry 5, ...)   total up by >= max(3, 10%)
   NEW idle: <n> bots unproductive >60 min since the last run: <name pod status min>, ...   (new offline/idle-online bots)
 
+Clusters on the KNOWN list (benign, with the evidence beside each) stay silent up to their bot ceiling.
+
 State lives in ~/.local/state/rsarmy/triage-gate.json (a file, not a host service). --reset forgets it, so the next run
 reports every cluster as NEW.
 
     bots/tools/triage-gate.py [--since 30] [--min-bots 3] [--reset]
 """
-import argparse, importlib.util, json, os, pathlib, subprocess, sys, time
+import argparse, importlib.util, json, os, pathlib, re, subprocess, sys, time
 
 _spec = importlib.util.spec_from_file_location("idle", pathlib.Path(__file__).with_name("idle.py"))
 idle = importlib.util.module_from_spec(_spec)  # loaded lazily-safe: idle.py only dispatches to pods with --census in argv
@@ -52,12 +54,36 @@ def key(pod, c):
 MEMORY_S = 4 * 3600  # a cluster seen in the last 4 h is known: quiet windows don't make it NEW again
 
 
+# Clusters judged benign by a debug agent or the user: (class, job regex, place regex, detail regex, ceiling, why).
+# One stays silent while it has at most `ceiling` bots; above that it is reported like any other (a real blow-up
+# still wakes the loop). Add a line only with the evidence in `why`; delete it when the cause is fixed.
+KNOWN = [
+    ("target-gone", r"BankFerry|Miner", r"", r"npc #N: gone or timed out", 12,
+     "strange-plant random event: non-owners fail one pick and walk on (debug, 2026-12-09)"),
+    ("target-gone", r"Thief", r"thieve_lumbridge", r"", 80, "Lumbridge Thief contention (cap 60, 2026-12-01)"),
+    ("reach", r"Thief", r"thieve_lumbridge", r"", 20, "Lumbridge Thief contention: loot taken by another Thief"),
+    ("desk-fail", r"Feeder", r"crafter2", r"timed out", 15, "crafter2 desk turn timeouts are queue contention (2026-12-01)"),
+    ("chat", r"Fisher", r"fish_guild", r"CHAT fallback", 10,
+     "nobody answers the Fisher's chat offer; it joins the desk queue after 120 s and trades (2026-12-09)"),
+]
+
+
+def known(c):
+    n = len(c["bots"])
+    for cls, job, place, detail, ceiling, _why in KNOWN:
+        if (c["class"] == cls and re.search(job, c["job"]) and re.search(place, str(c.get("place") or ""))
+                and re.search(detail, c.get("detail") or "") and n <= ceiling):
+            return True
+    return False
+
+
 def changes(pods, prev, min_bots):
     """NEW: a cluster unseen for MEMORY_S with at least min_bots bots. GROWING: a known one up by at least min_bots and
     by half over its last seen size. prev maps key -> last seen bot count (already filtered to MEMORY_S)."""
     out = []
     for pod, clusters in pods.items():
         for c in clusters:
+            if known(c): continue
             k, n = key(pod, c), len(c["bots"])
             label = f"{pod} {c['class']} {c['job']} @ {c.get('place') or '?'}"
             detail = (c.get("detail") or "")[:120]
