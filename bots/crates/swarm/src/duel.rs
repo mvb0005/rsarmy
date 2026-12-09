@@ -88,6 +88,8 @@ pub struct DuelCtl {
     style: Option<u16>,
     pub g_close: Option<Instant>, pub g_eat: Option<Instant>, pub g_loot: Option<Instant>, pub g_walk: Option<Instant>,
     pub g_tal: u32, pub g_target: Option<u16>,
+    /// farm.rs: where we stood and since when, while attacking a target we never get to
+    pub g_still: Option<((i32, i32), Instant)>,
     pub g_wait: Option<Instant>, pub g_follow: Option<Instant>, pub g_op_seq: u64,
     pub g_loot_tile: Option<(i32, i32)>, pub g_bad_tiles: Vec<((i32, i32), Instant)>,
     /// Prayer (farm.rs bones): our target's last tile (the npc has left the list by the time we see it gone), our

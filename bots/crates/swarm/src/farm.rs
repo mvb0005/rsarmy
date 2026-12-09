@@ -573,6 +573,18 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
             } else {
                 claims.insert(t, (name.to_string(), Instant::now()));
                 c.g_target_at = w.npcs.list.iter().find(|n| n.nid == t).map(|n| (n.x, n.z));
+                // a target we keep attacking while standing on one tile, 3+ tiles from it, unhurt and with no xp for 15 s, is behind
+                // a door or fence the server did not refuse with a message (Ada Steel stood 110 min at the Rogues' Castle door,
+                // 2026-12-09): bar it 10 min like "I can't reach that"
+                let me = w.pos().map(|p| (p.0, p.1)).unwrap_or_default();
+                let far = c.g_target_at.is_some_and(|(x, z)| w.dist(x, z) >= 3);
+                let fighting = c.xp_seen.1.is_some_and(|x| x.elapsed().as_secs() < 15) || w.hurt_at.is_some_and(|t| t.elapsed().as_secs() < 15);
+                match c.g_still { Some((at, _)) if at == me && far && !fighting => {}, _ => c.g_still = Some((me, Instant::now())) }
+                if c.g_still.is_some_and(|(_, since)| since.elapsed().as_secs() >= 15) && c.last_op.is_some() {
+                    eprintln!("[rcarmy] {name}: FARM target #{t} unreachable (no progress 15 s at {me:?}, npc at {:?}, pen {}): barred 10 min", c.g_target_at, pen.name);
+                    c.g_bad_tiles.push(((-2, t as i32), Instant::now()));
+                    claims.remove(&t); c.g_target = None; c.g_target_at = None; c.g_still = None;
+                }
             }
         }
     }
@@ -620,7 +632,16 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
             .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z), n.ntype));
         match pick {
-            Some((nid, at, ntype)) => { TARGET_TYPE.lock().insert(name.to_string(), ntype); idle_note(name, pen, w.base_level(0).max(w.base_level(2)), false); claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
+            Some((nid, at, ntype)) => {
+                { static PN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+                  let mut t = PN.lock();
+                  if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(120)) {
+                    t.insert(name.to_string(), Instant::now());
+                    let seen = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype)).count();
+                    let barred_n = c.g_bad_tiles.iter().filter(|(b, _)| b.0 < 0).count();
+                    eprintln!("[rcarmy] {name}: FARM pick #{nid} at {at:?} in {} (seen {seen}, barred {barred_n}, me {:?})", pen.name, w.pos());
+                  } }
+                TARGET_TYPE.lock().insert(name.to_string(), ntype); idle_note(name, pen, w.base_level(0).max(w.base_level(2)), false); claims.insert(nid, (name.to_string(), Instant::now())); drop(claims); c.g_target = Some(nid); c.g_target_at = Some(at); c.last_op = None; }
             None => {
                 idle_note(name, pen, w.base_level(0).max(w.base_level(2)), true);
                 // instrument (Ora/Tam Steel stood in the chicken pen 30+ min, 2026-11-23): why no target, once per 2 min
@@ -849,6 +870,8 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
             static NOTE: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
             let mut t = NOTE.lock();
             if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(120)) { t.insert(name.to_string(), Instant::now()); eprintln!("[rcarmy] {name}: FARM at {:?} is outside {} zone: walking to camp {:?}", w.pos(), pen.name, pen.camp); }
+            // (a Slayer pen's camp can lie behind a door, the Rogues' Castle: webwalk opens it, a plain walk never does)
+            if pen.name.starts_with("slayer") { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 2))]; }
             return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; // (radius 2: goblins crowd the camp tile, a walk to radius 1 timed out 3 tiles short, Ula/Sol/Wyn 2026-11-26; 3249-2 stays in the zone)
         }
         // an overflow site: one webwalk trip from anywhere on the surface (danger caps apply)
@@ -1478,7 +1501,10 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
     // food, 2026-11-26. Food or notes in the pack, or no walk)
     if food == 0 && !notes && !pen.here(w) { POSTPONE_WHY.lock().insert(name.to_string(), (bank_any, desk_at.is_some(), pantry.is_some())); postpone(); return vec![]; }
     if pen.here(w) { return vec![]; }
-    if pen.near(w, 4) { return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; } // (radius 2, see tick)
+    if pen.near(w, 4) {
+        if pen.name.starts_with("slayer") { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 2))]; } // (through doors)
+        return vec![Action::WalkNear(pen.camp.0, pen.camp.1, 2)]; // (radius 2, see tick)
+    }
     vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 3))]
 }
 
@@ -2163,6 +2189,16 @@ mod tests {
         assert_eq!(FETCHED.lock()["Nf Test"].1, 3, "an old stamp is replaced by the next trip");
         assert_eq!(bar_secs(-2), 600);
         assert_eq!(bar_secs(-1), 10);
+    }
+
+    #[test]
+    fn slayer_pen_camp_behind_a_door_is_a_travel_not_a_walk() {
+        let _t = SERIAL.lock();
+        ASSIGN.lock().insert("Rogue Edge".into(), &crate::slayer::K_ROGUES);
+        let w = pen_world((3296, 3931), vec![(crate::quest::survive::FOOD[0].0, 8)], &[]); // just east of the Rogues' Castle zone
+        let v = fighter_plan("Rogue Edge", &w, &Routes::default());
+        ASSIGN.lock().remove("Rogue Edge");
+        assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
     }
 
     #[test]
