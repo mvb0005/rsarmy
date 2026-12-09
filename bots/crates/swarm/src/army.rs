@@ -1520,6 +1520,10 @@ pub fn update_stage(m: &Member, w: &World) -> Option<u8> {
         stage::TUTORIAL if w.region() != Region::TutorialIsland && w.region() != Region::Unknown => stage::DUKE,
         stage::DUKE if w.has(AIR_TALISMAN) => stage::SEDRIDOR1,
         stage::SEDRIDOR1 if w.has(RESEARCH_PACKAGE) => stage::AUBURY,
+        // the server's varp is already 5 (Aubury gave the notes; the final hand-in was lost with a stale save, Ivo Azurite
+        // 2026-12-09): Sedridor opens head_wizard_notes ("May I have his notes then?") instead of the package talk, so the
+        // package choices never match. Go on as a bot holding the notes: Aubury re-gives them, then Sedridor completes.
+        stage::SEDRIDOR1 | stage::AUBURY if !w.has(RESEARCH_PACKAGE) && text_has(w, "May I have his notes then?") => stage::SEDRIDOR2,
         stage::AUBURY if w.has(RESEARCH_NOTES) => stage::SEDRIDOR2,
         // Aubury takes the package in one conversation and hands over the notes on the *next* one. Advance on his own
         // mesbox (aubury.rs2 @aubury_package, varp 3 → 4), never on position: a bot that lost the package and walked to
@@ -2406,6 +2410,15 @@ mod stage_tests {
         assert_eq!(update_stage(&runner(stage::DONE), &w), Some(stage::DUKE));
         w.recent.push_back((2, "Congratulations! Quest complete!".into()));
         assert_eq!(update_stage(&runner(stage::DONE), &w), None);
+    }
+
+    /// varp 5 on the server (notes given, completion lost): Sedridor asks for the notes; go fetch them again
+    #[test]
+    fn sedridor_asking_for_notes_means_varp5() {
+        let mut w = World::default(); w.chat = Some(1);
+        w.texts.insert(1, "May I have his notes then?".into());
+        assert_eq!(update_stage(&runner(stage::SEDRIDOR1), &w), Some(stage::SEDRIDOR2));
+        assert_eq!(update_stage(&runner(stage::AUBURY), &w), Some(stage::SEDRIDOR2));
     }
 
     /// Edda: an air talisman from a desk, no notes ever handed in: not done
