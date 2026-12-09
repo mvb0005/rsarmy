@@ -138,13 +138,23 @@ pub fn avoid() -> Avoid {
     let mut deaths: Vec<(i32, i32)> = all.iter().copied().filter(|d| all.iter().filter(|o| (o.0 - d.0).abs().max((o.1 - d.1).abs()) <= 2 * DEATH_R).count() >= 2).collect();
     deaths.sort();
     let mut f = FAILED.lock();
-    f.retain(|(_, t)| t.elapsed() < FAIL_WINDOW);
-    let mut transports: Vec<String> = f.iter().map(|(id, _)| id.clone()).filter(|id| f.iter().filter(|(o, _)| o == id).count() >= FAIL_BLOCK).collect();
-    transports.sort();
-    transports.dedup();
+    f.retain(|(_, _, t)| t.elapsed() < FAIL_WINDOW);
+    let transports = blocked_transports(&f);
     Avoid { deaths, transports }
 }
-static FAILED: parking_lot::Mutex<Vec<(String, Instant)>> = parking_lot::Mutex::new(Vec::new());
+/// Transports with `FAIL_BLOCK` failures from at least two different bots: one bot's own stuck dialog (its 3 attempts of one trip,
+/// Kit Slater at Brimhaven, 2026-12-09) closed the Ardougne boat for the fleet and left Karamja and east-side bots with no safe path.
+fn blocked_transports(f: &[(String, String, Instant)]) -> Vec<String> {
+    let mut t: Vec<String> = f.iter().map(|(id, _, _)| id.clone())
+        .filter(|id| {
+            let of: Vec<&str> = f.iter().filter(|(o, _, _)| o == id).map(|(_, b, _)| b.as_str()).collect();
+            of.len() >= FAIL_BLOCK && of.iter().any(|b| *b != of[0])
+        }).collect();
+    t.sort();
+    t.dedup();
+    t
+}
+static FAILED: parking_lot::Mutex<Vec<(String, String, Instant)>> = parking_lot::Mutex::new(Vec::new());
 
 /// Ask the render service for this bot's trip to `goal` the way the army's planners do (`fast`, the live avoid layer),
 /// so a planner's check and the Travel that follows share one cache key. None: no map data, or no position.
@@ -271,7 +281,7 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
             }
             // a transport that failed repeatedly is avoided for 10 minutes by every bot
             if let (Some(step), Some(svc)) = (st.render.as_ref().and_then(|r| step_of(r, tl.k)), Service::get()) {
-                if let Some(id) = transport_id(svc.graph(), step) { FAILED.lock().push((id, Instant::now())); }
+                if let Some(id) = transport_id(svc.graph(), step) { FAILED.lock().push((id, name.to_string(), Instant::now())); }
             }
             replan(st, name, w, &why)
         }
@@ -353,5 +363,19 @@ mod chance_tests {
         assert!(chance_fail(&w, 4).is_none(), "a message from before the retry mark is old news");
         w.recent.push_back((5, "You lose your footing and fall into the water.".into()));
         assert!(chance_fail(&w, 4).is_some());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn f(v: &[(&str, &str)]) -> Vec<(String, String, Instant)> { v.iter().map(|(i, b)| (i.to_string(), b.to_string(), Instant::now())).collect() }
+    #[test]
+    fn one_bots_failures_do_not_block_a_transport() {
+        assert!(blocked_transports(&f(&[("boat:A", "Kit"), ("boat:A", "Kit"), ("boat:A", "Kit")])).is_empty());
+    }
+    #[test]
+    fn three_failures_from_two_bots_block_it() {
+        assert_eq!(blocked_transports(&f(&[("boat:A", "Kit"), ("boat:A", "Kit"), ("boat:A", "Otto"), ("boat:B", "Kit")])), vec!["boat:A".to_string()]);
     }
 }
