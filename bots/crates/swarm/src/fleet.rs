@@ -936,7 +936,7 @@ fn tier_cooks(s: &mut Shared, moves: &mut usize) {
             && s.live.get(&m.name).is_some_and(|l| l.online) && s.fleet.stats.contains_key(&m.name) && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none())).map(|m| m.name.clone()).collect();
         for n in weak { if *moves >= 4 { return; } s.event(format!("{n}: Cooking {} is under the {} desk's {TIER_COOK_MIN}; → site work", lvl(s, &n), site.name)); assign_job(s, &n); *moves += 1; }
         while cooks_at(s, &site.name) < site.cooks && *moves < 4 {
-            let Some(n) = s.roster.iter().filter(|m| !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && can_cook_at(s, &m.name, site)
+            let Some(n) = s.roster.iter().filter(|m| !m.retired && s.live.get(&m.name).is_some_and(|l| l.online) && can_cook_at(s, &m.name, site) && can_cross_to(s, &m.name, site)
                 && match m.job { Job::Cook => m.site.as_deref() != Some(site.name.as_str()) && s.fleet.cook_desks.get(&m.name).is_none_or(|d| d.current.is_none()), Job::Fisher => true, _ => false })
                 .max_by_key(|m| (lvl(s, &m.name), m.name.clone())).map(|m| m.name.clone()) else { break };
             if let Some(mm) = member_mut(s, &n) { mm.job = Job::Cook; mm.site = Some(site.name.clone()); }
