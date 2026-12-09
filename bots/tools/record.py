@@ -46,7 +46,12 @@ W, H = 765, 503  # the client canvas
 # text at the viewport edge (an 80-character line spoken off-centre is cut), so the chatbox is where a line stays for the
 # whole scene. It too cuts a line's tail past ~470 px (an 80-character line after "Actor Cy: " lost 11 characters,
 # 2026-11-28). viewport = the 3D view only; full = the whole client (sidebar and minimap too).
-CROPS = {"viewport": (4, 4, 512, 334), "scene": (0, 0, 519, 462), "full": (0, 0, W, H)}
+# wide = the 3D view cut to 16:9, so the picture fills the frame with no client chrome (the default for `shoot`).
+CROPS = {"viewport": (4, 4, 512, 334), "wide": (4, 27, 512, 288), "scene": (0, 0, 519, 462), "full": (0, 0, W, H)}
+# The camera's own client bundle: the webclient with window.rsarmyCam = {zoom, hideSelf} (webclient branch `camera`,
+# Client.gameDrawMain / addPlayers). Served to the camera's browser only, in place of the world's client.js, so the wide
+# shot needs no world restart. Without the file the stock client runs and --zoom / the hidden cameraman do nothing.
+CLIENT_JS = os.environ.get("RECORD_CLIENT_JS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "record-client.js")
 FPS = 30
 BITRATE = 8_000_000  # Chrome's default blurs the chat font
 NEAR = 10  # scene.rs VIEW: a cast member this close to the mark is "at the council"
@@ -325,6 +330,17 @@ async def shoot(a, scene=None):
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
         c = Client(page, a.world, a.account)
         rec = None
+        zoom = getattr(a, "zoom", 1.0)
+        if os.path.exists(CLIENT_JS):
+            await page.route("**/client/client.js*", lambda r: r.fulfill(path=CLIENT_JS, content_type="text/javascript"))
+            worker = CLIENT_JS.replace("client.js", "ondemandworker.js")  # the same build: the two share mangled names
+            if os.path.exists(worker):
+                await ctx.route("**/ondemandworker.js*", lambda r: r.fulfill(path=worker, content_type="text/javascript"))
+            # hideSelf only while the camera stands in the shot: under ::spectate the local player is the subject
+            await page.add_init_script(f"window.rsarmyCam = {{zoom: {zoom}, hideSelf: {'true' if a.at else 'false'}}};")
+            meta["zoom"] = zoom
+        else:
+            log(f"no {CLIENT_JS}: stock client, no zoom, the camera's avatar is in the shot")
         try:
             await c.login(password)
             await c.focus()
@@ -345,6 +361,7 @@ async def shoot(a, scene=None):
                 if a.at and (abs(t["x"] - a.at[0]) > NEAR or abs(t["z"] - a.at[1]) > NEAR):
                     return
                 await c.say(f"::spectate {a.follow}")
+                await page.evaluate("() => { if (window.rsarmyCam) window.rsarmyCam.hideSelf = false; }")
                 spectating = True
                 meta.setdefault("events", []).append({"t": int(time.time()), "spectate": a.follow})
                 log(f"spectating {a.follow}")
@@ -595,7 +612,8 @@ def main():
     s.add_argument("--from", dest="start", default="now")
     s.add_argument("--to", required=True)
     s.add_argument("--size", default="1280x720")
-    s.add_argument("--crop", choices=sorted(CROPS), default="scene")
+    s.add_argument("--crop", choices=sorted(CROPS), default="wide")
+    s.add_argument("--zoom", type=float, default=1.6, help="orbit distance x this (1 = the stock client; ~2 is the far clip)")
     s.add_argument("--pitch-ms", type=int, default=450)
     s.add_argument("--out")
     s.add_argument("--id")
