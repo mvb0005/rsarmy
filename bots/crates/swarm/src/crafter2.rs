@@ -328,9 +328,11 @@ pub fn plan(w: &World, rt: &Routes) -> Vec<Action> {
     let solo = FEEDERS_ONLINE.load(Ordering::Relaxed) == 0;
     let stock = w.bank_seen && w.bank.count(ESSENCE) > 0;
     if let Some(here) = site::of_region(w.region()) {
+        // (poisoned or hurt with a load held: craft it first, the temple has no attackers; portaling out with it looped enter/exit while
+        // the owner kept picking Feeders it had no room for: 15 "closed without the load" in 10 min, 2026-12-10)
         // essence in the line's altar: the tick crafts it once the desk has booked the trade (the planner runs the moment
         // the window closes: crafting here read every trade as failed, 2026-11-26)
-        if std::ptr::eq(here, line()) && w.inv.count(ESSENCE) > 0 && !w.in_danger() { return vec![]; }
+        if std::ptr::eq(here, line()) && w.inv.count(ESSENCE) > 0 { return vec![]; }
         // only the talisman, the rune stack and the line's food: anything else (a random event's gift) takes a slot a load needs
         // (both lines' talismans and coins are never junk, nor food in the other line's altar: pinned to air in the nature
         // temple, Quartz dropped its nature talisman and food, then looped on a Drop that kept its coins: 20 min idle, 2026-11-27)
@@ -522,7 +524,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
         // it judges success by our essence count, and crafting first read every trade as failed ("closed without the
         // load", desk resets, 2026-11-26)
         let booked = crate::desk::current(sh, desk()).is_none();
-        if !army::in_trade(w) && w.inv.count(ESSENCE) > 0 && !exec.busy() && !w.in_danger() && booked {
+        if !army::in_trade(w) && w.inv.count(ESSENCE) > 0 && !exec.busy() && booked {
             exec.set(vec![Action::OpLoc { op: 1, id: here.altar.0, x: here.altar.1, z: here.altar.2, until: Cond::Lacks(ESSENCE), timeout: 20, resend: 3 }]);
             return;
         }
