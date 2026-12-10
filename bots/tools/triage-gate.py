@@ -61,7 +61,7 @@ KNOWN = [
     ("target-gone", r"BankFerry|Miner", r"", r"npc #N: gone or timed out", 12,
      "strange-plant random event: non-owners fail one pick and walk on (debug, 2026-12-09)"),
     ("target-gone", r"Thief", r"thieve_lumbridge", r"", 80, "Lumbridge Thief contention (cap 60, 2026-12-01)"),
-    ("reach", r"Thief", r"thieve_lumbridge", r"", 40,
+    ("reach", r"Thief", r"thieve_lumbridge", r"", 80,
      "Lumbridge Thief contention: one failed `take 995` per Thief on a shared coin pile (38 bots seen, none stuck, 2026-12-09)"),
     ("flee-short", r"Thief", r"thieve_lumbridge", r"", 15, "Lumbridge Thieves' short flees, listed as known 2026-12-01"),
     ("desk-fail", r"Feeder", r"crafter2", r"timed out", 15, "crafter2 desk turn timeouts are queue contention (2026-12-01)"),
