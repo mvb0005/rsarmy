@@ -548,6 +548,13 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mute
     if FEEDERS_ONLINE.load(Ordering::Relaxed) == 0 { notes_desk_tick(name, w, out, exec, sh, tc); }
 }
 
+/// A Feeder that can never feed: the air line needs the line's talisman (held or banked) and the bank view shows none (a death
+/// drops it and nothing hands a new one out: Ada Chert and Gwen Opalis idled 2 h in a WithdrawOne that skips, 2026-12-10).
+/// rcarmy re-roles it to a Miner (a mining account is productive; the site mark is cleared so a reload keeps it one).
+pub fn feeder_stranded(w: &World) -> bool {
+    !nature() && crate::fed::get().is_none() && w.bank_seen && !w.has(line().talisman) && w.bank.count(line().talisman) == 0
+}
+
 /// A Feeder's role loop: give its load at the crafter-2 desk; hold the miners' desk at Edgeville while its bank is empty.
 pub fn feeder_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, dc: &mut DeskCtl) {
     if w.has(NATURE_TALISMAN) || w.bank_seen { note_holder(name, holds_nature(w)); }
@@ -613,6 +620,19 @@ mod tests {
     fn to_altar_plan(v: &[Action]) -> bool { matches!(v.last(), Some(Action::UseOnLoc { .. }) | Some(Action::Travel(_))) }
 
     /// the split: half the surplus (mined − Runelord's use) at FEEDER_ESS_H each, capped; none without a surplus
+    #[test]
+    fn talismanless_feeder_is_stranded() {
+        let _g = SERIAL.lock();
+        let mut w = world(0);
+        assert!(!feeder_stranded(&w), "bank not seen yet");
+        w.bank_seen = true; w.bank.slots = vec![Some((ESSENCE, 500))];
+        assert!(feeder_stranded(&w));
+        w.bank.slots.push(Some((AIR_TALISMAN, 1)));
+        assert!(!feeder_stranded(&w), "banked talisman");
+        w.bank.slots.pop(); fill(&mut w, AIR_TALISMAN, 1);
+        assert!(!feeder_stranded(&w), "held talisman");
+    }
+
     #[test]
     fn feeders_follow_the_split() {
         let _g = SERIAL.lock(); // (the line is process-wide: the nature tests flip it)

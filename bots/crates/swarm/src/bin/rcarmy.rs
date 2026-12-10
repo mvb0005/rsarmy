@@ -488,6 +488,8 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                         Job::HideRunner if s.job_count(Job::HideRunner) > hide_target && !army::in_trade(&w) => Some(Job::Miner),
                         // a new account done with Rune Mysteries feeds crafter 2 while its line is short (crafter2.rs); Runelord's
                         // line is body, so its air talisman would only have made it a Miner
+                        // a Feeder with no air talisman held or banked can only loop at its bank: it mines instead (crafter2::feeder_stranded)
+                        Job::Feeder if swarm::crafter2::feeder_stranded(&w) && w.region() == swarm::world::Region::Surface => Some(Job::Miner),
                         Job::Runner if !tal && w.has(swarm::ids::AIR_TALISMAN) && w.inv.count(ESSENCE) == 0 && s.job_count(Job::Crafter2) > 0
                             && s.job_count(Job::Feeder) < swarm::crafter2::feeder_target() => Some(Job::Feeder),
                         Job::Runner if tal && w.inv.count(ESSENCE) == 0 => Some(if s.job_count(Job::BankFerry) < s.ferry_target() { Job::BankFerry } else { Job::Miner }),

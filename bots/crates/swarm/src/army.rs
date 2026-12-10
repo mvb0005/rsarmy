@@ -473,7 +473,7 @@ impl Shared {
             self.event(format!("{name}: fleet account: RC job {job:?} refused"));
             return;
         }
-        if let Some(m) = self.roster.iter_mut().find(|m| m.name == name) { if m.job != job { m.job = job; self.save_roster(); } }
+        if let Some(m) = self.roster.iter_mut().find(|m| m.name == name) { if m.job != job { m.job = job; if job != Job::Feeder && m.site.as_deref() == Some(crate::crafter2::FEEDER_SITE) { m.site = None; } self.save_roster(); } }
         self.event(format!("{name}: job → {job:?}"));
     }
     pub fn crafter(&self) -> Option<&Member> { self.roster.iter().find(|m| m.job == Job::Crafter) }
