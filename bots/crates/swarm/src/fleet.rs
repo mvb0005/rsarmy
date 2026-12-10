@@ -1934,6 +1934,12 @@ pub fn fletch_pick(log: u16, lvl: u8) -> Option<(u16, u16)> {
 fn headless_step(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     let feathers = w.inv.count(crate::farm::FEATHER);
     let (shafts, arrows) = (w.inv.count(ARROW_SHAFT), w.inv.count(HEADLESS_ARROW));
+    // a full pack with no headless stack has no slot for the arrows: the server says "You do not have enough inventory space for
+    // the headless arrows." and the use waits out its timeout and relogs (Sam Forger, 2026-12-10). Drop the junk first (what a
+    // full-pack drop keeps: KEEP); nothing droppable: no step, the load's own full-pack flow goes on.
+    if feathers > 0 && arrows == 0 && w.free_slots() == 0 {
+        return w.inv.slots.iter().flatten().any(|(o, _)| !KEEP.contains(o)).then(|| vec![Action::Drop { keep: KEEP.to_vec() }]);
+    }
     if feathers > 0 && shafts > 0 {
         return Some(vec![Action::UseOnHeld { obj: crate::farm::FEATHER, onto: ARROW_SHAFT, until: crate::exec::Cond::Any(vec![crate::exec::Cond::Lacks(crate::farm::FEATHER), crate::exec::Cond::Lacks(ARROW_SHAFT)]), timeout: 900 }]);
     }
@@ -4874,6 +4880,21 @@ mod fish_tier_tests {
             o => panic!("{o:?}"),
         }
         assert!(KEEP.contains(&crate::farm::FEATHER) && KEEP.contains(&HEADLESS_ARROW), "never dropped or banked as junk by the loads");
+    }
+
+    /// a full pack with no headless-arrow stack: drop the junk first, never a feather-on-shaft use the server refuses (no slot);
+    /// all-KEEP full pack: no step
+    #[test]
+    fn headless_step_frees_a_slot_in_a_full_pack() {
+        let rt = Routes::new();
+        let mut w = World::default(); w.inv.slots = vec![Some((1511, 1)); 28]; w.bank_seen = true;
+        w.inv.slots[0] = Some((crate::farm::FEATHER, 500)); w.inv.slots[1] = Some((ARROW_SHAFT, 1635));
+        match headless_step(&w, &rt).as_deref() { Some([Action::Drop { .. }]) => {}, o => panic!("{o:?}") }
+        w.inv.slots[2] = Some((HEADLESS_ARROW, 5)); // an output stack exists: attach
+        assert!(matches!(headless_step(&w, &rt).as_deref(), Some([Action::UseOnHeld { .. }])));
+        let mut k = World::default(); k.inv.slots = vec![Some((KNIFE, 1)); 28];
+        k.inv.slots[0] = Some((crate::farm::FEATHER, 5)); k.inv.slots[1] = Some((ARROW_SHAFT, 5));
+        assert!(headless_step(&k, &rt).is_none(), "nothing droppable");
     }
 
     /// a toolless guild Cook buys its pot with the price plus the two boat fares, from the treasury (never pickpocketed); a Fisher's price is unchanged
