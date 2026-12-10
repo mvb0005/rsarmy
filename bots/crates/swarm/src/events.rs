@@ -215,14 +215,15 @@ fn flee_away(rx: i32, rz: i32, to_npc: (i32, i32)) -> bool { rx * to_npc.0 + rz 
 /// move-click BFS can reach (its closest-approach rule: sea and walls are replaced by the nearest reachable tile within 10), kept if it is
 /// at least half the wanted distance away and farther from the hostile than we are. None of them: the reachable tile farthest from the hostile.
 /// One BFS per direction, no route render.
-fn flee_tile<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, level: u8, src: (i32, i32), dirs: &[(i32, i32)], far: i32, hostile: (i32, i32), ok: impl Fn(&(i32, i32)) -> bool) -> Option<(i32, i32)> {
+fn flee_tile<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, level: u8, src: (i32, i32), dirs: &[(i32, i32)], far: i32, hostile: (i32, i32), ok: impl Fn(&(i32, i32)) -> bool, end_ok: impl Fn((i32, i32)) -> bool) -> Option<(i32, i32)> {
     thread_local! { static PF: std::cell::RefCell<crate::webwalk::pathfinder::PathFinder> = std::cell::RefCell::new(crate::webwalk::pathfinder::PathFinder::new()); }
     let cheb = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs().max((a.1 - b.1).abs());
     let (here, mut best): (i32, Option<((i32, i32), i32)>) = (cheb(src, hostile), None);
     let ends: Vec<((i32, i32), bool)> = dirs.iter().map(|d| {
         let nominal = (src.0 + d.0 * far, src.1 + d.1 * far);
-        let end = PF.with(|p| p.borrow_mut().move_click(m, level, src, nominal)).last().copied();
-        (end.unwrap_or(src), ok(d))
+        let end = PF.with(|p| p.borrow_mut().move_click(m, level, src, nominal)).last().copied().unwrap_or(src);
+        // (a "good" end is also one the bot can leave again: never a pocket walled in by hostile reach)
+        (end, ok(d) && end_ok(end))
     }).collect();
     for pass in [true, false] {
         for (e, good) in &ends {
@@ -414,7 +415,7 @@ impl EventCtl {
                     const RING: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
                     let base = RING.iter().position(|d| *d == (dx, dz)).unwrap_or(0);
                     let cands: Vec<(i32, i32)> = [0usize, 1, 7, 2, 6, 3, 5, 4].iter().map(|o| RING[(base + o) % 8]).collect();
-                    let found = crate::webwalk::graph().map(|g| &g.map).and_then(|m| flee_tile(m, w.pos().map(|p| p.2).unwrap_or(0), me, &cands, 6, (gx, gz), |_| true));
+                    let found = crate::webwalk::graph().map(|g| &g.map).and_then(|m| flee_tile(m, w.pos().map(|p| p.2).unwrap_or(0), me, &cands, 6, (gx, gz), |_| true, |_| true));
                     let to = found.unwrap_or((me.0 + dx * 2, me.1 + dz * 2));
                     self.flee_to = Some((to.0, to.1, Instant::now()));
                     self.log.push(format!("gas rock at {gx},{gz}: stepping off from {x},{z} to {},{} (reachable {}, hp {:?})", to.0, to.1, found.is_some(), w.stats.get(&3)));
@@ -461,7 +462,9 @@ impl EventCtl {
                         let me = (x as i32, z as i32);
                         let walk = crate::webwalk::graph().map(|g| &g.map);
                         let safe = |d: &(i32, i32)| [5, 10].iter().all(|k| crate::nav::spawns_near((me.0 + d.0 * k, me.1 + d.1 * k), 4) == 0) && flee_away(d.0, d.1, (hx as i32 - me.0, hz as i32 - me.1));
-                        let found = walk.and_then(|m| flee_tile(m, w.pos().map(|p| p.2).unwrap_or(0), me, &cands, far, (hx as i32, hz as i32), safe));
+                        // a flee must not end somewhere worse: on the ground, an end tile is "good" only if the bot can leave it again (nav::leavable)
+                        let ground = w.pos().is_some_and(|p| p.2 == 0);
+                        let found = walk.and_then(|m| flee_tile(m, w.pos().map(|p| p.2).unwrap_or(0), me, &cands, far, (hx as i32, hz as i32), safe, |e| !ground || crate::nav::leavable(m, e)));
                         // no tile the server's move click can reach is farther from the hostile (a fenced pen: Ned Steel stood at 3231,3295 against the
                         // pen's south fence, 14 clicks toward 3231,3275 went nowhere, a zombie killed him, 2026-11-24): webwalk out, through the pen's door
                         if found.is_none() && walk.is_some() && w.pos().is_some_and(|p| p.2 == 0) {
@@ -676,21 +679,34 @@ mod tests {
         }
         let (src, hostile) = ((2997, 3173), (2997, 3172));
         let dirs = [(-1, -1), (0, 1), (1, 0)];
-        let t = super::flee_tile(&Coast, 0, src, &dirs, 20, hostile, |d| super::flee_away(d.0, d.1, (0, -1)) || true).unwrap();
+        let t = super::flee_tile(&Coast, 0, src, &dirs, 20, hostile, |d| super::flee_away(d.0, d.1, (0, -1)) || true, |_| true).unwrap();
         assert!(t.0 >= 2990 && t.1 >= 3165, "{t:?}");
         // the walkable-only ring: the first usable direction is taken as it is
-        let t = super::flee_tile(&Coast, 0, src, &[(0, 1)], 20, hostile, |d| super::flee_away(d.0, d.1, (0, -1))).unwrap();
+        let t = super::flee_tile(&Coast, 0, src, &[(0, 1)], 20, hostile, |d| super::flee_away(d.0, d.1, (0, -1)), |_| true).unwrap();
         assert_eq!(t, (2997, 3193));
         // a dead end (boxed in) with no tile farther from the hostile: None
         struct Box1;
         impl crate::webwalk::pathfinder::Flags for Box1 { fn get(&self, x: i32, z: i32, _l: u8) -> u32 { if (x - 100).abs() > 1 || (z - 100).abs() > 1 { 0x200000 } else { 0 } } }
-        assert_eq!(super::flee_tile(&Box1, 0, (100, 100), &[(1, 0)], 10, (99, 100), |_| true), None);
+        assert_eq!(super::flee_tile(&Box1, 0, (100, 100), &[(1, 0)], 10, (99, 100), |_| true, |_| true), None);
+    }
+    #[test]
+    fn flee_prefers_an_end_the_bot_can_leave_again() {
+        // open ground; the hostile is west of us. East is the first direction, but its end is a pocket (end_ok false):
+        // the flee takes the next direction whose end can be left again (Nia Cooper fled into the White Wolf pocket, 2026-12-09)
+        struct Open;
+        impl crate::webwalk::pathfinder::Flags for Open { fn get(&self, _x: i32, _z: i32, _l: u8) -> u32 { 0 } }
+        let dirs = [(1, 0), (0, 1)];
+        let t = super::flee_tile(&Open, 0, (100, 100), &dirs, 10, (99, 100), |_| true, |e| e.0 <= 105).unwrap();
+        assert_eq!(t, (100, 110), "north: the east end is a pocket");
+        assert_eq!(super::flee_tile(&Open, 0, (100, 100), &dirs, 10, (99, 100), |_| true, |_| true).unwrap(), (110, 100), "no pocket: the first direction as before");
+        // every end a pocket: still flee (the farthest from the hostile), never stand and take the hits
+        assert_eq!(super::flee_tile(&Open, 0, (100, 100), &[(1, 0)], 10, (99, 100), |_| true, |_| false).unwrap(), (110, 100));
     }
     #[test]
     fn flee_target_real_coast() {
         let Ok(m) = crate::webwalk::map::Map::load(&crate::webwalk::data_dir().join("collision.bin")) else { return };
         let ring = [(-1, -1), (0, 1), (1, 0), (-1, 0), (0, -1)];
-        let t = super::flee_tile(&m, 0, (2997, 3173), &ring, 20, (2997, 3172), |d| super::flee_away(d.0, d.1, (0, -1))).unwrap();
+        let t = super::flee_tile(&m, 0, (2997, 3173), &ring, 20, (2997, 3172), |d| super::flee_away(d.0, d.1, (0, -1)), |_| true).unwrap();
         eprintln!("real coast flee: {t:?}");
         assert!(m.standable(t.0, t.1, 0) && t != (2977, 3153));
     }
@@ -699,7 +715,7 @@ mod tests {
         // Ned Steel 2026-11-24: at 3231,3295 inside the fenced pen (door 3236,3295) every ring click ends where he stands
         let Ok(m) = crate::webwalk::map::Map::load(&crate::webwalk::data_dir().join("collision.bin")) else { return };
         let ring = [(1, 0), (-1, 0), (0, -1), (1, -1), (-1, -1)];
-        assert_eq!(super::flee_tile(&m, 0, (3231, 3295), &ring, 20, (3231, 3296), |_| true), None);
+        assert_eq!(super::flee_tile(&m, 0, (3231, 3295), &ring, 20, (3231, 3296), |_| true, |_| true), None);
     }
     #[test]
     fn flee_never_heads_into_the_npc() {

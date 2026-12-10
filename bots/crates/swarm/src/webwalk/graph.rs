@@ -98,6 +98,10 @@ pub struct Caps {
     pub food: u16,
     /// minimum travel (the RC army, user 2026-11-17): no soft danger cost and no risk cap; the no-go boxes stay
     pub fast: bool,
+    /// one escape trip of a boxed-in bot (docs/RECOVERY.md "Boxed in", travel::grant_dash): the risk cap is lifted, the
+    /// danger costs stay, so the trip is still the least exposed way out
+    #[serde(default)]
+    pub dash: bool,
 }
 
 impl Caps {
@@ -118,6 +122,7 @@ impl Caps {
     /// that carries food and eats on the hit tick, quest::survive, 2026-11-18).
     pub fn risk_budget(&self) -> i32 {
         let max = super::render::MAX_RISK;
+        if self.dash { return i32::MAX / 2; }
         if self.fragile || self.hp == 0 { max } else { max * (self.hp as i32 + self.food as i32) / self.hp as i32 }
     }
     /// From the bot's world model: inventory (coins, runes, jewelry, keys), levels, transmitted varps.
@@ -137,7 +142,7 @@ impl Caps {
         let hp = w.base_level(3);
         let fragile = hp < FRAGILE_HP && !sturdy_env;
         let worn = w.worn.slots.iter().flatten().map(|(o, _)| *o).collect();
-        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, worn, levels, varps, fragile, hp: if sturdy_env { 0 } else { hp }, combat: w.combat_level(), food: food_heal(&w.inv.slots), fast: false }
+        Caps { coins: items.get(&crate::ids::COINS).copied().unwrap_or(0), items, worn, levels, varps, fragile, hp: if sturdy_env { 0 } else { hp }, combat: w.combat_level(), food: food_heal(&w.inv.slots), fast: false, dash: false }
     }
 }
 
@@ -661,6 +666,7 @@ mod danger_tests {
         assert_eq!(c.food, 120);
         assert_eq!(c.risk_budget(), max * 158 / 38);
         assert_eq!(Caps { food: 120, ..caps(10, 3) }.risk_budget(), max, "fragile bots get no food credit");
+        assert!(Caps { dash: true, ..caps(10, 3) }.risk_budget() > max * 1000, "a boxed-in bot's one dash has no cap");
     }
 
     #[test]

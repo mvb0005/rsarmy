@@ -85,3 +85,26 @@ Ardougne, Yanille, Seers', Camelot, the Outpost, Hazelmere and Port Khazard, plu
 cd bots && ./target/release/rectest --limit-secs 1500 [--only m18] [--user rectest3]
 ```
 Baseline (2026-11-16): see the results table in the ADR (docs/DECISIONS.md) and the TUI card `recovery`.
+
+## Boxed in on the ground (2026-12-10)
+A different way to be lost: on the surface, with every exit over the bot's risk cap. No teleport is involved.
+- **The case:** Nia Cooper (10 hitpoints) stood in the north pocket of White Wolf Mountain (2832,3536) for a day and
+  a half. Every trip from there, to any goal, was refused "exposed 483 > 330 (danger weight 4x)". She most likely fled
+  a random-event npc into the pocket. Waiting does not clear a pocket.
+- **The hold (`fleet.rs`, `NO_SAFE_HOLD`):** a bot whose trip is refused over its risk cap, with no other site to take,
+  waits 120 s and plans again. That is no failure toward a relog. Every job planned by `fleet::think`, since 2026-12-10
+  (Woodcutter, Digger and Fisher only before).
+- **Boxed in (`recovery::boxed_in`):** a fleet bot on the ground held like that for 10 minutes (`BOXED_AFTER`) gets one
+  dash to the nearest safe hub (`recovery::hub`: a bank on its side of the mountain). `travel::grant_dash` lifts the
+  risk cap for that one trip (`Caps::dash`); the danger costs stay, so it is still the least exposed way out. The log
+  line is `RECOVER start: boxed in`. One dash per bot per hour.
+- **Fleet jobs only.** The RC army (Runelord's line) is planned in `army.rs`, never comes through this code, and
+  `boxed_in` refuses any job that is not `Job::is_fleet`.
+- **Deaths are accepted** (user, 2026-12-10): a fragile bot that dies on the dash respawns in Lumbridge, the home side,
+  and loses its pack beyond the three kept items.
+- **Flee must not end somewhere worse (`events.rs` `flee_tile`, `nav::leavable`):** on the ground, a flee prefers an end
+  tile outside every hostile reach on clear ground of at least 300 tiles. A pocket is taken only when no direction
+  offers anything better.
+- **A tree on the bot's own tile (`fleet.rs`):** a loc op that times out while the bot stands on the loc's tile cannot
+  work from there. The bot steps off, skips the loc like a refused one (two bots: skipped fleet-wide), and the failure
+  does not count toward the relog (Finn Forger, Ren Turner: three relogs an hour for days).

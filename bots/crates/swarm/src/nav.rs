@@ -173,6 +173,11 @@ pub fn escape_on<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, p: (i32, 
 /// (2872,3524, rendered safe from 2875,3497) is 379, the open ground east of the band thousands (measured 2026-11-28).
 const ESCAPE_ROOM: usize = 300;
 fn roomy<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, t: (i32, i32), margin: i32) -> bool { clear_area(m, t, margin, ESCAPE_ROOM) >= ESCAPE_ROOM }
+/// Is `t` a place a bot can leave again: outside every hostile spawn's reach, on clear ground big enough to walk out of
+/// (not a pocket walled in by reach: the north pocket of White Wolf Mountain holds 58 clear tiles)? A flee that ends in a
+/// pocket leaves the bot with every trip refused (Nia Cooper, 2832,3536, 2026-12-09).
+pub fn leavable<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, t: (i32, i32)) -> bool { spawns_near(t, 0) == 0 && roomy(m, t, 0) }
+
 /// the clear tiles reachable from `t` without entering reach (+margin), counted up to `cap`
 fn clear_area<M: crate::webwalk::pathfinder::Flags + ?Sized>(m: &M, t: (i32, i32), margin: i32, cap: usize) -> usize {
     const DIRS: [(i32, i32); 8] = [(0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)];

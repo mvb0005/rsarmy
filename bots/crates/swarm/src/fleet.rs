@@ -3616,12 +3616,34 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             // no other site to deal (every one skipped, or stranded west of the mountain where every way is exposed): hold,
             // don't burn sessions. Retrying the same refusal every second ran 12 fails and a relog, forever (Gwen Thatch,
             // 49,821 fails, login 5 loops, 2026-12-09); the per-bot site skips expire in 15 min and the deal is retried then
-            let held = why.starts_with("webwalk: no safe path") && matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) && !redealt;
+            // (every job since 2026-12-10: a Cook, Carrier or Smith refused a route burned sessions the same way)
+            let held = why.starts_with("webwalk: no safe path") && !redealt;
             if held { ss.backoff = Instant::now() + NO_SAFE_HOLD; }
+            // held like that for ten minutes on the ground: boxed in (docs/RECOVERY.md). One dash to the nearest safe hub with the
+            // risk cap lifted for that trip; a death on the way respawns it in Lumbridge, the home side (user, 2026-12-10)
+            if held { if let Some((goal, hub)) = crate::recovery::boxed_in(&m, w) {
+                crate::travel::grant_dash(name, &goal);
+                sh.lock().event(format!("{name}: RECOVER start: boxed in at {:?} (every trip refused for {} min; last: {why}); one dash to {hub}, risk cap lifted for this trip (hp {:?}, coins {})",
+                    w.pos(), crate::recovery::BOXED_AFTER.as_secs() / 60, w.stats.get(&3), w.inv.count(COINS)));
+                exec.set(vec![Action::Travel(goal)]);
+                ss.backoff = Instant::now();
+            } }
+            // the tree (rock) we clicked is recorded on our own tile: we stand inside its footprint, where no click reaches it, and
+            // every retry timed out till the relog, three relogs an hour for days (Finn Forger at 3060,3311, Ren Turner at 2934,3438,
+            // 2026-12-09). Step off it (west or south: a loc's tile is its south-west corner) and skip it like a refused loc.
+            let on_tile = why.kind == crate::exec::FailKind::Timeout && why.loc().is_some_and(|l| w.pos().is_some_and(|p| (p.0, p.1) == (l.1, l.2)));
+            if on_tile { if let (Some(l), Some(p)) = (why.loc(), w.pos()) {
+                let (dx, dz) = [(-1, 0), (0, -1), (-1, -1), (-2, 0), (0, -2)][(ss.rot.fails as usize) % 5];
+                out.move_click(p.0 + dx, p.1 + dz, false);
+                let mut s = sh.lock();
+                let (_, e) = gather::on_refused(name, l, &mut ss.rot.gather, &mut s.fleet.claims);
+                if let Some(e) = e { s.event(e); }
+                s.event(format!("{name}: loc {} at {},{} is on our own tile; stepping off toward {},{} and skipping it", l.0, l.1, l.2, p.0 + dx, p.1 + dz));
+            } }
             let quiet = why.contains("loc") && why.contains("timed out"); // depleted rock / felled tree: expected
             // a crowded site times out on felled trees all the time; relogging fixes nothing (6,452 relogs by
             // 2026-11-16, each a login-server bcrypt). Those count 1 in 5 toward the relog (≈15 min of nothing).
-            if !redealt && !held && !barred_mark && (!quiet || ss.rot.fails % 5 == 0) { ss.fails_row += 1; }
+            if !redealt && !held && !barred_mark && !on_tile && (!quiet || ss.rot.fails % 5 == 0) { ss.fails_row += 1; }
             { let mut s = sh.lock(); let l = s.live.entry(name.into()).or_default(); l.fails += 1; l.last_error = why.why.clone(); if !quiet { s.event(format!("{name}: FAIL {why}")); } }
             if ss.fails_row >= 12 { out.logout(); return Some(format!("too many failures (last: {why}); relogging")); }
         }

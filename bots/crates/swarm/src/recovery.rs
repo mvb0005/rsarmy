@@ -327,3 +327,99 @@ mod tests {
         assert!(e.starts_with("no known way down from level 2 at 2572,3271; webwalk to the Wizards' Tower: "), "{e}");
     }
 }
+
+// ---- boxed in (docs/RECOVERY.md "Boxed in on the ground")
+/// A fleet bot on the ground whose every trip is refused over its risk cap ("no safe path ... exposed 483 > 330") for
+/// this long is boxed in: Nia Cooper stood in the north pocket of White Wolf Mountain (2832,3536) for a day and a half,
+/// 36 refusals an hour, with a pack and full hitpoints (2026-12-09). Waiting does not clear a pocket.
+pub const BOXED_AFTER: std::time::Duration = std::time::Duration::from_secs(600);
+/// refusals further apart than this are separate episodes (the hold between two refusals is 120 s)
+const BOXED_GAP: std::time::Duration = std::time::Duration::from_secs(400);
+/// one escape per bot per hour: a dash that failed is not repeated at once
+const BOXED_AGAIN: std::time::Duration = std::time::Duration::from_secs(3600);
+#[derive(Clone, Copy)]
+struct Boxed { first: std::time::Instant, last: std::time::Instant, dashed: Option<std::time::Instant> }
+static BOXED: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, Boxed>>> = std::sync::LazyLock::new(Default::default);
+
+/// Safe hubs a boxed-in bot dashes to (banks; the home side of White Wolf Mountain first: a 10-hp bot dealt east-side
+/// sites must not end up west of it). West-side hubs are for bots already well west.
+const HUBS_EAST: [(i32, i32, &str); 7] = [(2946, 3368, "Falador west bank"), (3013, 3355, "Falador east bank"), (3093, 3243, "Draynor bank"),
+    (3222, 3218, "Lumbridge"), (3185, 3436, "Varrock west bank"), (3094, 3491, "Edgeville bank"), (3269, 3167, "Al Kharid bank")];
+const HUBS_WEST: [(i32, i32, &str); 4] = [(2809, 3441, "Catherby bank"), (2725, 3492, "Seers' bank"), (2655, 3283, "Ardougne bank"), (2612, 3093, "Yanille bank")];
+pub fn hub(at: (i32, i32)) -> (i32, i32, &'static str) {
+    let d = |h: &(i32, i32, &str)| (h.0 - at.0).abs().max((h.1 - at.1).abs());
+    let pool: &[(i32, i32, &str)] = if at.0 < 2760 { &HUBS_WEST } else { &HUBS_EAST };
+    *pool.iter().min_by_key(|h| d(h)).unwrap()
+}
+
+/// A trip of `name` was just refused over the risk cap and it has no other site to take (fleet::think holds it).
+/// Some(goal, hub name) when it has now been boxed in for BOXED_AFTER: the caller grants the dash and travels.
+/// Fleet jobs on the surface only: never the RC army (Runelord's line is planned in army.rs and never comes here).
+pub fn boxed_in(m: &Member, w: &World) -> Option<(Goal, &'static str)> { boxed_at(m, w, std::time::Instant::now()) }
+fn boxed_at(m: &Member, w: &World, now: std::time::Instant) -> Option<(Goal, &'static str)> {
+    if !m.job.is_fleet() || w.region() != Region::Surface { return None; }
+    let p = w.pos()?;
+    if p.2 != 0 { return None; }
+    let mut b = BOXED.lock();
+    let e = b.entry(m.name.clone()).or_insert(Boxed { first: now, last: now, dashed: None });
+    if now.duration_since(e.last) > BOXED_GAP { e.first = now; }
+    e.last = now;
+    if now.duration_since(e.first) < BOXED_AFTER || e.dashed.is_some_and(|t| now.duration_since(t) < BOXED_AGAIN) { return None; }
+    e.dashed = Some(now);
+    e.first = now;
+    let h = hub((p.0, p.1));
+    Some((Goal::near(0, h.0, h.1, 4), h.2))
+}
+/// a trip arrived: whatever boxed the bot in is behind it (the hour between two dashes still holds)
+pub fn unboxed(name: &str) { if let Some(e) = BOXED.lock().get_mut(name) { let n = std::time::Instant::now(); e.first = n; e.last = n - BOXED_GAP - std::time::Duration::from_secs(1); } }
+
+#[cfg(test)]
+mod boxed_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    fn bot(name: &str, job: Job) -> (Member, World) {
+        let m = Member { name: name.into(), job, stage: 0, retired: false, site: None, anvil: None };
+        let mut w = World::default(); w.me.pos = Some((2832, 3536, 0));
+        (m, w)
+    }
+    #[test]
+    fn ten_minutes_of_refusals_is_boxed_in_once_an_hour() {
+        let (m, w) = bot("box one", Job::Woodcutter);
+        let t0 = Instant::now();
+        assert!(boxed_at(&m, &w, t0).is_none(), "the first refusal only starts the clock");
+        for k in 1..5 { assert!(boxed_at(&m, &w, t0 + Duration::from_secs(120 * k)).is_none(), "{k}: under ten minutes"); }
+        let (g, hub) = boxed_at(&m, &w, t0 + Duration::from_secs(600)).expect("boxed in after ten minutes of refusals");
+        assert_eq!((g.key(), hub), (Goal::near(0, 2946, 3368, 4).key(), "Falador west bank"), "the nearest east-side hub from the mountain's north pocket");
+        for k in 6..35 { assert!(boxed_at(&m, &w, t0 + Duration::from_secs(120 * k)).is_none(), "{k}: one dash an hour"); }
+        assert!(boxed_at(&m, &w, t0 + Duration::from_secs(600 + 3600 + 120)).is_some(), "still boxed in an hour on: dash again");
+    }
+    #[test]
+    fn a_gap_between_refusals_restarts_the_clock() {
+        let (m, w) = bot("box two", Job::Fisher);
+        let t0 = Instant::now();
+        assert!(boxed_at(&m, &w, t0).is_none());
+        assert!(boxed_at(&m, &w, t0 + Duration::from_secs(300)).is_none());
+        assert!(boxed_at(&m, &w, t0 + Duration::from_secs(1000)).is_none(), "700 s without a refusal: it got somewhere in between");
+        assert!(boxed_at(&m, &w, t0 + Duration::from_secs(1300)).is_none());
+        assert!(boxed_at(&m, &w, t0 + Duration::from_secs(1600)).is_some());
+    }
+    #[test]
+    fn never_the_rc_army_and_never_off_the_ground() {
+        let t0 = Instant::now();
+        for job in [Job::Crafter, Job::Runner, Job::BankFerry, Job::Duelist] {
+            let (m, w) = bot("box rc", job);
+            assert!(boxed_at(&m, &w, t0).is_none());
+            assert!(boxed_at(&m, &w, t0 + Duration::from_secs(900)).is_none(), "{job:?} is not a fleet job");
+        }
+        let (m, mut w) = bot("box up", Job::Woodcutter);
+        w.me.pos = Some((3218, 3418, 1));
+        assert!(boxed_at(&m, &w, t0).is_none());
+        assert!(boxed_at(&m, &w, t0 + Duration::from_secs(900)).is_none(), "upstairs is the teleport recovery's case");
+    }
+    #[test]
+    fn hubs_keep_to_the_bots_side_of_the_mountain() {
+        assert_eq!(hub((2832, 3536)).2, "Falador west bank");
+        assert_eq!(hub((2700, 3480)).2, "Seers' bank");
+        assert_eq!(hub((3060, 3311)).2, "Falador east bank");
+    }
+}

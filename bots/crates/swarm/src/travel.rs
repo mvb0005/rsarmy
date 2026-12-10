@@ -162,6 +162,18 @@ fn blocked_transports(f: &[(String, String, Instant)]) -> Vec<String> {
 }
 static FAILED: parking_lot::Mutex<Vec<(String, String, Instant)>> = parking_lot::Mutex::new(Vec::new());
 
+/// One-trip passes for boxed-in bots (docs/RECOVERY.md "Boxed in"): (bot, goal key, granted). While a pass is live, the
+/// bot's Travel to that goal is rendered with the risk cap lifted (Caps::dash); the trip's end, either way, spends it.
+static DASH: parking_lot::Mutex<Vec<(String, String, Instant)>> = parking_lot::Mutex::new(Vec::new());
+const DASH_FOR: Duration = Duration::from_secs(900);
+pub fn grant_dash(name: &str, goal: &Goal) {
+    let mut d = DASH.lock();
+    d.retain(|e| e.0 != name && e.2.elapsed() < DASH_FOR);
+    d.push((name.to_string(), goal.key(), Instant::now()));
+}
+pub fn dashing(name: &str, goal: &Goal) -> bool { let k = goal.key(); DASH.lock().iter().any(|e| e.0 == name && e.1 == k && e.2.elapsed() < DASH_FOR) }
+fn spend_dash(name: &str) { DASH.lock().retain(|e| e.0 != name); }
+
 /// Ask the render service for this bot's trip to `goal` the way the army's planners do (`fast`, the live avoid layer),
 /// so a planner's check and the Travel that follows share one cache key. None: no map data, or no position.
 pub fn ask(w: &World, goal: &Goal) -> Option<Lookup> {
@@ -230,6 +242,7 @@ pub fn tick(st: &mut State, name: &str, goal: &Goal, w: &World, out: &mut Out, r
     if st.tl.is_none() {
         let mut caps = Caps::of(w);
         caps.fast = fast && !crate::army::mountain_fragile(w); // fragile west-side bots: danger layer on (Bo Pebble, 2026-11-25)
+        caps.dash = dashing(name, goal);
         match svc.lookup(here, goal, &caps, &avoid()) {
             Lookup::Pending => {
                 let t = *st.asked.get_or_insert_with(Instant::now);
@@ -316,6 +329,8 @@ fn replan(st: &mut State, name: &str, w: &World, why: &str) -> Status {
 
 fn finish(st: &mut State, name: &str, w: &World, ok: bool) -> Status {
     paint::clear(name);
+    // (a dash cut short, by a flee or a blocked step, keeps its pass till it expires: the next try is the same escape)
+    if ok { spend_dash(name); crate::recovery::unboxed(name); }
     // a trip that arrived over a transport proves it works: its earlier failures (a sail dialog that needed a second try, five bots
     // at the Karamja boat, 2026-12-09) no longer ban it for everyone
     if ok { if let (Some(r), Some(svc)) = (st.render.as_ref(), Service::get()) {
