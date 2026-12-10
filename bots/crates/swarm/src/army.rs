@@ -1294,6 +1294,16 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
             s.bank_owner = None;
             s.event(format!("{name}: holding {} notes with the miners' desk (partner {partner:?}); releasing it to bank them", w.inv.count(ESSENCE_NOTE)));
         }
+        // the owner pinned to a partner with no desk_tick running: `desk_tick` is reached only while `idle_at_bank` (at_bank needs
+        // dist <= 4), and the release below only at dist > 6. An owner pushed to 5-6 tiles (Azurite at 3089,3490, 2026-12-10) kept
+        // `current` = the Falador courier (3.98M notes) for 60 min: no trade, no timeout, Runelord starved until the 180 s watchdog.
+        // A live desk re-stamps `since` every think of a trade and times out at 12 s, so a pick older than 20 s outside a trade is dead.
+        if s.bank_owner.as_deref() == Some(name) && s.bank_q.current.is_some() && !in_trade(w) && !tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+            && s.bank_q.since.is_some_and(|t| t.elapsed() > Duration::from_secs(20)) {
+            let partner = s.bank_q.current.take();
+            s.bank_owner = None;
+            s.event(format!("{name}: bank desk pinned to {partner:?} for 20 s with no trade (at {:?}, idle_at_bank {idle_at_bank}, at_bank {at_bank}); releasing it", w.pos()));
+        }
         let off_bank = w.region() != Region::Surface || w.dist(bank.0, bank.1) > 6;
         if s.bank_owner.as_deref() == Some(name) && off_bank && !in_trade(w) && !tc.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
             let partner = s.bank_q.current.take();
