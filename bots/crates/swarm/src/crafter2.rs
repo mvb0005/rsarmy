@@ -396,6 +396,16 @@ pub fn feeder_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     if junk.is_empty() && ess == 0 && w.bank_lacks(ESSENCE) && w.has(line().talisman) { return for_notes(w, rt); }
     let (bank, booth) = bank_here(w);
     if w.dist(bank.0, bank.1) > 3 { return to_bank(w, rt, bank); }
+    // diagnostic (Ada Chert idle 68 min, 2026-12-10): WithdrawOne skips a talisman the bank lacks, so the plan loops to LIVELOCK
+    if w.bank_seen && !w.has(line().talisman) && w.bank.count(line().talisman) == 0 {
+        static LAST: LazyLock<Mutex<std::collections::HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(Default::default()));
+        let mut l = LAST.lock();
+        if l.get(name).map_or(true, |t| t.elapsed() > Duration::from_secs(600)) {
+            l.insert(name.to_string(), Instant::now());
+            eprintln!("[rcarmy] FEEDER {name}: NO TALISMAN: none held and none in the bank (obj {}), bank slots {} used {}; the plan can only loop (inv {})", line().talisman, w.bank.slots.len(), w.bank.used(),
+                w.inv.slots.iter().flatten().map(|(o, c)| format!("{o}x{c}")).collect::<Vec<_>>().join(","));
+        }
+    }
     vec![Action::BankOps { booth, ops: feeder_bank_ops(w, false), timeout: 45 }]
 }
 
