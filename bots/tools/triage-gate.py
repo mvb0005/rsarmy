@@ -67,6 +67,8 @@ KNOWN = [
     ("desk-fail", r"Feeder", r"crafter2", r"timed out", 15, "crafter2 desk turn timeouts are queue contention (2026-12-01)"),
     ("chat", r"Fisher", r"fish_guild", r"CHAT fallback", 10,
      "nobody answers the Fisher's chat offer; it joins the desk queue after 120 s and trades (2026-12-09)"),
+    ("target-gone", r"Fisher", r"fish_guild", r"npc #N: gone or timed out", 15,
+     "fishing spots move: a Fisher fails one op and picks the next spot (7 bots, 0 of 41 Fishers idle, 2026-12-09)"),
 ]
 
 
