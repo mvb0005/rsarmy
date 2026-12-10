@@ -2301,9 +2301,13 @@ pub fn courier_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &
             } else { 1 }
         } else {
             if at_var && s.var_owner.is_none() && !recent { s.var_owner = me.clone(); s.event(format!("{name}: courier: collecting at Varrock east")); }
-            if s.var_owner == me && s.var_q.current.is_none() && !recent && s.courier_transit.is_none()
+            // a steady stream of miners keeps `var_q.current` set and a trade window within 3 s for good, so the Falador
+            // courier ran dry and Runelord starved for 25 min while this one held 4.1M notes (2026-12-10): once the
+            // Falador side can't even deal a chunk, go between two trades (not mid-trade) whatever the queue
+            let starved = fal_stock < COURIER_CHUNK && !in_trade(w);
+            if s.var_owner == me && (starved || (s.var_q.current.is_none() && !recent)) && s.courier_transit.is_none()
                 && notes >= COURIER_MIN_LOAD && fal_stock < COURIER_LOW && settled {
-                s.var_owner = None; s.courier_transit = me.clone();
+                s.var_owner = None; s.courier_transit = me.clone(); s.var_q.current = None;
                 let m = format!("{name}: courier: leaving Varrock with {notes} notes (Falador courier holds {fal_stock})");
                 s.event(m.clone()); 1
             } else if notes > 0 && s.var_owner != me && !at_var && s.courier_transit.is_none() && fal_stock < COURIER_LOW && settled {
