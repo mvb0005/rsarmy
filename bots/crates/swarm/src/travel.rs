@@ -172,6 +172,11 @@ pub fn ask(w: &World, goal: &Goal) -> Option<Lookup> {
     Some(svc.lookup((p.2, p.0, p.1), goal, &caps, &avoid()))
 }
 
+/// Frames of patience on top of the sail step's prediction: the customs officer's search dialog (3 choices, ~10 pages at 2 frames
+/// each) plus the 7-tick ship_journey delay take 25-33 frames, and the old budget (12 late + 3 resends x 5) timed out at 28: Brimhaven
+/// and Karamja boats stuck "3 retries" for several bots in a row, then worked after a re-plan (2026-12-09).
+const BOAT_SAIL_SLACK: u32 = 16;
+
 /// Compile a render into a timeline for a bot starting as `m` on frame `now`.
 pub fn compile(r: &Render, m: &mut Mover, now: u64) -> Timeline {
     let mut ev: Vec<Event> = vec![];
@@ -203,7 +208,7 @@ pub fn compile(r: &Render, m: &mut Mover, now: u64) -> Timeline {
             Step::Boat { npc, choices, deck, plank, land, ticks, .. } => {
                 let t = *ticks as u32;
                 ev.push(Event::new(Act::OpNpc { op: 1, ntype: *npc }, Until::ChatOpen, 2, format!("{}: talk", s.label())));
-                ev.push(Event::new(Act::Dialog { choices: choices.clone() }, Until::Level(deck.0), t.saturating_sub(6).max(1), format!("{}: sail", s.label())));
+                ev.push(Event::new(Act::Dialog { choices: choices.clone() }, Until::Level(deck.0), t.saturating_sub(6).max(1) + BOAT_SAIL_SLACK, format!("{}: sail", s.label())));
                 ev.push(Event::new(Act::OpLoc { op: 1, id: plank.0, x: plank.1, z: plank.2 }, within(land, 2), 4, format!("{}: plank", s.label())));
             }
             Step::Spell { button, land, radius, ticks, .. } => ev.push(Event::new(Act::Button(*button), within(land, radius + 1), *ticks as u32, s.label())),
