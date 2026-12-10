@@ -140,6 +140,12 @@ pub fn avoid() -> Avoid {
     let mut f = FAILED.lock();
     f.retain(|(_, _, t)| t.elapsed() < FAIL_WINDOW);
     let transports = blocked_transports(&f);
+    {
+        // (logged on change: 2026-12-09 the ban on the Karamja boat was never visible, and sent six Cooks "no safe path")
+        static LAST: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+        let mut l = LAST.lock();
+        if *l != transports { eprintln!("[rcarmy] TRAVEL avoid transports now {transports:?} (was {:?})", *l); *l = transports.clone(); }
+    }
     Avoid { deaths, transports }
 }
 /// Transports with `FAIL_BLOCK` failures from at least two different bots: one bot's own stuck dialog (its 3 attempts of one trip,
@@ -305,6 +311,12 @@ fn replan(st: &mut State, name: &str, w: &World, why: &str) -> Status {
 
 fn finish(st: &mut State, name: &str, w: &World, ok: bool) -> Status {
     paint::clear(name);
+    // a trip that arrived over a transport proves it works: its earlier failures (a sail dialog that needed a second try, five bots
+    // at the Karamja boat, 2026-12-09) no longer ban it for everyone
+    if ok { if let (Some(r), Some(svc)) = (st.render.as_ref(), Service::get()) {
+        let used: Vec<String> = r.steps.iter().filter_map(|s| transport_id(svc.graph(), s)).collect();
+        if !used.is_empty() { FAILED.lock().retain(|(id, _, _)| !used.contains(id)); }
+    } }
     if let (Some(s), Some(svc)) = (st.start_f, Service::get()) {
         let actual = w.frames.saturating_sub(s);
         svc.measured(&st.key, actual, ok);
