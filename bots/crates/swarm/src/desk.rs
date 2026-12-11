@@ -21,7 +21,7 @@
 //! State lives in `Shared.desks` (by desk name), never in a module static: a hot reload rebuilds `Shared`, and the
 //! owner is resolved by the caller from the roster every think.
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
@@ -430,6 +430,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     if w.main_if == Some(IF_TRADECONFIRM) && d.f_confirm.is_none() { d.f_confirm = Some(w.frames); }
     drop(s);
     if open { ctl.seen = Some(Instant::now()); }
+    window_note(owner, "owner", spec, &load, w, sh, ctl);
     match w.main_if {
         Some(IF_TRADEMAIN) => {
             let ready = match spec.flow {
@@ -458,6 +459,21 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     }
     true
 }
+
+/// diagnostics (2026-12-10): a desk window still open 8 s in, once per window: which desk and side thinks it owns it, what each
+/// side offers, and the load it waits for (loot_giants windows sat open to the 20 s watchdog with the offer in and no accept)
+static WIN_NOTE: LazyLock<Mutex<HashMap<String, (Instant, bool)>>> = LazyLock::new(Default::default);
+fn window_note(name: &str, role: &str, spec: &DeskSpec, load: &Load, w: &World, sh: &Arc<Mutex<Shared>>, ctl: &DeskCtl) {
+    if !in_trade(w) { WIN_NOTE.lock().remove(name); return; }
+    let due = { let mut m = WIN_NOTE.lock(); let e = m.entry(name.to_string()).or_insert((Instant::now(), false));
+        let due = !e.1 && e.0.elapsed() > Duration::from_secs(8); if due { e.1 = true; } due };
+    if !due { return; }
+    let cur = sh.lock().desks.get(spec.name).map(|d| format!("current {:?} queue {:?}", d.current, d.queue));
+    sh.lock().event(format!("{name}: WINDOW 8 s as {role} of desk {} with {:?}: main_if {:?}, load {load:?}, other_has {}, mine {:?}, other {:?}, inv {:?}, ctl x {:?} offered {:?} ms acc_main {:?} ms, {cur:?}",
+        spec.name, window_partner(w), w.main_if, other_has(w, load), items_of(&w.trade_mine), items_of(&w.trade_other), items_of(&w.inv),
+        ctl.x, ctl.offered.map(|t| t.elapsed().as_millis()), ctl.acc_main.map(|t| t.elapsed().as_millis())));
+}
+fn items_of(i: &rs_proto::inv::Inv) -> Vec<(u16, u32)> { i.slots.iter().flatten().copied().collect() }
 
 fn d_holds(l: &Live, load: &Load) -> bool { is_any(load) || load.iter().any(|(o, _)| l.inv.iter().any(|(x, n)| x == o && *n > 0)) }
 
@@ -499,6 +515,7 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
     // our turn (a new pick, even if we never saw the last one end): ask right away
     if ctl.turn != Some(pick) { *ctl = DeskCtl { turn: Some(pick), seen: ctl.seen, req_seq: w.msg_seq.saturating_sub(3), ..Default::default() }; }
     if in_trade(w) { ctl.seen = Some(Instant::now()); }
+    window_note(name, "partner", spec, load, w, sh, ctl);
     match w.main_if {
         Some(IF_TRADEMAIN) => {
             let ready = match spec.flow {
