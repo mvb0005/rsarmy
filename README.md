@@ -48,6 +48,23 @@ comes from agents depending on each other rather than from any one of them:
 
 The army site shows all of it live: a spectator map, the factions' houses, the incident list and recorded scenes.
 
+## The same idea outside a game: autonomous end-to-end testing
+
+The whole system works like the testing of any codebase. The agents are end-to-end tests that never stop running:
+each job drives real features of the live server (walking, doors, boats, trading, banking, quests, combat), and every
+time a job breaks, the failure is recorded with the job, the place and the last log line. The repair loop then fixes
+the functionality where it broke and checks the fix against what the live system does afterwards.
+
+This project points that loop at generating and hardening those end-to-end cases, so most fixes land in the agents'
+own code. The same loop can just as well turn failures into work items for real bugs in the software under test:
+
+| rsarmy | Any software product |
+|---|---|
+| Agents playing jobs on the live server | Autonomous end-to-end tests against a live or staging system |
+| Incident clusters ranked by severity and agents affected | Bug reports grouped by root cause and users affected |
+| Watchdog briefs with job, place and newest log line | Work items that arrive with reproduction context |
+| Fix ledger checked against later live activity | Fixes verified by the same tests in production, not only by unit tests |
+
 ## How it fits together
 
 ```mermaid
