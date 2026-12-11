@@ -779,6 +779,13 @@ pub fn mountain_gated(name: &str, w: &World, rt: &Routes) -> Option<Vec<Action>>
 
 /// A fragile bot west of the mountain without both boat fares: earn them first (the fleet's earn_fare), else hold and call for help.
 pub(crate) fn fare_gate(w: &World, rt: &Routes) -> Vec<Action> {
+    // a full pack takes no coins: a pickpocket's purse is lost, so the bot picked at Yanille for ever (Wyn Shale: 27 loose essence + a
+    // talisman, no coins, 11 "stuck 10 min" an hour from 2026-12-10). Drop the loose load first (it is worth nothing out here).
+    if w.free_slots() == 0 && w.inv.count(crate::ids::COINS) == 0 {
+        let mut keep = vec![BRONZE_PICKAXE, CERT_BODY_TALISMAN];
+        keep.extend(site::TALISMANS);
+        if w.inv.slots.iter().flatten().any(|(o, _)| !keep.contains(o)) { return vec![Action::Drop { keep }]; }
+    }
     crate::fleet::try_sites().and_then(|_| crate::fleet::earn_fare(w, rt)).unwrap_or_else(|| hold("west of White Wolf Mountain without the boat fares"))
 }
 
