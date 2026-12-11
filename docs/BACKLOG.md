@@ -16,7 +16,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Progress: Death Plateau (b745980, quest/death.rs) and Troll Stronghold (quest/troll.rs) shipped for death::PICKED (Ivo, Ned,
    Wyn Steel; the rest treat both as done). Not run live yet: the watchdog checks the ledger entries quest:death / quest:troll.
    Ivo and Wyn may first train Agility 15 (train REQS "troll"). Troll country is in web walking since gen 14 (a42dc02); the spec still hops it.
-8. **Runelord picks his own strange plant only between crafts** (events.rs plant wait, army.rs crafter). Measured
+8. **Runelord picks his own strange plant only between crafts** (events.rs plant wait, army.rs crafter). **doing 2026-12-11**. Measured
    (65345eb): idle is 0.67% of ticks, but 4 holes of 43-56 ticks in 6.3 h are Runelord's own triffid plant in the altar.
    He re-picks every 2 s, and each pick closes a ferry's trade (Pebble was benched after 3). Pick only in the free tick
    after a craft. Exit: no hole ≥ 30 ticks from his plant in a 4 h window.
@@ -46,6 +46,30 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 14. **Shift food check on resume** (farm.rs, from 95b9ea2). A bot resuming a shift after a reload skips the
    "stocked food source" check. Exit: no shift death with food 0 in 24 h.
 
+15. **BankFerry stuck at Yanille** (swarm-rc; army.rs / events.rs). **doing 2026-12-11**. Wyn Shale at 2596,3105 with hp 6, "stuck 10 min at ...;
+   re-planning (BankFerrys and hand-overs aren't retired)" 11 times an hour since 2026-12-10; Slate, Rex Hematite and Sam
+   Tigereye were there too and got out. They flee an npc and walk back. Exit: no RC bot logs "stuck 10 min" west of the
+   mountain for 2 h.
+16. **Why bots stand on a tree's own tile** (fleet.rs gather, task/gather.rs). c735b6e8 steps them off and skips the tree, but
+   Finn Forger walked back onto 3060,3311 seven times in 90 min, and four bots hit 2934,3438. Find what puts them there
+   (the stump's tile is walkable while the tree is felled? a flee end? the click target?). Exit: no "is on our own tile"
+   line for 2 h.
+17. **Re-arm talisman-less Feeders; find the leak** (crafter2.rs, steward.py). cd50b870 turns a Feeder with no air talisman
+   into a Miner for good; Ada Chert and Gwen Opalis lost theirs with no DIED line. Find how (death keep list? a trade?),
+   and give a Miner that gets an air talisman its Feeder job back. Exit: crafter 2 has its 15 Feeders again.
+18. **Quartz poisoned on the bank walk** (crafter2 route near 2933,3319, npc 708; "no cure or food held"). ff959d61 lets it
+   craft a held load while hurt; the poison source is untouched. Exit: no "Quartz: poisoned" in 24 h, or it carries a cure.
+19. **Boxed-in dash, exercised** (recovery.rs, rectest). The dash has unit tests and a CLI render but has never run live.
+   Teleport a test account to 2832,3536 on the local engine and watch `RECOVER start: boxed in` to arrival or death.
+   Exit: one recorded run, numbers in docs/RECOVERY.md.
+20. **Ren Turner's tree at 2974,3528** (trees_normal for a Woodcutting 84 bot; op1 loc 1278 timing out from the next tile,
+   57 xp/h on 2026-12-10). Why is a level-84 Woodcutter dealt normal trees at the Wilderness edge, and why does that
+   tree time out? Exit: he is on a tier that fits his level at over 20k xp/h.
+21. **`fixes.py check` is OOM-killed on swarm-0** (bots/tools/fixes.py). The watchdog cannot read the ledger's verdicts
+   there. Stream the log instead of loading it. Exit: `fixes.py check` finishes on all three pods.
+22. **Trade windows after the 15 s pick timeout** (fleet.rs cook_tick; 472f524c adopts them). Find what opens a Fisher's
+   window after its pair was cleared; pick only a Fisher already in the room. Exit: no "adopted the open window" lines in 2 h.
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
@@ -65,6 +89,9 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - Host metrics DB stale since 11-20 (agents can't read hp traces from the host; pods have their own).
 - Triage per-bot counts for desk-fail clusters (the watchdog can't tell 1 bot × 13 from 13 bots × 1).
 - Goblins-pen walk timeouts (229f9bb didn't remove all of them; low impact, 3 bots).
+- chronicler StatefulSet at 0/0 (2026-12-09): intended, or left scaled down?
+- About 40 mis-scoped fix-ledger entries (2026-12-09): re-scope or close them so the watchdog's verdicts mean something.
+- The first sail attempt on the Karamja and Brimhaven boats (3b0c2ea1 widened the budget): rule out several bots on one officer and a leftover dialog.
 
 ## Done
 
