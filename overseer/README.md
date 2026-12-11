@@ -1,8 +1,10 @@
-# overseer/: bridge + MCP server
+# overseer/: watching and steering the army
 
-Not created yet; phase 4 in `docs/ROADMAP.md`. Full design: `docs/OVERSEER.md`.
+- `web/`: the army's site (its own pod, `spectate-web`): live spectating, map, bots, incidents, houses, works and the
+  Muster Board. See [web/README.md](web/README.md).
+- `agent/`: an always-on overseer agent that runs on the host, outside the cluster: headless runs on a timer, with an
+  inbox, memory and an allow-list of actions (`scripts/overseer.sh`). See [agent/README.md](agent/README.md).
+  The repair loop itself is the triage skill (`.claude/skills/triage`).
 
-- `mcp/`: MCP server (stdio) that Claude Code loads via the workspace `.mcp.json`. Tools: `world_status`,
-  `list_bots`, `bot_assign`, `server_cmd`, `client_screenshot`, `client_click`, `client_command`, `client_state`.
-- The engine-side bridge lives in the engine's `rsarmy` branch (`server/engine/src/...`). The
-  webclient hook lives in the webclient's `rsarmy` branch.
+Not built: the MCP bridge for driving the webclient described in [docs/OVERSEER.md](../docs/OVERSEER.md) (phase 4 in
+`docs/ROADMAP.md`).

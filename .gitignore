@@ -12,3 +12,5 @@ bots/data/webwalk
 bots/crates/swarm/.tmp
 wt/
 target-agents/
+__pycache__/
+*.pyc

@@ -3,7 +3,8 @@
 //!   rcarmy [--runners 6] [--host 127.0.0.1] [--port 43594] [--web-port 8888]
 //!          [--roster bots/data/rcarmy-roster.json] [--status .tui/rcarmy.json] [--control .tui/rcarmy-control.json]
 //!
-//! Writes a status JSON every second (TUI: overseer/tui "RC Army" view). The control file (written by the TUI) can
+//! Writes a status JSON every second (read by the triage tools and the army site). The control file
+//! (`scripts/swarm.sh ctl`) can
 //! pause/resume bots and change the active runner count: {"paused": ["Flint"], "runners": 8}.
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -1,5 +1,177 @@
-# rsarmy
+# rsarmy: an agent-maintained bot fleet
 
-Self-hosted LostCity (RS2, rev 274) private server + headless Rust bot army + overseer.
-Start with `CLAUDE.md`, then `docs/ROADMAP.md`. Bootstrap upstream sources with `scripts/bootstrap.sh`.
-Bots target only this local private server.
+rsarmy runs a fleet of about 550 headless bots on a self-hosted RuneScape 2 emulator, and a loop of AI coding agents keeps
+that fleet running and improving with little human input. The game is the testbed: a live, stateful world where
+hundreds of autonomous actors interact, break in new ways every hour, and can be measured to the tick.
+<!-- check: "about 550" is from the Dec 8 status report and the resume, not from this repo -->
+
+Everything here was built through Claude Code sessions. The owner sets direction and the guardrails; agents write,
+test, merge and deploy the code. Of 1,506 non-merge commits from Nov 14 to Dec 10, 2026, 1,498 carry an AI co-author
+trailer.
+
+**Scope:** the bots only ever connect to this project's own private server, running locally. Never to Jagex's servers
+or anyone else's.
+
+| | |
+|---|---|
+| Bots | about 550, in 23 job types (miners, couriers, crafters, fishers, smiths, fighters, questers, ...) |
+| Code | about 61k lines of Rust (bots), 17k lines of Python tooling, 805 Rust unit tests |
+| History | 1,967 commits in 27 days, 461 of them merges |
+| Server load | 1,000 headless clients use 136 ms of the 600 ms tick (36%) |
+| Best pipeline | runecrafting at 171.2k xp/h measured, 98.6% of its modelled ceiling |
+| Repair loop | every 30 minutes, around the clock |
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  subgraph K8s["Kubernetes (one minikube profile on one desktop)"]
+    direction LR
+    subgraph Server["Game server (LostCity Engine-TS, rev 274)"]
+      W["World 0<br/>600 ms tick"] --- L["Login / friend / logger"] --- DB[("MariaDB")]
+    end
+    subgraph Swarm["Bot swarm (Rust, tokio)"]
+      S1["swarm: fleet, fighters, supply"]
+      S2["swarm-rc: runecrafting"]
+      S3["swarm-wood: woodcutting"]
+      WW["webwalk: route planner"]
+    end
+    Site["Army site: spectate, incidents, bots"]
+  end
+  S1 & S2 & S3 -- "rev-274 TCP protocol" --> W
+  S1 & S2 & S3 --> WW
+  Agents["Claude Code agents<br/>watchdog / debug / quester"] -- "logs, state, metrics" --> Swarm
+  Agents -- "commit, test, merge, hot deploy" --> Swarm
+  Owner["Owner"] -. "direction, approvals" .-> Agents
+```
+
+- **Server.** An upstream LostCity engine (TypeScript) and its content scripts, on our own branches so we can change
+  game rules, add admin hooks and measure every phase of the tick. One world holds at most 2,047 players, a protocol
+  limit.
+- **Bots.** Headless protocol clients in Rust: RSA and ISAAC login, the rev-274 packets, and only as much world model as
+  decisions need. No rendering. Each bot is a deterministic state machine. LLMs never drive a bot tick by tick: they
+  work on the code and the fleet, not inside the game loop.
+- **Bots as Kubernetes resources.** Each account is a `Bot` custom resource with a job, a group and a status. Group
+  processes act as controllers for their slice of the fleet, so one group can be redeployed without touching the
+  others.
+- **Deploys without logouts.** A keeper sidecar holds the bots' sockets and cipher state while the bot binary is
+  replaced, so a code change reaches hundreds of live bots without logging them out. The server drops any client
+  that is silent for 100 ticks, so without this every deploy would be a mass outage.
+
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/BOTS.md](docs/BOTS.md), [docs/K8S.md](docs/K8S.md).
+
+## The repair loop
+
+```mermaid
+flowchart LR
+  Clock["Every 30 min"] --> Gate["triage-gate.py<br/>(script, no LLM)"]
+  Gate -- "new or growing<br/>clusters only" --> WD["Watchdog agent<br/>read-only, at most 5 briefs"]
+  WD --> DBG["Debug / quester agents<br/>own worktree each, at most 3"]
+  DBG --> Ship["Unit tests, merge,<br/>hot deploy"]
+  Ship --> Ledger["Fix ledger<br/>expected effect, in checkable terms"]
+  Ship --> Fleet["Live fleet"]
+  Fleet -- "incidents since<br/>each pod's last reload" --> Gate
+  Ledger -- "fixes.py check:<br/>confirmed / regressed / stale" --> Gate
+```
+
+Each cycle is run like a sprint against a backlog:
+
+1. **Rank.** `bots/tools/triage.py` groups every incident since each pod's last deploy by job, failure class and place,
+   and ranks the clusters by severity times bots affected. One root cause usually shows up as several classes on the
+   same bots (no path, then repeated failures, then a relog), so agents debug the headline class, not the tail.
+2. **Gate.** A script decides whether anything is new or growing. Quiet cycles cost no model tokens.
+3. **Brief.** A small, read-only watchdog agent turns the top clusters into at most five briefs. Each brief carries
+   the job, place, bots, newest log line and any earlier fix it might be a regression of, so a debugger can start cold.
+4. **Fix.** Mid-tier debug agents (quest work goes to a quester) each take one brief in their own git worktree,
+   find the cause, write the fix and a test, merge and hot-deploy. They do not validate live.
+5. **Verify later.** Each fix files a ledger entry with a falsifiable expectation, for example "Steels reach stage 2 of
+   the quest". Later cycles mark it confirmed (an hour of clean activity in scope), regressed (the same failure class
+   in the same scope after the deploy) or stale. Regressions come back as briefs.
+
+Verification is deferred and statistical on purpose: fixes are checked against what the live fleet does afterwards,
+not against a test the fixing agent wrote. Details: [the triage skill](.claude/skills/triage/SKILL.md).
+
+## Guardrails
+
+The agents have real access to a machine that runs other things, so the limits are enforced by code before a command
+runs, not by asking agents to be careful.
+
+- **Cluster isolation hook.** The same host runs an unrelated Kubernetes cluster for another project.
+  [`guard-cluster.py`](.claude/hooks/guard-cluster.py) runs before every shell command and blocks any `minikube`,
+  `kubectl` or `docker` call that could reach it: no command without an explicit target profile or context, no
+  profile switches, no `--all`/`--purge`, no destructive docker verbs on the other cluster's objects. It has its own
+  tests, and the bots' Kubernetes client refuses to use the current context at all.
+- **Spend hook.** [`guard-agent.py`](.claude/hooks/guard-agent.py) checks every subagent launch: no forks (a fork
+  re-reads its parent's whole context on every turn), an explicit cheap model unless the agent type pins its own, and
+  the most expensive models either denied or held for the owner's approval.
+- **Narrow roles.** The watchdog is read-only. Debug agents work in their own worktree and take one brief each. A host
+  lock allows one deploy at a time, after three agents once redeployed the same pod within minutes during an outage.
+- **Release gating.** The server's sub-repos keep a `release` branch, which is what the live world runs. A feature
+  reaches it only once the bots have earned it in play. The owner still approves anything public, any force-push to main and any spending.
+
+## When things go wrong: a boxed-in bot
+
+On Dec 9, 2026, a fleet bot with 10 hitpoints, Nia Cooper, stood in a pocket on White Wolf Mountain for a day and a half.
+Every route out, to any goal, was refused as too dangerous for her ("exposed 483 > 330"). She had most likely fled a
+random-event NPC into the pocket. Waiting could not clear it, and no alarm treated a bot that was safe but going
+nowhere as stuck.
+
+The fix shipped on Dec 10 and covers the class, not the one bot:
+
+- **Boxed-in dash.** A fleet bot on the ground whose every trip has been refused for 10 minutes gets one trip to the
+  nearest safe bank with its risk cap lifted. Danger still weighs on the route, so it takes the least exposed way out.
+  One dash per bot per hour.
+- **Flee into open ground.** When a bot flees an NPC, it now prefers a tile it can leave again.
+- **A hold for every job.** A bot with no safe route waits and replans instead of counting failures toward a relog.
+  Before, only three jobs had that.
+- **No relog loops on a blocked tile.** An action that keeps timing out on the bot's own tile now steps off and skips
+  it.
+
+Deaths on the way out are accepted by design: a bot that dies respawns on its home side of the map, and the fleet
+recovers it. The full recovery playbook, including random-event teleports from 37 landing spots, is in
+[docs/RECOVERY.md](docs/RECOVERY.md).
+
+## Results
+
+- **Throughput.** The runecrafting pipeline (miners, couriers and bank ferries feeding one crafter by trade) went from
+  21k xp/h on its first day to 171.2k xp/h measured on Dec 1, 98.6% of its modelled ceiling
+  ([docs/XPH.md](docs/XPH.md)).
+- **Server headroom.** With 1,000 clustered idle clients in one view, world 0's tick averages 136 ms (36% of the 600 ms
+  budget) and never runs over. About 80% of that is player-info encoding, so the 2,047-player cap, not tick time, limits
+  one world ([docs/bench](docs/bench/2026-11-14-tick.md)).
+- **The loop took over the routine work.** In the first three days of scheduled cycles (Nov 22 to 25), 68% of commits
+  came from the mid tier, which had written none before. Commits that cite an owner decision fell from about one in
+  ten to about one in a hundred. <!-- check: from the paper's history analysis and a re-count; regexes differ slightly -->
+- **Tests grew with the code:** 17 Rust unit tests at the end of Nov 17, 805 on Dec 10.
+
+## Lessons
+
+- **Measure before you optimize.** The first tick benchmark showed the server had room for far more bots than
+  expected, and where the time actually went. Every efficiency claim in this repo quotes tick time at N bots.
+- **Ship, then verify against the live system.** A fixing agent's own test proves little. A written expectation that a
+  later, independent check can falsify catches regressions and false "fixed" claims.
+- **Anchor every observation to the last deploy.** An early watchdog briefed five incidents that were two days old
+  because it read a stale copy of the state. The tools now read inside the pods and count from each pod's last reload.
+- **Context is the cost.** Over Nov 14 to 29 the agents wrote about 67M output tokens but read about 19B cached tokens:
+  long-lived sessions re-read their history every turn. Short sessions, typed agents with short briefs and a
+  script-first gate cut that. <!-- check: token figures are from session measurements, not from git -->
+- **Limit work in progress.** By late November, 106 branches had merged but none of five builds had been released,
+  because 11 workstreams were open at once. The rule now is at most two, each finished (merged, live, verified) before
+  the next starts.
+- **Fix the class, not the incident.** One root cause shows up as several failure classes on several bots. The boxed-in
+  bot above became four changes that apply to every job.
+
+## Repository map
+
+```
+bots/        Rust workspace: rs-proto (protocol) and swarm (the bots); tools/ for triage, fixes, guides, recording
+infra/       Dockerfiles and kustomize manifests for the cluster
+overseer/    the army site (web/) and an always-on overseer agent (agent/)
+scripts/     bootstrap, deploy (up.sh, swarm.sh), status, benchmarks
+docs/        architecture, roadmap, decisions (ADR log), recovery, curriculum, benchmarks
+.claude/     skills, agent definitions and the guard hooks
+server/      upstream LostCity repos, cloned by scripts/bootstrap.sh (not in this repo)
+```
+
+To work on it, start with [CLAUDE.md](CLAUDE.md) and [docs/ROADMAP.md](docs/ROADMAP.md). `scripts/bootstrap.sh`
+clones the pinned upstream server sources; the bots build with `cargo build` in `bots/`.
