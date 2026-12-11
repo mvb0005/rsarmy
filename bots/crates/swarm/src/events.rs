@@ -311,7 +311,7 @@ impl EventCtl {
                 }
             }
             if m.contains("isn't ready to be picked") {
-                if let Some((nid, _)) = self.plant_try { if self.plant_wait.is_none_or(|(n, _)| n != nid) { self.plant_wait = Some((nid, Instant::now())); self.log.push(format!("triffid event: strange plant #{nid} not ripe yet; staying beside it")); } }
+                if let Some((nid, _)) = self.plant_try { self.claims.push((nid, "fruit not ripe")); /* only its target is told this: the owner is known fleet-wide, so the crafter never spends a trade on it (2026-12-11) */ if self.plant_wait.is_none_or(|(n, _)| n != nid) { self.plant_wait = Some((nid, Instant::now())); self.log.push(format!("triffid event: strange plant #{nid} not ripe yet; staying beside it")); } }
             }
             if m.contains("not here for you") || m.contains("You pick the fruit") { self.plant_wait = None; }
             if m.contains("You pick the fruit") { self.log.push("triffid event: picked the fruit".into()); if let Some((nid, _)) = self.plant_try { self.claims.push((nid, "picked")); if !self.plant_not_ours.iter().any(|(n, _)| *n == nid) { self.plant_not_ours.push((nid, Instant::now())); } } self.plant_try = None; } // a picked plant is done: never pick it again (Flint re-picked #10405 every 4 s for 8 min, 2026-11-23)
@@ -792,6 +792,21 @@ mod tests {
         let _ = ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5]);
         w.npcs.list = vec![plant]; // back
         for _ in 0..3 { assert!(!tried(&ev.interrupt("Ivo Steel", &mut w, false, false, &none, &[5])), "not ours: never again"); }
+    }
+
+    /// "The fruit isn't ready" is said only to the plant's target: that bot claims it, so the others (the crafter, whose
+    /// pick closes a trade window) are not sent to try it (Runelord lost a ~10 tick trade to Juno's plant #7477, 2026-12-11).
+    #[test]
+    fn unripe_answer_claims_the_plant() {
+        let mut w = World::default();
+        w.me.pos = Some((3200, 3200, 0));
+        w.npcs.list = vec![rs_proto::npc::Npc { nid: 5, ntype: NPC_PLANT, x: 3201, z: 3200, anim: 0, anim_n: 0, face: 0xffff }];
+        let mut ev = EventCtl::default();
+        let none = std::collections::HashMap::new();
+        let _ = ev.interrupt("Juno", &mut w, false, false, &none, &[5]);
+        w.messages.push("The fruit isn't ready to be picked yet...".into());
+        let _ = ev.interrupt("Juno", &mut w, false, false, &none, &[5]);
+        assert!(ev.claims.contains(&(5, "fruit not ripe")), "{:?}", ev.claims);
     }
 
     #[test]
