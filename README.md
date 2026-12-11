@@ -187,7 +187,10 @@ recovers it. The full recovery playbook, including random-event teleports from 3
 - **The loop took over the routine work.** In the first three days of scheduled cycles (Nov 22 to 25), 68% of commits
   came from the mid tier, which had written none before. Commits that cite an owner decision fell from about one in
   ten to about one in a hundred. <!-- check: from the paper's history analysis and a re-count; regexes differ slightly -->
-- **Tests grew with the code:** 17 Rust unit tests at the end of Nov 17, 805 on Dec 10.
+- **It kept growing, and the loop caught what broke.** Job types went from 7 to 23 in four days (Nov 16 to 20). Rust
+  unit tests went from 8 to 805 (Nov 16 to Dec 10), and the count never dropped at any sampled date. Rust source files
+  went from 30 to 141. Regressions did happen: by Nov 28 the fix ledger held 122 fixes confirmed against live play and
+  16 flagged as regressed (several of them falsely), and each regression went back into the loop as a brief.
 
 ## Lessons
 
