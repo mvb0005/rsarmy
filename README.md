@@ -1,10 +1,9 @@
 # rsarmy: autonomous agents backed by LLMs, not run by them
 
-rsarmy runs about 550 autonomous agents on a self-hosted RuneScape 2 emulator. The agents are backed by
+rsarmy runs 500+ autonomous agents on a self-hosted RuneScape 2 emulator. The agents are backed by
 LLMs but not run by them: each one is deterministic Rust code with no model in its loop, and a separate set of LLM
 coding agents writes, triages and fixes that code with little human input. The game is the testbed: a live, stateful
 world where hundreds of autonomous actors interact, break in new ways every hour, and can be measured to the tick.
-<!-- check: "about 550" is from the Dec 8 status report and the resume, not from this repo -->
 
 Everything here was built through Claude Code sessions. The owner sets direction and the guardrails; LLM coding
 agents write, test, merge and deploy the code. Of 1,506 non-merge commits from Nov 14 to Dec 10, 2026, 1,498 carry an AI co-author
@@ -15,7 +14,7 @@ or anyone else's.
 
 | | |
 |---|---|
-| Agents | about 550, in 23 job types (miners, couriers, crafters, fishers, smiths, fighters, questers, ...) |
+| Agents | 500+, in 23 job types (miners, couriers, crafters, fishers, smiths, fighters, questers, ...) |
 | Code | about 61k lines of Rust (the agents), 17k lines of Python tooling, 805 Rust unit tests |
 | History | 1,967 commits in 27 days, 461 of them merges |
 | Server load | 1,000 headless clients use 136 ms of the 600 ms tick (36%) |
