@@ -717,6 +717,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                 if job == Job::Duelist && !questing && !on_stage && !exec.busy() && !meeting { swarm::farm::giver_tick(name, &w, &mut ss.out, sh, &mut hide, hide_job); }
                 // farm mode: a giants / hobgoblins Steel with a load hands it to its pen's loot runner at the meet (courier.rs loot)
                 let loot_job = job == Job::Duelist && !questing && !on_stage && !meeting && !hide_job && swarm::farm::loot_giver_tick(name, &w, &mut ss.out, sh, &mut qloot, exec.busy());
+                if job == Job::Duelist && !loot_job { swarm::farm::give_skipped_note(name, &w, &format!("questing {questing} on_stage {on_stage} meeting {meeting} hide_job {hide_job}")); }
                 // a questing Steel out of coins (quest::role::coin_ask): the fleet's treasury pays it like any worker. Its need goes
                 // on the Treasurer's book (fleet.coin_need, what the coin_out desk pays), and at the spot we are the desk's partner.
                 // (a farming Steel's Champions' Guild buy collects the same way: supply::guild_coins)

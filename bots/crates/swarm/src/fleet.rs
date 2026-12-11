@@ -2975,6 +2975,19 @@ fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, ft: 
     let free = |_: &[(u16, u32)]| w.free_slots() as u32;
     // a finished trade is booked by cook_book (every think: the cook leaves the desk to cook as soon as the fish land)
     if s.fleet.cook_desks.get(name).is_some_and(|d| d.done_at.is_some()) { return; }
+    // Believe the window (2026-12-11): a fisher's window that opens after the 15 s pick timeout (or any clear) of its pair is the
+    // pair's trade still: both sides closed it as an orphan 5 s later (Nils Tanner/Gwen Baker, Siv Hewer/Vera Chandl: the log's
+    // "never traded (15 s)" line right before each orphan pair, serving_pairs without them). Adopt the window's Fisher of this desk.
+    if in_trade(w) && s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) {
+        let adopt = crate::desk::window_partner(w).and_then(|p| s.roster.iter().find(|m| m.job == Job::Fisher && !m.retired && m.name.eq_ignore_ascii_case(&p)
+            && desk_site_of(&s, &m.name).map(|d| &d.name) == desk_site_of(&s, name).map(|d| &d.name)).map(|m| m.name.clone()));
+        if let Some(f) = adopt {
+            s.fleet.fish_line.retain(|n| n != &f);
+            let d = s.fleet.cook_desks.entry(name.into()).or_default();
+            d.current = Some(f.clone()); d.picked = Some(Instant::now()); *ft = FTrade::default();
+            s.event(format!("fish desk: {name} adopted the open window with {f} (its pair had been cleared)"));
+        }
+    }
     if s.fleet.cook_desks.get(name).is_none_or(|d| d.current.is_none()) {
         // the head of the one line that fits (in the room, holding raw fish, a load we have room for)
         let line: Vec<String> = s.fleet.fish_line.iter().cloned().collect();

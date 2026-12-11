@@ -998,10 +998,24 @@ const GIVE_OFF_FOR: Duration = Duration::from_secs(600);
 /// The give decision, pure: due when the runner is open, the Steel is in its pen, its pack has WTS_AT free slots or fewer,
 /// and the load fills LOAD_MIN slots or more.
 pub fn wants_runner(runner_open: bool, in_pen: bool, free: usize, load_slots: u32) -> bool { runner_open && in_pen && free <= WTS_AT && load_slots >= LOAD_MIN }
+/// diagnostic (2026-12-11): a Steel whose give is open and whose window is up, but whose side the caller skipped (rcarmy.rs): why
+pub fn give_skipped_note(name: &str, w: &World, why: &str) {
+    if !crate::army::in_trade(w) || !GIVING.lock().contains_key(name) { return; }
+    static LAST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+    let mut l = LAST.lock();
+    if l.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(10)) { return; }
+    l.insert(name.to_string(), Instant::now());
+    eprintln!("[rcarmy] {name}: LOOT give window up but loot_giver_tick skipped: {why}; on_shift {} quest_current {:?} partner {:?}", on_shift(name), crate::quest::role::current(name), crate::desk::window_partner(w));
+}
 /// A Steel with a load for its pen's loot runner (sticky from the first due look until the load is gone or GIVE_WAIT runs
 /// out): the load. None: fight on (or bank it the old way while the runner is closed).
 pub fn loot_due(name: &str, w: &World) -> Option<Vec<(u16, u32)>> {
     let pen = pen_for(name, w)?;
+    // a give with its window up owns it: a shift or quest step starting mid-window dropped the Steel's side (no partner_tick,
+    // so the confirm screen sat 20 s: Kit Steel/Cy Wright at loot_giants, 2026-12-11)
+    if crate::army::in_trade(w) && GIVING.lock().contains_key(name) {
+        let mut g = GIVING.lock(); let cur = g.get_mut(name).unwrap(); cur.window = Some(Instant::now()); return Some(cur.load.clone());
+    }
     if !has_runner(pen) || on_shift(name) || crate::quest::role::current(name).is_some() { return None; }
     let load = runner_load(name, w, pen);
     let mut g = GIVING.lock();
