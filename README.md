@@ -69,25 +69,22 @@ work item for a bug in that application. The mapping:
 ## How it fits together
 
 ```mermaid
-flowchart LR
-  subgraph K8s["Kubernetes (one minikube profile on one desktop)"]
-    direction LR
-    subgraph Server["Game server (LostCity Engine-TS, rev 274)"]
-      W["World 0<br/>600 ms tick"] --- L["Login / friend / logger"] --- DB[("MariaDB")]
-    end
-    subgraph Swarm["Agent swarm (Rust, tokio)"]
-      S1["swarm: fleet, fighters, supply"]
-      S2["swarm-rc: runecrafting"]
-      S3["swarm-wood: woodcutting"]
-      WW["webwalk: route planner"]
-    end
-    Site["Army site: spectate, incidents, agents"]
+flowchart TB
+  Owner(["Owner"])
+  Agents["LLM coding agents (Claude Code)<br/>watchdog · debug · quester"]
+  Owner -. "direction,<br/>approvals" .-> Agents
+  subgraph K8s["Kubernetes: one minikube profile"]
+    direction TB
+    Swarm["Agent swarm (Rust, tokio)<br/>swarm · swarm-rc · swarm-wood"]
+    Server["Game server<br/>LostCity Engine-TS, rev 274<br/>world 0 · login · MariaDB"]
+    WW["webwalk<br/>route planner"]
+    Site["Army site<br/>spectate · incidents"]
+    Swarm -- "rev-274 TCP" --> Server
+    Swarm --> WW
+    Swarm -. "status" .-> Site
   end
-  S1 & S2 & S3 -- "rev-274 TCP protocol" --> W
-  S1 & S2 & S3 --> WW
-  Agents["LLM coding agents (Claude Code)<br/>watchdog / debug / quester"] -- "logs, state, metrics" --> Swarm
-  Agents -- "commit, test, merge, hot deploy" --> Swarm
-  Owner["Owner"] -. "direction, approvals" .-> Agents
+  Agents -- "commit, test,<br/>hot deploy" --> Swarm
+  Swarm -. "logs, state,<br/>metrics" .-> Agents
 ```
 
 - **Server.** An upstream LostCity engine (TypeScript) and its content scripts, on our own branches so we can change
@@ -108,15 +105,15 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/BOTS.md](docs/BOTS.
 ## The repair loop
 
 ```mermaid
-flowchart LR
-  Clock["Every 30 min"] --> Gate["triage-gate.py<br/>(script, no LLM)"]
+flowchart TB
+  Clock(["Every 30 min"]) --> Gate["triage-gate.py<br/>script, no LLM"]
   Gate -- "new or growing<br/>clusters only" --> WD["Watchdog agent<br/>read-only, at most 5 briefs"]
-  WD --> DBG["Debug / quester agents<br/>own worktree each, at most 3"]
+  WD --> DBG["Debug / quester agents<br/>own worktree, at most 3"]
   DBG --> Ship["Unit tests, merge,<br/>hot deploy"]
-  Ship --> Ledger["Fix ledger<br/>expected effect, in checkable terms"]
   Ship --> Fleet["Live fleet"]
-  Fleet -- "incidents since<br/>each pod's last reload" --> Gate
-  Ledger -- "fixes.py check:<br/>confirmed / regressed / stale" --> Gate
+  Ship --> Ledger["Fix ledger<br/>expected effect"]
+  Fleet -. "incidents since<br/>last reload" .-> Gate
+  Ledger -. "confirmed /<br/>regressed / stale" .-> Gate
 ```
 
 Each cycle is run like a sprint against a backlog:
