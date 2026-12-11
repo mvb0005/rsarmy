@@ -50,15 +50,16 @@ The army site shows all of it live: a spectator map, the factions' houses, the i
 
 ## The same idea outside a game: autonomous end-to-end testing
 
-The whole system works like the testing of any codebase. The agents are end-to-end tests that never stop running:
+The whole system is analogous to end-to-end testing. The agents act like end-to-end tests that never stop running:
 each job drives real features of the live server (walking, doors, boats, trading, banking, quests, combat), and every
 time a job breaks, the failure is recorded with the job, the place and the last log line. The repair loop then fixes
 the functionality where it broke and checks the fix against what the live system does afterwards.
 
 This project points that loop at generating and hardening those end-to-end cases, so most fixes land in the agents'
-own code. The same loop can just as well turn failures into work items for real bugs in the software under test:
+own code. The same loop could be pointed at a real application's live behaviour instead, where a failure would become a
+work item for a bug in that application. The mapping:
 
-| rsarmy | Any software product |
+| rsarmy | A real application |
 |---|---|
 | Agents playing jobs on the live server | Autonomous end-to-end tests against a live or staging system |
 | Incident clusters ranked by severity and agents affected | Bug reports grouped by root cause and users affected |
