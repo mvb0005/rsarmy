@@ -5,6 +5,10 @@ LLMs but not run by them: each one is deterministic Rust code with no model in i
 coding agents writes, triages and fixes that code with little human input. The game is the testbed: a live, stateful
 world where hundreds of autonomous actors interact, break in new ways every hour, and can be measured to the tick.
 
+The idea of automating the game at full scale came from Max Bittker's talk
+[RuneScape Bench: MMOs for Agents](https://www.youtube.com/watch?v=cNm4zyUtWj0), which uses RuneScape as a benchmark
+for LLM agents ([RuneBench](https://maxbittker.github.io/runebench/)).
+
 Everything here was built through Claude Code sessions. The owner sets direction and the guardrails; LLM coding
 agents write, test, merge and deploy the code. Of 1,506 non-merge commits from Nov 14 to Dec 10, 2026, 1,498 carry an AI co-author
 trailer.
