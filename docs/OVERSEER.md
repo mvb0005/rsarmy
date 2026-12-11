@@ -12,7 +12,7 @@
 - Requirements: the engine binds `0.0.0.0` (check web and game listeners), and Windows Firewall allows
   inbound 8888 and 43594 (WebSocket game traffic goes over the web port; check). Verify with
   `scripts/check-access.sh` from the MBP. Don't assume it works.
-- **`http://mvb-desktop:8899/`** (no login, `overseer/web`, its own pod) is **the army's site**. Every page shares one
+- **`http://{host}:8899/`** (no login, `overseer/web`, its own pod) is **the army's site**. Every page shares one
   shell: a nav banner, light and dark themes, and the house cape colours. It installs as an app. It has these pages:
   **Now** (`/`: the next council's countdown, events, house trends, the newest scene), Spectate (`/spectate`; old `/?sel=`
   links redirect), Map (`/spectate?view=map`), the Muster Board (`/board`), **Houses** (`/houses`: leader, creed, motto, members online/total by job,
@@ -27,7 +27,7 @@
   list's search and filter. Click a dot for that bot's stats, or pick one in the list to centre on it. Deploy it with
   `scripts/spectate-web.sh`, which never restarts the world (see `overseer/web/README.md`). The same dashboard
   without the map is still baked into the engine at `:8888/spectate`; retire it at the next engine deploy.
-- **`http://mvb-desktop:8888/spectate`** (no login): a dashboard around read-only stock webclient panes that
+- **`http://{host}:8888/spectate`** (no login): a dashboard around read-only stock webclient panes that
   mirror one player's stream.
   - **Viewer.** "auto 4" is a 2×2 grid of the four most interesting players (engine `src/engine/Spectate.ts`, panes
     ≥ 24 tiles apart; 1–4 / Esc zoom). Picking an account in the list watches it in one pane (`?sel=Name`, debounced:
@@ -107,7 +107,7 @@ online, plus the position). It never reads pixels to find out where it is.
   The sidecar `.json` records the browser's real frame rate (`source_fps`).
 - **Output:** `~/rsarmy-videos/<date>-<id>.mp4` and `.json` (scene id, lines, cast, world, camera, times, ffprobe), plus
   `.log` for watched scenes. All of it is outside git. Each shoot then uploads the mp4 and sidecar to the site's
-  **Scenes** page (`http://mvb-desktop:8899/scenes`, `bots/tools/site_push.py`; `--no-upload` skips it). A failed upload
+  **Scenes** page (`http://{host}:8899/scenes`, `bots/tools/site_push.py`; `--no-upload` skips it). A failed upload
   never fails the shoot; backfill with `bots/tools/site_push.py videos`.
 - **watch:** every 20 s it reads each swarm pod's control file (`scripts/swarm.sh ctl` with no argument, which is
   read-only) and shoots every new `scene` once:
@@ -123,7 +123,7 @@ online, plus the position). It never reads pixels to find out where it is.
   films world-0 on its in-cluster web port, uploads each video to the site and deletes its scratch copy.
 
 ### f) HTTPS for the site with `tailscale serve` (proposed; not run: the user decides)
-The site is plain http (`http://mvb-desktop:8899`). Browsers keep three features for https: the service worker
+The site is plain http (`http://{host}:8899`). Browsers keep three features for https: the service worker
 (offline, real install), the clipboard ("link at this moment" on Scenes), and installing the app. Tailscale can put
 https in front of the site, inside the tailnet only, with no change to the cluster.
 
@@ -133,20 +133,20 @@ no `tailscale`, and eth0 carries the Tailscale IP through mirrored networking). 
 # once, in the Tailscale admin console (https://login.tailscale.com/admin/dns): MagicDNS on, "HTTPS Certificates" on
 tailscale serve status                          # what is served now (expect: nothing)
 tailscale serve --bg --https=443 http://127.0.0.1:8899
-tailscale serve status                          # https://mvb-desktop.<tailnet>.ts.net/ -> http://127.0.0.1:8899
+tailscale serve status                          # https://{host}.<tailnet>.ts.net/ -> http://127.0.0.1:8899
 ```
 **What it changes:**
-- tailscaled on the desktop answers `https://mvb-desktop.<tailnet>.ts.net/` (port 443 on the Tailscale interface) and
+- tailscaled on the desktop answers `https://{host}.<tailnet>.ts.net/` (port 443 on the Tailscale interface) and
   proxies it, websockets included, to `127.0.0.1:8899`. Mirrored networking lets Windows reach WSL's localhost, where
   minikube publishes the NodePort.
 - A Let's Encrypt certificate is issued for that name, so the name appears in public Certificate Transparency logs.
   The site itself stays reachable only from the tailnet.
 - `tailscale serve` (not `funnel`) never exposes anything to the internet.
-- Nothing else moves. `http://mvb-desktop:8899` keeps working, and the game panes switch to `wss://` by themselves
+- Nothing else moves. `http://{host}:8899` keeps working, and the game panes switch to `wss://` by themselves
   (webclient `ClientStream`: wss when the page is https).
 - On https, the service worker installs, the site installs as an app, and the clipboard works.
 
-**Check from the MBP:** `curl -sI https://mvb-desktop.<tailnet>.ts.net/healthz` should answer 200. Then open `/spectate`;
+**Check from the MBP:** `curl -sI https://{host}.<tailnet>.ts.net/healthz` should answer 200. Then open `/spectate`;
 a pane should load (wss through serve).
 
 **Undo:** `tailscale serve --https=443 off` (or `tailscale serve reset`).

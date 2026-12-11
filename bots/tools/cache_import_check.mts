@@ -7,6 +7,7 @@
 //   cd <engine checkout> && npx tsx /path/to/bots/tools/cache_import_check.mts <built data/pack dir> <content dir> [webclient dir]
 // Docs: docs/factions/CACHE-IMPORT.md ("Proving an import").
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
 
@@ -15,7 +16,7 @@ if (!packDir || !contentDir) {
     console.error('usage: cache_import_check.mts <built data/pack dir> <content dir> [webclient dir]');
     process.exit(2);
 }
-const WC = path.resolve(webclientArg ?? '/home/mvb/rsarmy/server/webclient');
+const WC = path.resolve(webclientArg ?? path.join(process.env.RSARMY_HOME ?? path.join(os.homedir(), 'rsarmy'), 'server/webclient'));
 // the client's graphics modules touch the DOM at import time; nothing here draws, so inert stubs suffice
 const inert: any = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : inert), apply: () => inert, construct: () => inert });
 const g = globalThis as any;

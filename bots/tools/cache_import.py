@@ -1485,7 +1485,7 @@ LOC_SUFFIX = {0: '_1', 1: '_2', 2: '_3', 3: '_4', 4: '_q', 9: '_5', 5: '_w', 6: 
 IDK_TYPES = ['man_hair', 'man_jaw', 'man_torso', 'man_arms', 'man_hands', 'man_legs', 'man_feet', 'woman_hair',
              'woman_jaw', 'woman_torso', 'woman_arms', 'woman_hands', 'woman_legs', 'woman_feet']
 FORCEAPPROACH = {14: 'north', 13: 'east', 11: 'south', 7: 'west'}
-OURS_DEFAULT = '/home/mvb/rsarmy/server/engine/data/pack'
+OURS_DEFAULT = os.path.join(os.environ.get('RSARMY_HOME', os.path.expanduser('~/rsarmy')), 'server/engine/data/pack')  # main checkout: RSARMY_HOME, else ~/rsarmy
 CONFIG_KINDS = ('loc', 'npc', 'obj', 'seq', 'spotanim', 'flo', 'idk')
 PREFIX = {'loc': 'loc', 'npc': 'npc', 'obj': 'obj', 'seq': 'seq', 'spotanim': 'spot', 'flo': 'flo', 'idk': 'idk'}
 
@@ -2588,7 +2588,7 @@ def main():
     p = sub.add_parser('import')
     p.add_argument('kind', help='obj loc npc seq spotanim idk flo model map box sprite midi jingle (locs = box)')
     p.add_argument('ids', nargs='+', help='later ids; map/box: <mx> <mz>; sprite: <later sprite name>')
-    p.add_argument('--into', required=True, help='content checkout, e.g. /home/mvb/rsarmy/wt/content-<ws>')
+    p.add_argument('--into', required=True, help='content checkout, e.g. ~/rsarmy/wt/content-<ws>')
     p.add_argument('--name', help='our name (sprite, midi, model only)')
     p.add_argument('--frames', help='sprite: frame indexes to take, e.g. 0,3-5')
     p.add_argument('--append-to', help='sprite: append the frames to our sheet of this name (mapscene, mapfunction) '

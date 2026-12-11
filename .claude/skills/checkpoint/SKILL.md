@@ -37,7 +37,7 @@ kubectl config current-context                        # rsarmy (the default sinc
 
 ## 5. Commit
 - Work in your own worktree on a feature branch (`git worktree add .claude/worktrees/<topic> -b <topic>`), never
-  directly on `main`. The shared checkout `/home/mvb/rsarmy` belongs to every session: there you only check
+  directly on `main`. The shared checkout `~/rsarmy` belongs to every session: there you only check
   `git branch --show-current` (main) and `git status --short`, pull, merge and push. Never `commit -a`; `git add` the
   specific paths. Server sub-repos commit separately on their `rsarmy` branch (`/engine-change`).
 - Message: imperative summary line, a body saying *why*, and the session's attribution trailer.

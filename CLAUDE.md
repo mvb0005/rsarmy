@@ -50,8 +50,11 @@ upstream adoptability. Our `rsarmy` branches may diverge freely. This root repo 
 `mvb0005/rsarmy`; the sub-repos' `rsarmy` branches push to private mirrors `mvb0005/rsarmy-<repo>` (plain repos, not forks).
 
 ## Environment facts (verified 2026-11-14)
-- The host is **WSL2 Ubuntu on Windows** ("MVB-Desktop"), 16 cores, 62 GB RAM. The user works from a
-  **MacBook Pro over Tailscale**. WSL's eth0 carries the Tailscale IP `100.123.76.47`, which suggests
+- **Host-specific values stay out of git.** `$TS_IP` and `{host}` in these docs are this host's Tailscale IP and MagicDNS
+  name. `source scripts/lib/host-env.sh` sets `TS_IP` and `TS_NAME` (from the gitignored `scripts/local.env`, else
+  detected). Paths to the main checkout use `RSARMY_HOME` (default `~/rsarmy`). Never commit an IP, tailnet name or home path.
+- The host is **WSL2 Ubuntu on Windows**, 16 cores, 62 GB RAM. The user works from a
+  **MacBook Pro over Tailscale**. WSL's eth0 carries the Tailscale IP `$TS_IP`, which suggests
   mirrored networking (verify with `scripts/check-access.sh`).
 - Other loads on this host: the MTG minikube (16 GB cap), an `atm10` Minecraft container (~12 GB),
   and immich. Keep the `rsarmy` cluster within the budget in `docs/K8S.md`.
@@ -155,5 +158,5 @@ and docker commands that could reach the MTG profile. Add the explicit target; d
 
 ## No status TUI
 The status TUI (`overseer/tui`, `scripts/show`) was dropped by the user (2026-11-19) and deleted as dead code (2026-11-21). Show results in the reply, with real
-numbers. The live views are the army site (`http://mvb-desktop:8899/`: Now, Spectate at `/spectate`, Houses, Works, Bots, Incidents, Scenes, Muster Board), `kubectl --context rsarmy -n rsarmy
+numbers. The live views are the army site (`http://{host}:8899/`: Now, Spectate at `/spectate`, Houses, Works, Bots, Incidents, Scenes, Muster Board), `kubectl --context rsarmy -n rsarmy
 get bots`, and `bots/tools/triage.py`.

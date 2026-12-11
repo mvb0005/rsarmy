@@ -66,7 +66,7 @@ bots/tools/record.py shoot --world http://localhost:8888 --follow "Ada Smith" --
   `ffmpeg -ss 40 -i X.mp4 -frames:v 1 /tmp/f.png`, then Read it. The chatbox lines should be sharp.
 
 ## On the site
-Each shoot uploads its mp4 and sidecar to `http://mvb-desktop:8899/scenes` (`bots/tools/site_push.py`, the board key;
+Each shoot uploads its mp4 and sidecar to `http://{host}:8899/scenes` (`bots/tools/site_push.py`, the board key;
 `SITE_URL` in the pod is `http://spectate-web.rsarmy.svc:8899`).
 `--no-upload` (on `shoot` or `watch`) skips it. A failed upload only logs `upload failed`; re-send with
 `bots/tools/site_push.py videos [FILE.mp4]` (no arguments: all of `~/rsarmy-videos`, skipping what the site already

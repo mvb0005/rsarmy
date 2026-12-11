@@ -18,7 +18,7 @@ user-invoked only.
    (the container's env already holds the password from the `db` secret)
 2. If ports or sizes change, edit `PORT_MAP` / `RSARMY_*` defaults in `scripts/up.sh` (and the NodePort
    Service in `infra/k8s/`), and record the change in `docs/DECISIONS.md` (see the `/checkpoint` ADR format).
-3. Confirm the Tailscale IP is present: `ip -4 addr | grep 100.123.76.47`. Docker can't bind it otherwise.
+3. Confirm the Tailscale IP is present: `source scripts/lib/host-env.sh; ip -4 addr | grep "inet $TS_IP/"`. Docker can't bind it otherwise.
 4. **The bot army lives in the cluster too** (docs/BOTS.md), and a delete wipes the 490 `Bot` objects and the swarm
    pods' volumes: rosters, counters, ledgers and quest state. Back them up first:
    ```bash
@@ -36,7 +36,7 @@ scripts/down.sh --delete --yes > $S/down.log 2>&1      # = minikube delete -p rs
 Never use bare `minikube delete` or `minikube stop`: the default profile is the user's MTG site.
 
 ## Verify
-- `docker port rsarmy | sort`: app ports on 127.0.0.1 and 100.123.76.47; 8443/22 loopback only.
+- `docker port rsarmy | sort`: app ports on 127.0.0.1 and $TS_IP; 8443/22 loopback only.
 - `kubectl config current-context` → `rsarmy` (the default since 2026-11-21).
 - `minikube profile list` → both `minikube` and `rsarmy` `OK`.
 - Quote the wall time (reference: 2m37s on 2026-11-14).

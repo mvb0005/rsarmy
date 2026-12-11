@@ -22,7 +22,7 @@ failure catalog before any code: most briefs are a known failure at a new spot. 
 3. **Then exactly one of:**
    - **a. Small fix** (a few lines, the cause proven by a log line or a content file): fix it in your own worktree
      (`git worktree add .claude/worktrees/<branch> -b <branch>`), `cd bots && cargo test --release -p swarm --lib`,
-     then ship: in `/home/mvb/rsarmy` check `git branch --show-current` and `git status --short`, `git pull --ff-only`,
+     then ship: in `~/rsarmy` check `git branch --show-current` and `git status --short`, `git pull --ff-only`,
      merge, push, then deploy to the pod that runs the brief's group: `scripts/swarm.sh image`, then
      `SWARM=swarm-rc scripts/swarm.sh deploy` for an rc job (Crafter, Runner, Ferry, Miner, BankFerry, Courier, Mule),
      `scripts/swarm.sh deploy` otherwise. Deploys keep every bot logged in; the output must show 0 server LOGOUTs (say so

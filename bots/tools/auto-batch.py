@@ -15,7 +15,8 @@ import argparse, json, os, re, sqlite3, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '../..'))
 BOTS = os.path.join(ROOT, 'bots')
-DB = '/home/mvb/rsarmy/server/engine/db.sqlite'
+# the main checkout (worktrees have no server/): RSARMY_HOME, else ~/rsarmy
+DB = os.path.join(os.environ.get('RSARMY_HOME', os.path.expanduser('~/rsarmy')), 'server/engine/db.sqlite')
 # questbot adds the '::' itself (with it here they went out as '::::setstat' and were silently ignored: the first
 # batch passes ran with 10 hp and 25 coins)
 CHEATS = 'setstat attack 36|setstat strength 37|setstat defence 30|setstat hitpoints 38|give coins 300'

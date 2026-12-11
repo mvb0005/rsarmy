@@ -1,7 +1,7 @@
 //! Farming F1 test (docs/factions/features/farming.md, "Exit criterion"). TEST WORLD ONLY (tw-farming): it uses
 //! staff cheats and debugprocs. Never point it at world-0.
 //!   scripts/testworld.sh forward farming &   (web 18928, game 53634)
-//!   cargo run --release --bin farmingtest -- --port 53634 --web-port 18928 --content /home/mvb/rsarmy/wt/content-farming
+//!   cargo run --release --bin farmingtest -- --port 53634 --web-port 18928 --content ~/rsarmy/wt/content-farming
 //! At the Falador patches, one crop each in an allotment, the flower patch and the herb patch: rake, compost, plant,
 //! water, disease, cure, death and clear, protect by payment, harvest with lives; the bin's rot cycle; leprechaun
 //! store and noting; and a second account at the same patch seeing its own (weedy) patch. Growth is driven by the
@@ -114,7 +114,7 @@ async fn main() -> Result<()> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let (mut host, mut port, mut web_port) = ("127.0.0.1".to_string(), 53634u16, 18928u16);
     let mut key = format!("{root}/keys/login-rsa.json");
-    let mut content = "/home/mvb/rsarmy/wt/content-farming".to_string();
+    let mut content = format!("{}/wt/content-farming", swarm::rsarmy_home());
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() % 100000;
     let (mut a_name, mut b_name, mut phase) = (format!("fma{stamp}"), format!("fmb{stamp}"), "all".to_string());
     let mut expect: u32 = 0;

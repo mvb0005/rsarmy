@@ -24,11 +24,11 @@ scripts/swarm.sh status                                    # pod's running sha v
 k get bots -o jsonpath='{range .items[*]}{.status.phase}{"\n"}{end}' | sort | uniq -c   # Bot phases
 scripts/ticks.sh 200                                       # world tick: mean must stay < 600 ms (710 at 475 players, 2026-11-19)
 
-# 3. Host port bindings: expect 8888/43594/8899 on 127.0.0.1 AND 100.123.76.47; 8443/22 on 127.0.0.1 only
+# 3. Host port bindings: expect 8888/43594/8899 on 127.0.0.1 AND $TS_IP; 8443/22 on 127.0.0.1 only
 docker port rsarmy | sort
 
 # 4. Reachability (from WSL; this does NOT prove the MBP can reach it, see /mbp-access-test)
-scripts/check-access.sh 127.0.0.1; scripts/check-access.sh 100.123.76.47
+source scripts/lib/host-env.sh; scripts/check-access.sh 127.0.0.1; scripts/check-access.sh $TS_IP
 ```
 
 ## Logs worth knowing

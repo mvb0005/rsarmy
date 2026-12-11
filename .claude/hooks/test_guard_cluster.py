@@ -30,7 +30,7 @@ ALLOW = [
     "kubectl --context=rsarmy apply -k infra/k8s/overlays/dev",
     "kubectl --context rsarmy -n rsarmy logs world-0 -c wait-db | tail -2",
     'k(){ kubectl --context rsarmy -n rsarmy "$@"; }; k get pods; k logs deploy/login | grep -c ECONN',
-    "cd /home/mvb/rsarmy && scripts/up.sh",
+    "cd ~/rsarmy && scripts/up.sh",
     "scripts/down.sh --delete --yes > /tmp/x.log 2>&1",
     "docker port minikube",
     "docker port rsarmy | sort",

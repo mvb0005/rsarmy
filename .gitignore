@@ -14,3 +14,4 @@ wt/
 target-agents/
 __pycache__/
 *.pyc
+scripts/local.env

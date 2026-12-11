@@ -9,7 +9,7 @@ Start command: **`scripts/up.sh` owns it** (see the ADR "MBP access = minikube `
 Tailscale IP"). As of 2026-11-14 it runs:
 ```
 minikube start -p rsarmy --driver=docker --container-runtime=docker --cpus=10 --memory=24g --disk-size=60g \
-  --ports=127.0.0.1:8888:30888,127.0.0.1:43594:30594,127.0.0.1:8899:30899,100.123.76.47:8888:30888,...
+  --ports=127.0.0.1:8888:30888,127.0.0.1:43594:30594,127.0.0.1:8899:30899,$TS_IP:8888:30888,...
 kubectl config use-context rsarmy                   # the default (2026-11-21); up.sh restores the previous context in an EXIT trap
 ```
 - **Resource budget:** the host has 16 cores / 62 GB, shared with MTG minikube (16 GB cap), the `atm10`
@@ -19,7 +19,7 @@ kubectl config use-context rsarmy                   # the default (2026-11-21); 
   bridge, and metrics. Changing it means `minikube delete -p rsarmy` and recreating, so keep state on PVs and recreation cheap.
   Alternatives if this is too rigid: `kubectl --context rsarmy port-forward --address 0.0.0.0 ...`
   (long-running) or an ingress/`minikube tunnel -p rsarmy`. Pick one, record it in DECISIONS.md.
-- **MBP path:** MBP → Tailscale (100.123.76.47) → WSL host port → minikube container → NodePort.
+- **MBP path:** MBP → Tailscale ($TS_IP) → WSL host port → minikube container → NodePort.
   The docker driver binds published ports on 127.0.0.1 by default (the MTG cluster's bindings are all 127.0.0.1),
   so up.sh prefixes each port with the bind IP instead. Verified reachable from the MBP on 2026-11-14 with no
   firewall change. `--listen-address=0.0.0.0` was rejected because it would also expose the API server/SSH.

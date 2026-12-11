@@ -56,3 +56,9 @@ pub mod webwalk;
 pub mod wood;
 pub mod casket;
 pub mod world;
+
+/// The main checkout, where `server/` and the runtime state live (worktrees have no `server/`): `RSARMY_HOME`, else
+/// `~/rsarmy`.
+pub fn rsarmy_home() -> String {
+    std::env::var("RSARMY_HOME").unwrap_or_else(|_| format!("{}/rsarmy", std::env::var("HOME").unwrap_or_default()))
+}

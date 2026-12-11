@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-                         ┌──────── MVB-Desktop (WSL2) · minikube -p rsarmy · ns rsarmy ─────────┐
+                         ┌──────── the desktop host (WSL2) · minikube -p rsarmy · ns rsarmy ─────────┐
  MacBook Pro             │                                                                       │
  (Tailscale)             │   login/friend/logger servers ── SQLite (→ MySQL/Postgres at scale)  │
  ┌────────────┐  http/ws │        ▲            ▲             ▲                                  │

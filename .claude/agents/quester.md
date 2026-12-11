@@ -20,7 +20,7 @@ and a cheap debugger picks up any regression. Your time goes into the next quest
 
 ## How you work
 - **Your own worktree and branch** (`git worktree add .claude/worktrees/<branch> -b <branch>`). The shared checkout
-  `/home/mvb/rsarmy` belongs to everyone: there you only check the branch and status, pull, merge, push and reload,
+  `~/rsarmy` belongs to everyone: there you only check the branch and status, pull, merge, push and reload,
   and you never `commit -a`.
 - **Read narrowly.** `grep -n` first, then 20–40 line windows, piped through `cut -c1-250`. Never grep
   the army log (`scripts/swarm.sh logs N`) without `tail -N` and `cut`. Use `bots/tools/quest-stuck.py` for STUCK reports.

@@ -1,6 +1,6 @@
 # overseer/web: the army's site (its own pod)
 
-`http://mvb-desktop:8899/`. It's served by a small Node server in Deployment `spectate-web`
+`http://{host}:8899/`. It's served by a small Node server in Deployment `spectate-web`
 (NodePort 30899 → host 8899), **not** by the engine. Site changes therefore ship with `scripts/spectate-web.sh`, which
 builds this image, applies only `infra/k8s/base/spectate-web.yaml`, and never restarts world-0, login, friend, logger or
 the DB. The script checks that world-0's pod uid is unchanged.
@@ -154,7 +154,7 @@ Each caller uses its role's file if it exists, else the old board key, so the or
 
 ## Local dev
 ```
-# from the repo root (in a worktree, server/ is the main checkout's: /home/mvb/rsarmy/server)
+# from the repo root (in a worktree, server/ is the main checkout's: ~/rsarmy/server)
 cp server/webclient/out/mapview.js overseer/web/public/ && mkdir -p overseer/web/public/client && \
   cp server/webclient/out/{client.js,ondemandworker.js,tinymidipcm.wasm} overseer/web/public/client/ && \
   cp server/engine/data/pack/mapview/worldmap.jag overseer/web/public/

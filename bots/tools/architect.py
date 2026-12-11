@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Post on the Muster Board as the Architect, and hear back from each house leader while a feature is built
-(docs/FACTIONS.md). The board is overseer/web/board.mjs, served by the spectate site at http://mvb-desktop:8899/board.
+(docs/FACTIONS.md). The board is overseer/web/board.mjs, served by the spectate site at http://{host}:8899/board.
 
   bots/tools/architect.py open <board> <title> <body> [--id build-slayer]   open a thread as The Architect (prints its id)
   bots/tools/architect.py post <thread> <body>              reply as The Architect

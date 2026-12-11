@@ -103,7 +103,7 @@ def main():
     for i, (p, _) in enumerate(ok):
         at = (now - timedelta(minutes=(len(ok) - i) * rng.uniform(1.0, 3.0))).strftime("%Y-%m-%dT%H:%M:%SZ")
         board.api("post", {"thread": THREAD, "author": p["author"], "body": p["body"], "at": at})
-    print(f"posted {THREAD} with {len(ok)} comments: http://mvb-desktop:8899/board#t-{THREAD}")
+    print(f"posted {THREAD} with {len(ok)} comments: {board.public_url()}/board#t-{THREAD}")
 
 
 if __name__ == "__main__":

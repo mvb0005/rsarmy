@@ -8,12 +8,12 @@ file saves the Buyer as "Miner", and runners beyond --runners count as paused), 
 bots/data/rcarmy-roster.json. Retired members are skipped. Existing Bots are left alone (kubectl edits win) unless
 --force. Always context rsarmy (the current context is the user's MTG cluster).
 """
-import argparse, json, re, subprocess, sys
+import argparse, json, os, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # runtime state (the roster file and .tui) lives in the main checkout, not in worktrees
-for p in (ROOT, Path("/home/mvb/rsarmy")):
+for p in (ROOT, Path(os.environ.get("RSARMY_HOME", Path.home() / "rsarmy"))):
     if (p / ".tui/rcarmy.json").exists(): TUI, LIVE_ROOT = p / ".tui", p; break
 K = ["kubectl", "--context", "rsarmy", "-n", "rsarmy"]
 

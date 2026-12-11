@@ -28,11 +28,11 @@ Moved verbatim from docs/DECISIONS.md (entries dated before 2026-11-24). Newer e
 - Why: the expected bottleneck is the per-world tick. Engine-TS's actual limits are unknown until phase 1.
 
 ## 2026-11-14: MBP access = minikube `--ports` bound to 127.0.0.1 + the Tailscale IP (not `--listen-address`)
-- Decision: `minikube start -p rsarmy --ports=127.0.0.1:8888:30888,100.123.76.47:8888:30888,...` (host:NodePort
+- Decision: `minikube start -p rsarmy --ports=127.0.0.1:8888:30888,$TS_IP:8888:30888,...` (host:NodePort
   for web 8888, game 43594, overseer 8899; see `scripts/up.sh`). The MBP uses the MagicDNS name
-  `mvb-desktop` (= 100.123.76.47, full `mvb-desktop.tail3aaeff.ts.net`); docker can only bind IPs, so the
+  `{host}` (= $TS_IP, full `{host}.{tailnet}.ts.net`); docker can only bind IPs, so the
   bind uses the IP and URLs use the name.
-- Why: tested first with a throwaway container published on `100.123.76.47:18888`. It was reachable from
+- Why: tested first with a throwaway container published on `$TS_IP:18888`. It was reachable from
   the MBP, with no Windows/Hyper-V firewall change needed (WSL `networkingMode=mirrored`). Unlike
   `--listen-address=0.0.0.0`, this keeps the API server (8443) and SSH (22) of the rsarmy node on
   loopback and off the LAN/tailnet. Cheaper and sturdier than a long-running `kubectl port-forward`.

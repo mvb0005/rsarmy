@@ -98,7 +98,7 @@ crafter holds its site's talisman and the site's order is open.
 ## Watch it
 - Triage first: `bots/tools/triage.py --brief 3` runs in every swarm pod (triage skill).
 - Status: `SWARM=swarm-rc scripts/swarm.sh state | python3 -c 'import json,sys; m=json.load(sys.stdin)["main"]; print(m["xph_10m"], m["trades"]["avg50"])'`.
-- Spectate: `http://mvb-desktop:8899/spectate` (the site home `/` is the Now page).
+- Spectate: `http://{host}:8899/spectate` (the site home `/` is the Now page).
   - The feed sidecar in `swarm-0` merges every army pod's status: each rcarmy serves `GET /status` on :9300 (Services
     `swarm-status`, `swarm-rc-status`), listed in swarm's control file as `feed_sources`. The crafter's sections come
     from the pod that runs him.

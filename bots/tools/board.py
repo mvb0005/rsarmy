@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Muster Board client (overseer/web/board.mjs, served by the spectate site at http://mvb-desktop:8899/board).
+"""The Muster Board client (overseer/web/board.mjs, served by the spectate site at http://{host}:8899/board).
 
   bots/tools/board.py state                       counts: boards, threads, posts, members
   bots/tools/board.py import <export_dir>         load an export (threads/, boards/, meta/ JSON files, one per document);
@@ -15,6 +15,12 @@ import json, os, sys, urllib.error, urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 URL = os.environ.get("BOARD_URL", "http://127.0.0.1:8899").rstrip("/")
+
+
+def public_url():
+    """The site as other machines reach it (for printed links): SITE_PUBLIC_URL, else this host's name on port 8899."""
+    import socket
+    return os.environ.get("SITE_PUBLIC_URL", f"http://{socket.gethostname().lower()}:8899").rstrip("/")
 KEY_FILE = os.path.expanduser("~/.config/rsarmy/board-token")
 PERSONAS = os.path.join(ROOT, "docs", "muster-board", "personas.json")
 

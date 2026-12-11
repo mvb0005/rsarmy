@@ -14,14 +14,14 @@ and, for the bots (they read patches as a client does: the loc type they are sen
   crops it can be), the sites (patch tiles, leprechaun, gardener, water), crops, tools and interface ids. Our ids:
   rerun after `cache_import.py rebase-ids` moves them (the orchestrator's merge).
 
-  bots/tools/gen-farming.py /home/mvb/rsarmy/wt/content-farming
+  bots/tools/gen-farming.py ~/rsarmy/wt/content-farming
 """
 import json
 import os
 import re
 import sys
 
-CONTENT = sys.argv[1] if len(sys.argv) > 1 else '/home/mvb/rsarmy/wt/content-farming'
+CONTENT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get('RSARMY_HOME', os.path.expanduser('~/rsarmy')), 'wt/content-farming')
 BOTS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'farming.json')
 IMP = os.path.join(CONTENT, 'scripts/_import/r377/configs/loc')
 OUT = os.path.join(CONTENT, 'scripts/skill_farming/configs/_gen')

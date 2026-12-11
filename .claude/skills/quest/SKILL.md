@@ -91,7 +91,7 @@ hour of theorising (2026-11-19).
 ## Ship
 Work in a worktree on its own branch (the shared checkout is used by other sessions).
 1. Unit tests pass (and `--probe` reads the stage right, for a new quest).
-2. In `/home/mvb/rsarmy`: `git branch --show-current` (main), `git status --short`, `git pull --ff-only`,
+2. In `~/rsarmy`: `git branch --show-current` (main), `git status --short`, `git pull --ff-only`,
    `git merge <branch>`, `git push`. (Images are built from the commit, so uncommitted files never ship.)
 3. If the change touched `gen-webwalk.mts` or the renderer (`GEN_VERSION`, `RENDER_VERSION`), run
    `scripts/gen-webwalk.sh` first and tell the webwalk session.

@@ -363,7 +363,7 @@ came out garbled; re-check them before building the tier that needs the item.
   experience bonus.
 
 ## 2. What already exists in rev 274
-Paths are relative to `/home/mvb/rsarmy/server/`.
+Paths are relative to `~/rsarmy/server/`.
 
 **Present**
 - **The stat slot is stored, sent and scriptable. No guard blocks it.**

@@ -21,7 +21,7 @@ existing staff commands (::tele, ::setvis, ::spectate).
       record.py shoot this fakes a scene on a tw-* world without the swarm.
 
 Output: ~/rsarmy-videos/<date>-<id>.mp4 plus <same>.json (scene id, lines, cast, world, times, ffprobe). Each shoot then
-uploads both to the site's Scenes page (http://mvb-desktop:8899/scenes, bots/tools/site_push.py) unless --no-upload. The camera
+uploads both to the site's Scenes page (http://{host}:8899/scenes, bots/tools/site_push.py) unless --no-upload. The camera
 account (default "Camera One", staff >= 2 on world-0) reads its password from ~/.config/rsarmy/camera.pass (made on
 first use; the login server auto-creates the account with it). Playwright lives in a venv outside git:
   python3 -m venv ~/.cache/rsarmy/recorder-venv && ~/.cache/rsarmy/recorder-venv/bin/pip install playwright

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Push host files to the army's site (overseer/web/media.mjs, http://mvb-desktop:8899): the pod never reads the host.
+"""Push host files to the army's site (overseer/web/media.mjs, http://{host}:8899): the pod never reads the host.
 
   bots/tools/site_push.py videos [FILE.mp4 ...]   scene videos and their sidecars (default: every ~/rsarmy-videos/*.mp4;
                                                   a file already on the site at the same size is skipped)

@@ -21,7 +21,7 @@ import json, os, re, sys
 
 def find_content():
     here = os.path.dirname(os.path.abspath(__file__))
-    for c in (os.path.join(here, '../../server/content'), '/home/mvb/rsarmy/server/content'):
+    for c in (os.path.join(here, '../../server/content'), os.path.join(os.environ.get('RSARMY_HOME', os.path.expanduser('~/rsarmy')), 'server/content')):
         if os.path.isdir(os.path.join(c, 'scripts')): return os.path.normpath(c)
     sys.exit('no server/content')
 

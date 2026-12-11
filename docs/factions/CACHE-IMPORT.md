@@ -7,12 +7,12 @@ Abyss, Farming, Slayer, Blast Furnace and Castle Wars) may import what 274 lacks
 - Tool: `bots/tools/cache_import.py` (Python 3.12, stdlib only). `--help` lists the commands.
 - Client check: `bots/tools/cache_import_check.mts` decodes every import in a *built* cache with our own webclient's
   decoders (see "Proving an import").
-- **Engine dependency:** engine branch `cache-import` (`/home/mvb/rsarmy/wt/engine-cache-import`, commit `04a05c4d`).
+- **Engine dependency:** engine branch `cache-import` (`~/rsarmy/wt/engine-cache-import`, commit `04a05c4d`).
   The world-map packer (`tools/pack/map/Worldmap.ts`) had a hard-coded colour table for exactly 274's 103 floor types.
   Any imported flo crashed the pack, so every map or box import needs this fix. Until the orchestrator merges it into
   engine `rsarmy`:
   - If you have no engine branch, build test worlds with
-    `scripts/testworld.sh image <feature> /home/mvb/rsarmy/wt/content-<ws> /home/mvb/rsarmy/wt/engine-cache-import`.
+    `scripts/testworld.sh image <feature> ~/rsarmy/wt/content-<ws> ~/rsarmy/wt/engine-cache-import`.
   - If you have your own engine branch (Farming, and Slayer from `stats-18-19`), merge engine `cache-import`
     (`04a05c4d`) into it and keep passing your own engine dir.
 - Proof imports are on content branch `cache-import`: the Abyss square, the abyssal leech, the Falador allotment
@@ -29,7 +29,7 @@ listed under "What can't be imported". Every config archive decodes byte-exactly
 tool fails on any unknown opcode, so a wrong decoder can't hide.
 
 ```
-python3 bots/tools/cache_import.py fetch                # once per host; already done on MVB-Desktop
+python3 bots/tools/cache_import.py fetch                # once per host; already done on the desktop host
 ```
 A second source (`--rev 317`, OpenRS2 876) is wired for fetch and inspect, but no feature needs it. Some of
 today's Farming content is newer than 377 (see the table). It exists only in JS5-era caches (rev 400+), which this
@@ -53,7 +53,7 @@ names in any cache. To find an NPC's attack, block and death anims (server param
 
 ## Import
 ```
-C=/home/mvb/rsarmy/wt/content-<ws>
+C=~/rsarmy/wt/content-<ws>
 cache_import.py import npc 2263 --into $C                # + its models, ready/walk seqs, their animsets and frames
 cache_import.py import seq 2181 2182 2183 --into $C      # its attack/block/death anims
 cache_import.py import loc 8550 --into $C                # a multiloc: the parent and every child as plain locs
@@ -91,7 +91,7 @@ Rules the tool applies:
     and the import prints a `note:` line naming what differs.
   - This reuses 4179 of 4671 locs, 1166 of 1359 NPCs, 3426 of 3894 objs and 102 of 103 flos.
   - A model is reused when its bytes are identical. The comparison reads the built 274 cache
-  `/home/mvb/rsarmy/server/engine/data/pack` (`--ours <dir>` to change it). The tool refuses to run without it,
+  `~/rsarmy/server/engine/data/pack` (`--ours <dir>` to change it). The tool refuses to run without it,
   unless you pass `--no-reuse`, because names would then differ from other owners' imports.
 - **Frames keep their later ids.** An imported animset's frame `f` becomes `anim_<f>` at id `f` in `anim.pack`.
   Rev 377 frame ids extend 274's (0 to 10099 are ours), so `.anim` bytes are copied unchanged. A frame id that's
@@ -145,12 +145,12 @@ without a cluster:
 ```
 S=<scratch dir>; mkdir -p $S/server
 rsync -a --exclude .git --exclude node_modules --exclude 'data/pack' --exclude 'data/players' --exclude '*.sqlite' \
-  /home/mvb/rsarmy/wt/engine-cache-import/ $S/server/engine/
-ln -s /home/mvb/rsarmy/server/engine/node_modules $S/server/engine/node_modules
+  ~/rsarmy/wt/engine-cache-import/ $S/server/engine/
+ln -s ~/rsarmy/server/engine/node_modules $S/server/engine/node_modules
 rsync -a --delete --exclude .git $C/ $S/server/content/
 source ~/.nvm/nvm.sh && nvm use 24
 (cd $S/server/engine && printf 'BUILD_VERIFY=false\n' > .env && npx tsx tools/pack/Build.ts)
-cd /home/mvb/rsarmy/server/webclient && /home/mvb/rsarmy/server/engine/node_modules/.bin/tsx \
+cd ~/rsarmy/server/webclient && ~/rsarmy/server/engine/node_modules/.bin/tsx \
   <root worktree>/bots/tools/cache_import_check.mts $S/server/engine/data/pack $S/server/content
 ```
 The check must run from the webclient directory, so that its `#/` import paths resolve to the client. It runs the

@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 PROFILE=rsarmy
 CTX=rsarmy
 NS=rsarmy
-TS_IP="${TS_IP:-100.123.76.47}"
+source scripts/lib/host-env.sh   # TS_IP, TS_NAME; scripts/local.env
 MANIFEST=infra/k8s/base/spectate-web.yaml
 
 k() { kubectl --context "$CTX" -n "$NS" "$@"; }
@@ -50,7 +50,7 @@ world_after=$(k get pod world-0 -o jsonpath='{.metadata.uid}' 2>/dev/null || tru
 [[ "$world_before" == "$world_after" ]] && log "world-0 untouched (pod uid ${world_after:-none})" || log "WARNING: world-0 pod changed during this run (not by this script)"
 
 # a brand-new NodePort takes a few seconds to be wired after rollout (first deploy: connection reset)
-for ip in 127.0.0.1 "$TS_IP"; do
+for ip in 127.0.0.1 ${TS_IP:+"$TS_IP"}; do
     ok=0
     for _ in $(seq 15); do
         if curl -fsS -m 5 "http://$ip:8899/healthz" >/dev/null 2>&1 && curl -fsS -m 5 "http://$ip:8899/spectate/world" >/dev/null 2>&1; then ok=1; break; fi
@@ -63,4 +63,4 @@ for ip in 127.0.0.1 "$TS_IP"; do
         exit 1
     fi
 done
-log "site: http://mvb-desktop:8899/   (dashboard: /spectate, map: /spectate?view=map)"
+log "site: http://$TS_NAME:8899/   (dashboard: /spectate, map: /spectate?view=map)"

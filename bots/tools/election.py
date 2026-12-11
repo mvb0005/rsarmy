@@ -260,7 +260,7 @@ def open_poll():
                                      "and anyone can look up how any account voted, and why."})
     board.api("poll", {"id": POLL, "thread": THREAD, "title": POLL_TITLE, "status": "open", "factions": poll_factions(ballot),
                        "about": "Every account scores every feature for every house, 0-5. Highest total wins, then the most fives."})
-    print(f"poll {POLL} open on thread {THREAD}: http://mvb-desktop:8899/board#t-{THREAD}")
+    print(f"poll {POLL} open on thread {THREAD}: {board.public_url()}/board#t-{THREAD}")
 
 
 def void():

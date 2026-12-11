@@ -24,7 +24,7 @@ Both must pass. "SKIPPED: no … collision.bin" means you didn't generate the da
 - **The armies keep a graph to execute trips with,** and ask the service: a memo plus worker threads, so a think never
   waits. They're switched on by `"webwalk": "webwalk:7070"` in their control file. If the service is unreachable they
   render locally for 30 s, so a walker rollout never stops a bot.
-- **Map data or renderer change:** regenerate in the shared checkout (`/home/mvb/rsarmy`; the image copies
+- **Map data or renderer change:** regenerate in the shared checkout (`~/rsarmy`; the image copies
   `bots/data/webwalk/` from there), then `scripts/swarm.sh image && scripts/swarm.sh webwalk-deploy`, which deploys
   that pod alone. The armies' own graphs, which they use only to execute steps, take the new data on their next deploy.
 - **Inspect it:** `scripts/swarm.sh webwalk-info` (cached, renders, hits, joins, paints per pod).

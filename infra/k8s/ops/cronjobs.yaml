@@ -1,7 +1,7 @@
 # The ops CronJobs (docs/K8S.md "Ops jobs"), which replaced the host crontab (2026-11-28). Image rsarmy/ops:dev
 # (infra/docker/ops.Dockerfile; scripts/ops.sh image). concurrencyPolicy Forbid replaces flock. Each pod runs as uid
 # 1000 with HOME=/home/ops: the ops-state PVC is ~/.local/state/rsarmy and the Secret ops-keys is ~/.config/rsarmy, so
-# the tools' paths hold unchanged; BOARD_URL / SITE_URL point at the site's Service, not mvb-desktop.
+# the tools' paths hold unchanged; BOARD_URL / SITE_URL point at the site's Service, not {host}.
 # Schedules are offset from the old host lines (works :00, steward :05, chronicle :00), so the two never race while both
 # run during the hand-over. Test one now: scripts/ops.sh run <name>.
 apiVersion: batch/v1

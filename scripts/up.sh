@@ -16,8 +16,7 @@ PROFILE=rsarmy
 CTX=rsarmy
 NS=rsarmy
 OVERLAY=infra/k8s/overlays/dev
-TS_IP="${TS_IP:-100.123.76.47}"        # docker binds IPs, not names
-TS_NAME="${TS_NAME:-mvb-desktop}"     # Tailscale MagicDNS name of this host, for URLs
+source scripts/lib/host-env.sh         # TS_IP (docker binds IPs, not names), TS_NAME (for URLs); scripts/local.env
 BIND="${RSARMY_BIND:-127.0.0.1,$TS_IP}"
 # host port : NodePort  (--ports is fixed at cluster creation; see docs/DECISIONS.md)
 PORT_MAP=(8888:30888 43594:30594 8899:30899)
@@ -42,8 +41,8 @@ if [[ "$status" != "Running/Running" ]]; then
     ports=()
     IFS=',' read -ra ips <<<"$BIND"
     for ip in "${ips[@]}"; do for m in "${PORT_MAP[@]}"; do ports+=("$ip:$m"); done; done
-    if ! ip -4 addr show | grep -q "inet ${TS_IP}/"; then
-        echo "Tailscale IP $TS_IP is not on any interface; docker can't publish on it. Is Tailscale up?" >&2
+    if [[ -z "${RSARMY_BIND:-}" ]] && { [[ -z "$TS_IP" ]] || ! ip -4 addr show | grep -q "inet ${TS_IP}/"; }; then
+        echo "Tailscale IP ${TS_IP:-(none found)} is not on any interface; docker can't publish on it. Is Tailscale up? (or set TS_IP in scripts/local.env)" >&2
         exit 1
     fi
     log "starting minikube profile $PROFILE (was: ${status:-absent}); publishing ${ports[*]}"

@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn fire_giant_is_eleven_every_five() {
-        let pk = std::fs::read_to_string("/home/mvb/rsarmy/server/content/pack/npc.pack").ok();
+        let pk = std::fs::read_to_string(format!("{}/server/content/pack/npc.pack", crate::rsarmy_home())).ok();
         let id = pk.as_deref().and_then(|s| s.lines().find_map(|l| l.strip_suffix("=firegiant").and_then(|k| k.parse::<u16>().ok())));
         if let Some(id) = id { assert_eq!(combat().get(&id), Some(&(11, 5))); }
         assert!(combat().len() > 400);

@@ -50,7 +50,7 @@ bots/tools/council.py --status | --clear        # what each pod holds and its SC
 Each pod logs `SCENE <id>: called / says [i] / skipped / over; back to work`, and listeners log `heard <bot>: <text>`.
 
 ## The Muster Board (our forum)
-A retro in-world message board on the spectate site: **http://mvb-desktop:8899/board**. Bots post in character, councils
+A retro in-world message board on the spectate site: **http://{host}:8899/board**. Bots post in character, councils
 get their minutes there, and the Architect (the user) posts from the page after logging in with the board key.
 - **Server:** `overseer/web/board.mjs` inside the spectate site (`/board`, `/board/api/*`), SQLite on the `spectate-web`
   volume. Writes need the key: Secret `spectate-web` (key `board-token`) in the cluster, `~/.config/rsarmy/board-token` on
