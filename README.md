@@ -1,12 +1,13 @@
-# rsarmy: an agent-maintained bot fleet
+# rsarmy: autonomous agents backed by LLMs, not run by them
 
-rsarmy runs a fleet of about 550 headless bots on a self-hosted RuneScape 2 emulator, and a loop of AI coding agents keeps
-that fleet running and improving with little human input. The game is the testbed: a live, stateful world where
-hundreds of autonomous actors interact, break in new ways every hour, and can be measured to the tick.
+rsarmy runs about 550 autonomous agents (headless bots) on a self-hosted RuneScape 2 emulator. The agents are backed by
+LLMs but not run by them: each one is deterministic Rust code with no model in its loop, and a separate set of LLM
+coding agents writes, triages and fixes that code with little human input. The game is the testbed: a live, stateful
+world where hundreds of autonomous actors interact, break in new ways every hour, and can be measured to the tick.
 <!-- check: "about 550" is from the Dec 8 status report and the resume, not from this repo -->
 
-Everything here was built through Claude Code sessions. The owner sets direction and the guardrails; agents write,
-test, merge and deploy the code. Of 1,506 non-merge commits from Nov 14 to Dec 10, 2026, 1,498 carry an AI co-author
+Everything here was built through Claude Code sessions. The owner sets direction and the guardrails; LLM coding
+agents write, test, merge and deploy the code. Of 1,506 non-merge commits from Nov 14 to Dec 10, 2026, 1,498 carry an AI co-author
 trailer.
 
 **Scope:** the bots only ever connect to this project's own private server, running locally. Never to Jagex's servers
@@ -40,7 +41,7 @@ flowchart LR
   end
   S1 & S2 & S3 -- "rev-274 TCP protocol" --> W
   S1 & S2 & S3 --> WW
-  Agents["Claude Code agents<br/>watchdog / debug / quester"] -- "logs, state, metrics" --> Swarm
+  Agents["LLM coding agents (Claude Code)<br/>watchdog / debug / quester"] -- "logs, state, metrics" --> Swarm
   Agents -- "commit, test, merge, hot deploy" --> Swarm
   Owner["Owner"] -. "direction, approvals" .-> Agents
 ```
@@ -49,8 +50,8 @@ flowchart LR
   game rules, add admin hooks and measure every phase of the tick. One world holds at most 2,047 players, a protocol
   limit.
 - **Bots.** Headless protocol clients in Rust: RSA and ISAAC login, the rev-274 packets, and only as much world model as
-  decisions need. No rendering. Each bot is a deterministic state machine. LLMs never drive a bot tick by tick: they
-  work on the code and the fleet, not inside the game loop.
+  decisions need. No rendering. Each bot is a deterministic state machine, with no model
+  calls in the game loop. LLMs work on the bots' code and on the fleet's failures, never inside a bot's tick.
 - **Bots as Kubernetes resources.** Each account is a `Bot` custom resource with a job, a group and a status. Group
   processes act as controllers for their slice of the fleet, so one group can be redeployed without touching the
   others.
@@ -93,8 +94,8 @@ not against a test the fixing agent wrote. Details: [the triage skill](.claude/s
 
 ## Guardrails
 
-The agents have real access to a machine that runs other things, so the limits are enforced by code before a command
-runs, not by asking agents to be careful.
+The coding agents have real access to a machine that runs other things, so the limits are enforced by code before a
+command runs, not by asking agents to be careful.
 
 - **Cluster isolation hook.** The same host runs an unrelated Kubernetes cluster for another project.
   [`guard-cluster.py`](.claude/hooks/guard-cluster.py) runs before every shell command and blocks any `minikube`,
@@ -152,7 +153,7 @@ recovers it. The full recovery playbook, including random-event teleports from 3
   later, independent check can falsify catches regressions and false "fixed" claims.
 - **Anchor every observation to the last deploy.** An early watchdog briefed five incidents that were two days old
   because it read a stale copy of the state. The tools now read inside the pods and count from each pod's last reload.
-- **Context is the cost.** Over Nov 14 to 29 the agents wrote about 67M output tokens but read about 19B cached tokens:
+- **Context is the cost.** Over Nov 14 to 29 the coding agents wrote about 67M output tokens but read about 19B cached tokens:
   long-lived sessions re-read their history every turn. Short sessions, typed agents with short briefs and a
   script-first gate cut that. <!-- check: token figures are from session measurements, not from git -->
 - **Limit work in progress.** By late November, 106 branches had merged but none of five builds had been released,
