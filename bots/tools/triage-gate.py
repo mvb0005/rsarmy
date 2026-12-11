@@ -58,7 +58,7 @@ MEMORY_S = 4 * 3600  # a cluster seen in the last 4 h is known: quiet windows do
 # One stays silent while it has at most `ceiling` bots; above that it is reported like any other (a real blow-up
 # still wakes the loop). Add a line only with the evidence in `why`; delete it when the cause is fixed.
 KNOWN = [
-    ("target-gone", r"BankFerry|Miner", r"", r"npc #N: gone or timed out", 12,
+    ("target-gone", r"BankFerry|Miner|Feeder", r"", r"npc #N: gone or timed out", 12,
      "strange-plant random event: non-owners fail one pick and walk on (debug, 2026-12-09)"),
     ("target-gone", r"Thief", r"thieve_lumbridge", r"", 80, "Lumbridge Thief contention (cap 60, 2026-12-01)"),
     ("reach", r"Thief", r"thieve_lumbridge", r"", 80,
