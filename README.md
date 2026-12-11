@@ -179,8 +179,19 @@ recovers it. The full recovery playbook, including random-event teleports from 3
 ## Results
 
 - **Throughput.** The runecrafting pipeline (miners, couriers and bank ferries feeding one crafter by trade) went from
-  21k xp/h on its first day to 171.2k xp/h measured on Dec 1, 98.6% of its modelled ceiling
-  ([docs/XPH.md](docs/XPH.md)).
+  21k xp/h on its first day to 171.2k xp/h, 98.6% of its modelled ceiling ([docs/XPH.md](docs/XPH.md)). The crafter's
+  ceiling is set by its cycle: 6,000 ticks an hour ÷ ticks per cycle × 27 essence × 7.5 xp.
+  - **Nov 14:** the pipeline works end to end, at 21k xp/h on air runes.
+  - **Nov 16:** body runes at 149k xp/h over 15 minutes with 36 ferries, most cycles at 8 ticks, against an 8-tick
+    ceiling of 151.9k.
+  - **Nov 24:** xp/h fell from 140k to 107k as the ferry count slid from 30 to 22 over two days. The owner caught it, not
+    the loop. The cause was a talisman rescue that turned ferries back into miners, and three fixes shipped the same
+    afternoon. No measured recovery figure was recorded.
+  - **Nov 30:** the crafter ran at about 122k over an hour, 80% of the 8-tick ceiling. That night it started sending its
+    altar click in the same batch as its trade confirm, so it crafts in the tick the trade completes. The cycle went from
+    8 ticks to 7, which raises the ceiling to 173.6k.
+  - **Right after:** 171.2k xp/h over 10 minutes, with 174 of 180 cycles at 7 ticks. On Dec 2 and 3 it held 172k to 174k
+    outside the short dips after deploys.
 - **Server headroom.** With 1,000 clustered idle clients in one view, world 0's tick averages 136 ms (36% of the 600 ms
   budget) and never runs over. About 80% of that is player-info encoding, so the 2,047-player cap, not tick time, limits
   one world ([docs/bench](docs/bench/2026-11-14-tick.md)).
