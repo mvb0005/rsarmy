@@ -49,6 +49,8 @@ pub const COOK_HANDIN: u32 = 200;
 /// a change of the raw stock bigger than this between two status lines is a trend
 const TREND: i64 = 100;
 /// a window up within this long: no bank op, no pick (desk.rs's own pick guard)
+/// fewer free slots than this with junk in the pack: bank it (the desks' loads each need a slot per note stack)
+const CLUTTER_FREE: usize = 6;
 const WINDOW_GAP: Duration = Duration::from_millis(1500);
 
 /// a fish's banknote (pack/obj.pack: raw_lobster 377 → cert_raw_lobster 378, lobster 379 → cert_lobster 380; tuna and swordfish alike)
@@ -184,8 +186,10 @@ pub fn cooked_load(held: u32, k: u16, n: u32) -> Option<Load> {
 /// bank holds fish (as last seen). Either way one bank visit turns them into notes; otherwise it serves (Cooks first).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step { /** look at the bank once (the stock) */ Look, /** deposit everything, withdraw every kind as notes */ Notes, /** pick from the desks, Cooks first */ Serve }
-pub fn owner_step(bank_seen: bool, loose: bool, banked: bool) -> Step {
-    if !bank_seen { Step::Look } else if loose || banked { Step::Notes } else { Step::Serve }
+/// `clutter`: a nearly full pack holding things that are no fish or fish note (gems, runes, coal from random events and
+/// trades): every desk load needs free slots for its note stacks, so a full pack served nobody for 10 h (Ned Smith, 2026-12-12)
+pub fn owner_step(bank_seen: bool, loose: bool, banked: bool, clutter: bool) -> Step {
+    if !bank_seen { Step::Look } else if loose || banked || clutter { Step::Notes } else { Step::Serve }
 }
 
 /// A guild Fisher's bank visit, pure (None: no visit): when its pack is full, deposit the raw catch and the junk, and once its
@@ -363,7 +367,8 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
     if exec.busy() { return; }
     let loose = fish.iter().any(|o| w.has(*o));
     let banked = w.bank_seen && fish.iter().any(|o| w.bank.count(*o) > 0);
-    match owner_step(w.bank_seen, loose, banked) {
+    let clutter = w.free_slots() < CLUTTER_FREE && w.inv.slots.iter().flatten().any(|(o, _)| !fish.contains(o) && !notes_in.contains(o));
+    match owner_step(w.bank_seen, loose, banked, clutter) {
         Step::Look => exec.set(vec![Action::BankOps { booth: booth(site), ops: vec![], timeout: 30 }]),
         Step::Notes => {
             // everything it carries goes in (a held note stack must go in too: withdraw-as-notes stops at once while one is
@@ -577,10 +582,11 @@ mod tests {
     /// the owner holds notes: a bank visit only when it has loose fish or banked fish, else it serves
     #[test]
     fn owner_steps() {
-        assert_eq!(owner_step(false, false, false), Step::Look);
-        assert_eq!(owner_step(true, true, false), Step::Notes, "a stray load: into notes");
-        assert_eq!(owner_step(true, false, true), Step::Notes, "its bank's old stock: into notes");
-        assert_eq!(owner_step(true, false, false), Step::Serve);
+        assert_eq!(owner_step(false, false, false, false), Step::Look);
+        assert_eq!(owner_step(true, true, false, false), Step::Notes, "a stray load: into notes");
+        assert_eq!(owner_step(true, false, true, false), Step::Notes, "its bank's old stock: into notes");
+        assert_eq!(owner_step(true, false, false, true), Step::Notes, "a pack full of junk: banked");
+        assert_eq!(owner_step(true, false, false, false), Step::Serve);
     }
 
     /// a Fisher banks its own full packs and trades only a stack: 6 fish and free slots don't offer or bank; a full pack with 120
