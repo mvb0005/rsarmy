@@ -504,6 +504,7 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
     let agreed: Load;
     let (owner_pid, pick, owner_at) = {
         let mut s = sh.lock();
+        let opos = s.live.get(owner).and_then(|l| l.pos);
         let d = state(&mut s, spec);
         // (a giver that just finished its trade holds none of the load: re-queueing it at once got it picked again with
         // nothing to offer, and the empty window sat until the 20 s watchdog: Pia Wright, Juno Brewer at coin_in, 2026-11-22)
@@ -511,6 +512,13 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
         if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) && !in_trade(w) && has_load { d.queue.push_back(name.to_string()); }
         if d.current.as_deref() != Some(name) {
             ctl.turn = None;
+            // coin_in: a thief in line walks to the Treasurer while it waits. The 12 s timeout runs from the pick and the walk used to
+            // count in it: givers picked 19-31 tiles out asked only 9-12 s after the pick and timed out (BACKLOG 37, GIVER lines 2026-12-12)
+            if spec.name == "coin_in" && spec.flow == Flow::ToOwner && !in_trade(w) && d.queue.iter().any(|n| n == name) {
+                if let Some((ox, oz, _)) = opos {
+                    if w.dist(ox, oz) > 4 && ctl.walked.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) { out.move_click(ox, oz, true); ctl.walked = Some(Instant::now()); }
+                }
+            }
             // an open confirm screen with the owner that no turn of ours owns (the desk lost the turn mid-window and followed it:
             // still reachable after the legacy desk went): accept it, or it sits 20 s to the watchdog (Tia Glazer at qm_iron, 13 incidents, 2026-11-22)
             if spec.flow == Flow::ToPartner && w.main_if == Some(IF_TRADECONFIRM) && window_partner(w).is_some_and(|p| p.eq_ignore_ascii_case(owner))
