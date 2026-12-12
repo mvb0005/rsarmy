@@ -82,8 +82,16 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 31. **The Lumbridge goblin pen is over-subscribed** (farm.rs shifts, pens). 2026-12-12: shift fighters there get about 63
    kills/h and log `FARM no target ... claimed 7 barred 7`. Deal shifts across pens by free monsters. Exit: no shift
    fighter under 150 kills/h for want of a target.
-32. **Combat xp in the snapshot rows** (the metrics writer; score.py). Rows carry six skills only, so score.py cannot rate a
-   shift or a Steel. Add the combat skills and total xp. Exit: score.py prints xp per bot-hour for every job.
+33. **Steels walk 55-59% of the time** (farm.rs loot, courier.rs loot runners). Measured 2026-12-12, 20 Steels: fighting 32%,
+   moving 55%. Bank round trips from the Wilderness hobgoblin pen (3088,3758; no loot runner): 280 s each, ~28% of Steel
+   time; the pack fills with bones (banked for Demon Slayer and the Architect: user rule 2026-11-25) in a few kills. The
+   giants hand-over: 37 tiles but 112-130 s a leg through door 1557, ~16%. Options: a loot runner at the hobgoblins, the
+   giants runner inside the camp, bones noted or carried by a runner. Exit: Steels moving under 35%.
+34. **Ada and Bo Steel loop between retreat and pen entry** (farm.rs `retreat`, `fighter_plan`; Slayer ice warriors pen at
+   2954,3900). About 500 four-second trips in 3 h; 2.4k and 4.6k xp/h against 8-12k for the others. Exit: no trip under
+   10 s repeated more than 5 times an hour; both over 8k xp/h.
+35. **Goblin pen after the spread** (73b2fe83; BACKLOG 31 not met). Re-measure after a full shift cycle; the bars ("someone
+   else's fight", 10 s) and goblins inside the fenced hut still leave fighters without a target. Exit as 31.
 
 ## Later
 
@@ -110,6 +118,12 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Done
 
+- 2026-12-12 **Combat xp in the snapshot rows** (BACKLOG 32; d600710c): `xp_total`, `xp_combat` on every row; score.py rates
+  Steels and shifts. swarm-rc still needs the deploy.
+- 2026-12-12 **Death Plateau banked its own pickaxe** (2895baf1): `death::KEEP` lacked 1265; Mae Steel looped at Edgeville for
+  45+ min, then went on to the supply steps.
+- 2026-12-12 **Steels bank loot at a full pack, or at 2 free with food low** (26f49db5). Bank trips 3.65 -> 2.63 per
+  Steel-hour in 31 min, move share 55% -> 59%: not enough, see item 33.
 - 2026-12-12 **Frozen after a shift** (BACKLOG 25/29; 638056bb, found with the STALL line of 04cd8985/2465f773). About 20
   Fishers and Diggers stood in their shift pens for 8+ h, silent: `Unwield { until: Has(obj) }` was done at once when the
   pack held a second copy of the worn piece. Unwield now ends only when the piece is off. Five sampled bots had the kit
