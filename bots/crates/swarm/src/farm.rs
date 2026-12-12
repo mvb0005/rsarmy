@@ -498,6 +498,9 @@ pub fn gate_note(name: &str, w: &World, why: &str) {
     }
 }
 
+/// the least time between two Slayer-pen hand-backs for 'no target' (each lifts the unreachable bars)
+const HAND_BACK_GAP: Duration = Duration::from_secs(300);
+
 /// One think for a fighter in farm mode. Returns false when not in its pen (the planner walks it there).
 pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, hp_max: u8) -> bool {
     let Some(pen) = pen_for(name, w) else { return false };
@@ -672,7 +675,15 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 drop(claims);
                 // a Slayer pen's camp can lie behind a door (Rogues' Castle, Ada Steel stood at the door 3289,3930 with all ten rogues barred as
                 // "can't reach", 2026-12-09): hand back, fighter_plan Travels (webwalk opens doors) and the bars are lifted for the new spot
-                if pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 {
+                // (once per HAND_BACK_GAP per fighter: the lifted bars made Ada/Bo Steel re-pick the same unreachable ice warriors north of the
+                // camp, "I can't reach that" barred them, no target 5 tiles from the camp, hand back, bars lifted, Travel, again: ~500 four-second
+                // trips in 3 h, BACKLOG 34. Inside the gap the plain walk below returns it and the bars stay)
+                let hand_back_due = { static HB: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+                    let mut t = HB.lock();
+                    let due = t.get(name).is_none_or(|i| i.elapsed() > HAND_BACK_GAP);
+                    if due { t.insert(name.to_string(), Instant::now()); }
+                    due };
+                if pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 && hand_back_due {
                     c.g_bad_tiles.retain(|(b, _)| b.0 >= 0); c.g_walk = None;
                     gate_note(name, w, &format!("no target in {}: Travel to camp {:?}", pen.name, pen.camp));
                     return false;
@@ -2262,6 +2273,20 @@ mod tests {
         let v = fighter_plan("Rogue Door", &w, &Routes::default());
         ASSIGN.lock().remove("Rogue Door");
         assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
+    }
+
+    #[test]
+    fn slayer_no_target_hand_back_is_not_repeated_within_the_gap() {
+        let _t = SERIAL.lock();
+        ASSIGN.lock().insert("Rogue Loop".into(), &crate::slayer::K_ROGUES);
+        let w = pen_world((3290, 3930), vec![(crate::quest::survive::FOOD[0].0, 8)], &[]);
+        let (mut o, mut c) = (out(), DuelCtl::default());
+        c.g_bad_tiles.push(((-2, 5), Instant::now()));
+        assert!(!tick("Rogue Loop", &w, &mut o, &mut c, 70, 70), "the first time: hand back, bars lifted");
+        c.g_bad_tiles.push(((-2, 5), Instant::now()));
+        assert!(tick("Rogue Loop", &w, &mut o, &mut c, 70, 70), "the second time inside the gap: stays, walks to the camp itself");
+        assert_eq!(c.g_bad_tiles.len(), 1, "the unreachable bar stays");
+        ASSIGN.lock().remove("Rogue Loop");
     }
 
     #[test]
