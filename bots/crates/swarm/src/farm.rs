@@ -500,6 +500,10 @@ pub fn gate_note(name: &str, w: &World, why: &str) {
 
 /// the least time between two Slayer-pen hand-backs for 'no target' (each lifts the unreachable bars)
 const HAND_BACK_GAP: Duration = Duration::from_secs(300);
+/// per fighter: when the tick last handed a Slayer pen back for 'no target far from the camp'. fighter_plan walks to the camp only
+/// for that (until 2026-12-11 it did so whenever the fighter stood 5+ tiles from the camp, so the planner pulled Ada/Bo Steel back
+/// from every ice warrior they chased north of the camp, ~500 four-second trips in 3 h, BACKLOG 34)
+static HANDED_BACK: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// One think for a fighter in farm mode. Returns false when not in its pen (the planner walks it there).
 pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, hp_max: u8) -> bool {
@@ -681,7 +685,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 let hand_back_due = { static HB: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
                     let mut t = HB.lock();
                     let due = t.get(name).is_none_or(|i| i.elapsed() > HAND_BACK_GAP);
-                    if due { t.insert(name.to_string(), Instant::now()); }
+                    if due { t.insert(name.to_string(), Instant::now()); HANDED_BACK.lock().insert(name.to_string(), Instant::now()); }
                     due };
                 if pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 && hand_back_due {
                     c.g_bad_tiles.retain(|(b, _)| b.0 >= 0); c.g_walk = None;
@@ -870,7 +874,8 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     }
     if let Some(v) = altar_plan(name, w, pen) { return v; }
     // (a Slayer pen's camp behind a door: the tick handed back with no target, see tick; Travel opens the door)
-    if pen.here(w) && pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 && w.pos().is_some_and(|p| p.2 == 0) {
+    if pen.here(w) && pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 && w.pos().is_some_and(|p| p.2 == 0)
+        && HANDED_BACK.lock().get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
         return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 2))];
     }
     if pen.here(w) || (w.region() != Region::Surface && !in_dungeon(w)) { return vec![]; }
@@ -1558,7 +1563,7 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
     if food == 0 && !notes && !pen.here(w) { POSTPONE_WHY.lock().insert(name.to_string(), (bank_any, desk_at.is_some(), pantry.is_some())); postpone(); return vec![]; }
     if pen.here(w) {
         // (the tick handed back: no target and the camp out of sight behind a door, tick's slayer note)
-        if pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 2))]; }
+        if pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 && HANDED_BACK.lock().get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 2))]; }
         return vec![];
     }
     if pen.near(w, 4) {
@@ -2273,6 +2278,16 @@ mod tests {
         let v = fighter_plan("Rogue Door", &w, &Routes::default());
         ASSIGN.lock().remove("Rogue Door");
         assert!(matches!(v.as_slice(), [Action::Travel(_)]), "{v:?}");
+    }
+
+    #[test]
+    fn slayer_fighter_chasing_a_target_far_from_camp_is_not_pulled_back() {
+        let _t = SERIAL.lock();
+        ASSIGN.lock().insert("Ice Chase".into(), &crate::slayer::K_ROGUES);
+        let w = pen_world((3290, 3930), vec![(crate::quest::survive::FOOD[0].0, 8)], &[]);
+        let v = fighter_plan("Ice Chase", &w, &Routes::default());
+        ASSIGN.lock().remove("Ice Chase");
+        assert!(v.is_empty(), "the tick did not hand back: the planner leaves the fight alone, {v:?}");
     }
 
     #[test]
