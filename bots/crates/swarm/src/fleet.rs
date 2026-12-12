@@ -3830,13 +3830,23 @@ pub fn errand_safe(recent: bool, exec_kind: Option<&str>, turn: bool) -> bool {
     !recent && !turn && !matches!(exec_kind, Some("fletch" | "bank_ops" | "bank"))
 }
 
+/// The state text of a fleet bot's live row. A bot on a combat shift with nothing in exec is fighting (farm::shift_tick drives it,
+/// not the plan): "combat shift", not "thinking". The snapshot's xp columns are wc/fish/mine/cook/thieve/smith, so a fight showed
+/// as "thinking" with no xp gain and score.py counted it idle: 96 of 104 Fisher rows in the goblin pen (BACKLOG 29, 2026-12-12).
+fn live_state(busy_label: Option<String>, idle_state: Option<&str>, prev: &str, on_shift: bool) -> String {
+    if let Some(l) = busy_label { l }
+    else if let Some(st) = idle_state { st.into() }
+    else if prev.starts_with("lost") { prev.into() }
+    else if on_shift { "combat shift".into() }
+    else { "thinking".into() }
+}
 /// The live status a fleet think leaves (dashboard, Bot status): `idle_state` names a bot with nothing in exec
 fn publish_live(name: &str, m: &Member, w: &World, exec: &Exec, sh: &Arc<Mutex<Shared>>, idle_state: Option<&str>) {
     {
         let mut s = sh.lock();
         let l = s.live.entry(name.into()).or_default();
         l.online = true; l.pos = w.pos(); l.pid = w.pid; l.region = format!("{:?}", w.region()); l.run_energy = w.run_energy;
-        l.state = if exec.busy() { exec.label() } else if let Some(st) = idle_state { st.into() } else if l.state.starts_with("lost") { l.state.clone() } else { "thinking".into() };
+        l.state = live_state(exec.busy().then(|| exec.label()), idle_state, &l.state, crate::farm::on_shift(name));
         l.inv = w.inv.slots.iter().flatten().copied().collect();
         if let Some(b) = crate::toll::bank_view(w) { l.bank = Some(b); }
         l.worn = w.worn.slots.iter().flatten().copied().collect();
@@ -5263,5 +5273,18 @@ mod order_tests {
         let moved: Vec<&str> = s.roster.iter().filter(|m| m.site.as_deref() == Some(MITHRIL)).map(|m| m.name.as_str()).collect();
         assert_eq!(moved.len(), 4, "the move budget: {moved:?}");
         assert!(moved.iter().all(|n| order_dwelling(n)), "each moved bot dwells");
+    }
+}
+
+#[cfg(test)]
+mod live_state_tests {
+    use super::live_state;
+    #[test]
+    fn shift_fight_is_not_thinking() {
+        assert_eq!(live_state(None, None, "thinking", true), "combat shift");
+        assert_eq!(live_state(None, None, "thinking", false), "thinking");
+        assert_eq!(live_state(Some("op3 npc 312".into()), None, "x", true), "op3 npc 312");
+        assert_eq!(live_state(None, Some("at the desk"), "x", true), "at the desk");
+        assert_eq!(live_state(None, None, "lost: no path", true), "lost: no path");
     }
 }
