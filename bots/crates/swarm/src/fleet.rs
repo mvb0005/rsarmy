@@ -2803,6 +2803,24 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     // smelt); at Varrock keep at it until the bars run out
     let all_bars = bank_bars + bars + w.inv.count(bar_cert(bar));
     let smithing = anvil && target.is_some() && all_bars >= per;
+    // DIAG (2026-12-12): an anvil Smith with nothing to smith, once per 2 min: why the xp lead gets no bars (fix fb708a91 did not move it)
+    if anvil && !smithing {
+        static DIAG: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+        let due = { let mut d = DIAG.lock(); let due = d.get(&m.name).is_none_or(|t| t.elapsed() > Duration::from_secs(120)); if due { d.insert(m.name.clone(), Instant::now()); } due };
+        if due {
+            let mut s = sh.lock();
+            let lead = xp_lead(&s);
+            let per_bar: Vec<String> = [ADAMANT_BAR, MITHRIL_BAR, STEEL_BAR].iter().map(|b| format!("{b}: made {} keep {} free {} wants {} bank {} pack {}+{}n", made.get(b).copied().unwrap_or(0),
+                crate::stock::xp_keep(*b, crate::toll::reserve(*b)), bars_free(*b), anvil_wants_bars(w, *b), if w.bank_seen { w.bank.count(*b) } else { 0 }, w.inv.count(*b), w.inv.count(bar_cert(*b)))).collect();
+            let courier = crate::supply::station_courier(&s);
+            let cinv = courier.as_ref().and_then(|c| s.live.get(c)).map(|l| l.inv.iter().filter(|(o, n)| *n > 0 && bar_type(*o).is_some()).copied().collect::<Vec<_>>());
+            let load = crate::supply::anvil_bar_load(&s, &crate::supply::anvil_bar_desk(), &m.name);
+            let line = format!("{}: DIAG smith idle: lead {:?} level {} bank_seen {} target {:?} book {:?} making stock {:?} supply {:?} · {} · courier {:?} holds {:?} load {:?} · holds_bars_to_smith {} desk-line {}",
+                m.name, lead, w.level(STAT_SMITHING), w.bank_seen, target.map(|g| &g.name), book.as_ref().map(|b| (&b.gear.name, b.left, b.withdraw)), crate::stock::making(&m.name).map(|g| &g.name), crate::supply::making(&m.name).map(|g| &g.name),
+                per_bar.join(" | "), courier, cinv, load, holds_bars_to_smith(w), crate::desk::in_line_locked(&s, &crate::supply::anvil_bar_desk(), &m.name));
+            s.event(line);
+        }
+    }
     // the Carrier's noted bars (supply.rs anvil_bar_desk): into the bank (a deposit un-notes them), the book's bar out unnoted
     if anvil && BARS.iter().any(|b| w.inv.count(bar_cert(*b)) > 0) {
         let (bid, bx, bz) = VAR_W_BOOTH;
