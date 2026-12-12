@@ -6,7 +6,8 @@
 
 Reads the per-bot snapshot rows each pod already writes (.tui/metrics/snap-YYYYMMDD.jsonl: job, state, xp) and prints,
 per job: bots, bot-hours, xp per bot-hour, and the share of rows by state class:
-  work    an action of the job itself          idle    "thinking": no action queued (some of it is deliberate waiting)
+  work    an action of the job itself, or xp gained with none queued (a combat shift)
+  idle    "thinking": no action queued and no xp since the last row (desk queues and respawn waits are in here)
   move    travel / walk                         supply  bank, desk, trade, shop
   wait    wait / hold / rest
 triage.py ranks failures; this ranks lost time. First baseline (2026-12-11): fleet pod 32% work / 41% idle, wood pod
@@ -29,14 +30,18 @@ def cls(s):
     if s.startswith(("bank","at the desk","trade","shop","withdraw","deposit")) or "desk" in s: return "supply"
     if s.startswith(("wait","hold","rest")): return "wait"
     return "work"
-rows=collections.defaultdict(collections.Counter); first={}; last={}; jobof={}
+rows=collections.defaultdict(collections.Counter); first={}; last={}; prev={}
 for l in open(f):
     if '"job"' not in l: continue
     try: d=json.loads(l)
     except Exception: continue
     if not d.get("online",True) or not d.get("job"): continue
-    j=d["job"]; n=d["name"]; rows[j][cls(d.get("state"))]+=1
+    j=d["job"]; n=d["name"]; c=cls(d.get("state"))
     x=d.get("xp"); v=sum(x) if isinstance(x,list) else None
+    # no action queued but xp rose since the bot's last row: a combat shift (farm::shift_tick drives it, not the plan) is work
+    if c=="idle" and v is not None and prev.get(n) is not None and v>prev[n]: c="work"
+    if v is not None: prev[n]=v
+    rows[j][c]+=1
     if v is not None: first.setdefault((n,j),(d["t"],v)); last[(n,j)]=(d["t"],v)
 per=collections.defaultdict(list)
 for k in first:

@@ -60,14 +60,24 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 23. **Runelord's long cycles that are not plants** (army.rs desk; rc-army skill). In 4 h on 2026-12-11: cycles of 47, 80 and
    132 ticks against a 7-tick norm; the 47 was a BLIND-craft failure plus "5 failed trades in a row; resetting the desk".
    Exit: each cause named, none over 30 ticks in 4 h.
-24. **Thieves: 72 bots make 19k xp/h** (fleet.rs Thief plan ~1246; site thieve_lumbridge, cap 60). Measured 2026-12-12 over
-   5 min: 287 xp/h median, about 36 picks an hour each; the plan deals one shared mark per site. Exit: the cause measured,
-   and either 5x the rate or the bots dealt to work that pays.
 25. **Bots earning nothing and not moving** (score, 2026-12-12, 5 min): 24 Diggers, 15 Fishers, 5 Smiths, 4 Cooks. Sort each
    into waiting on purpose or stuck; fix the stuck ones. Exit: under 10 across the fleet.
 26. **The scoreboard as a tool** (bots/tools/score.py). xp gained per bot over a window by running job, goods moved for the
    jobs that earn no xp (BankFerry, Carrier, Courier), against docs/XPH.md's ceiling; one army-wide efficiency number,
    kept per day. Exit: the number on the army site, and the backlog ranked by lost xp/h.
+
+27. **Armour nobody collects parks the anvil Smiths** (supply.rs handover, courier.rs ware couriers, stock.rs). 2026-12-12:
+   about half of the Smiths' idle time is `SUPPLY handover blocked ... has room 0`: the three ware couriers' packs are
+   full of wares the Steels have not collected, with 14,243 steel bars in stock. One of six anvil Smiths works steadily.
+   A design choice, not a patch: bank finished wares against the order, or make only what a Steel is on its way for,
+   or give the Smiths other work. Exit: anvil Smiths under 20% idle in score.py.
+28. **One Quartermaster desk for six furnace Smiths, and 3 coal in stock** (fleet.rs qm desk; coal Diggers). A quarter of the
+   Smiths' idle time is the queue. Exit: furnace Smiths under 20% idle, coal stock over 500.
+29. **Idle Diggers and Fishers, by reason** (the IDLE line, 3bb30efb; score.py). 28% and 42% idle on 2026-12-12 after shifts
+   are counted as work. Read a day of IDLE lines by reason and site (respawn wait at coal_falador_underground with 35
+   bots on 35 rocks; desk queues; fish_guild 42%), then fix the largest. Exit: both under 20%.
+30. **Why a pickpocket times out** (fleet.rs Thief plan, earn_fare; c2e5945e works around it). 236 `FAIL op3 npc` in 30 min on
+   14 npcs. Exit: the cause named; Thieves under 10% idle.
 
 ## Later
 
@@ -94,6 +104,14 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Done
 
+- 2026-12-12 **Thieves** (BACKLOG 24; c2e5945e). One timed-out pick barred the shared mark for every Thief for 10 min; with
+  all marks barred the plan walked to where the bot stood. Now the mark barred longest ago is taken. Snapshot rows, 15
+  min: pickpocketing 19% -> 73%, no action 64% -> 8%, median Thieving 897 -> 2,819 xp/h, 66k -> 206k for 73 bots.
+- 2026-12-12 **A full pack earning a fare** (a523e276; the fleet side of 489dbd18). Cora Thatch, Bram Thatch and Cy Potter
+  picked pockets at Lumbridge with full packs and 0 coins; they held 3-21 coins minutes after the reload.
+- 2026-12-12 **Scoreboard, first cut** (BACKLOG 26; 121eff30 and later: bots/tools/score.py). 2026-12-11: fleet pod 32% work /
+  41% idle, wood pod 82% / 6%, RC pod 53% / 4% with 39% moving. Still open under 26: goods moved for the jobs with no
+  xp, the docs/XPH.md ceiling, one army number per day on the site.
 - 2026-12-12 **Woodcutters' shafts -> headless arrows** (BACKLOG 12; 2f0e5b0c). Measured live: Eli Steel gave Sam Forger 5,000
   feathers at Edgeville; 5,000 headless arrows and 5,000 Fletching xp in 1,066 s = **16.9k xp/h** (15 arrows about every 5.6
   ticks, not "no delay"). That is below a Woodcutter's own 18.6k xp/h median, so it is an arrow supply, not an xp gain.
