@@ -86,9 +86,9 @@ pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293
 /// x 3282-3301, z 3168-3177 (9). Both are reachable from the pens (webwalk, risk 0), low-level npcs a Steel (hp 40+) outclasses.
 /// The zone starts at x 3247: the spawns at x 3244-3246 stand inside the fenced hut at the pen's west edge ("I can't reach that!",
 /// Ora/Fen Steel stood at 3244,3242 for 10 min, 2026-11-23); webwalk finds no route to the old camp 3252,3243 or to 3246,3245.
-pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3247, 3232, 3262, 3253), camp: (3249, 3243), loot: 0, cap: 8, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
+pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3247, 3232, 3262, 3253), camp: (3249, 3243), loot: 0, cap: 7, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
-pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 4, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
+pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 5, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
 /// Edgeville dungeon hill giants (npc 117 `giant`, level 28, max hit 4, drops big bones): content/maps m48_153 spawns
 /// x 3099-3122, z 9827-9850 (12). Reached through the Edgeville trapdoor (webwalk `pre` transport) and back by the ladder at
@@ -235,11 +235,15 @@ pub fn assign_shift(names: &[&str], pens: &[&'static Pen], base: &HashMap<String
         let with_room = |v: &Vec<&'static Pen>| v.iter().copied().filter(|p| room(p, &load)).collect::<Vec<_>>();
         let cands = [with_room(&recruit), with_room(&open), recruit.clone(), open.clone()].into_iter().find(|v| !v.is_empty()).unwrap_or_default();
         let keep = prev(name).and_then(|pn| cands.iter().copied().find(|p| p.name == pn && room(p, &load)));
-        let pick = keep.or_else(|| cands.iter().copied().min_by_key(|p| { let l = load.get(p.name).copied().unwrap_or(0); (!room(p, &load), l * 100 / p.cap.max(1)) }));
+        let pick = keep.or_else(|| cands.iter().copied().min_by_key(|p| { let l = load.get(p.name).copied().unwrap_or(0); (!room(p, &load), l * 1000 / spawns(p).max(1)) }));
         if let Some(p) = pick { *load.entry(p.name).or_default() += 1; out.push((name.to_string(), p)); }
     }
     out
 }
+/// Spawns inside a pen's zone (content maps m50_50, m51_49): the goblins' 11 (the hut's excluded) and the warriors' 9. Others: twice the cap
+/// (the rule the caps follow). A shift fighter is dealt to the pen with the fewest fighters per spawn: the goblin pen held 9 fighters on 11
+/// spawns (about 12 kills/h each, "FARM no target ... barred 6") while the warriors had 3 on 9 and gave a fighter 4x the xp (2026-12-11).
+pub fn spawns(p: &Pen) -> usize { match p.name { "goblins" => 11, "warriors" => 9, _ => p.cap * 2 } }
 /// Sorted names deal round-robin over the pens, skipping a full one (at most `cap` each); when every pen is full the
 /// rest still deal round-robin (never leave a fighter unassigned). Stable across hot reloads.
 /// a fighter of this Attack/Strength may work `p` (the recruit pens have a ceiling)
@@ -2511,12 +2515,12 @@ mod tests {
         let all = assign(&refs, &PENS);
         for p in PENS { let n = all.values().filter(|q| q.name == p.name).count(); assert!(n <= p.cap, "{} has {n}", p.name); }
         // 20 fighters over the two small pens and goblins: the pens stop at their caps, goblins takes the rest
-        let many: Vec<String> = (0..17).map(|i| format!("T{i:02}")).collect();
+        let many: Vec<String> = (0..16).map(|i| format!("T{i:02}")).collect();
         let refs: Vec<&str> = many.iter().map(|s| s.as_str()).collect();
         let three = assign(&refs, &[&COWS, &CHICKENS, &GOBLINS]);
         assert_eq!(three.values().filter(|q| q.name == COWS.name).count(), COWS.cap);
         assert_eq!(three.values().filter(|q| q.name == CHICKENS.name).count(), CHICKENS.cap);
-        assert_eq!(three.values().filter(|q| q.name == GOBLINS.name).count(), 8);
+        assert_eq!(three.values().filter(|q| q.name == GOBLINS.name).count(), GOBLINS.cap);
     }
 
     /// below Prayer 43 our kill's bones come before the next fight (user, 2026-11-25: buried at once, not in the respawn gap)
@@ -2627,6 +2631,20 @@ mod tests {
         let strong = |_: &str| 25u8;
         let d = assign_shift(&["A"], &PENS, &base, &none, &strong);
         assert!(["goblins", "warriors"].contains(&d[0].1.name));
+    }
+
+    /// backlog 31: strong shift fighters deal by fighters per spawn (goblins 11 spawns, warriors 9), not per cap: the measured 9 on 11 vs 3 on 9
+    #[test]
+    fn shift_fighters_spread_by_spawns() {
+        let mut base: HashMap<String, &'static Pen> = HashMap::new();
+        for n in ["S1", "S2", "S3"] { base.insert(n.into(), &GOBLINS); }
+        base.insert("S4".into(), &WARRIORS);
+        let names: Vec<String> = (0..5).map(|i| format!("F{i}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let strong = |_: &str| 25u8;
+        let d = assign_shift(&refs, &PENS, &base, &|_| None, &strong);
+        let count = |p: &str| d.iter().filter(|(_, x)| x.name == p).count();
+        assert_eq!((count("goblins") + 3, count("warriors") + 1), (5, 4), "9 fighters: 5 on 11 goblin spawns, 4 on 9 warriors (cap-percent dealing gave 6 and 3)");
     }
 
     /// backlog 8: a guild Digger starts its shift at work underground (coal in the pack); on the surface only with no catch
