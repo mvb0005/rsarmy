@@ -93,12 +93,15 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 38. **Bury ordinary bones at Prayer 43+?** (farm.rs keeps_loot; the user's rule of 2026-11-25 banks them). Asked 2026-12-12:
    Rex, Lux and Ora Steel bank 12-15k each, Demon Slayer needs 25. Waiting for the user's answer; then item 33.
 
-39. **Chat asks time out together after every hot reload** (fleet chat ask, 120 s). 16-20 guild Fishers log `CHAT fallback
-   ... raw lobster: no answer in 120 s; the desk queue` in one second, 120 s after each reload (3 of 3 on 2026-12-12); the
-   gate flags it GROWING each time. Carry the pending asks over the reload or re-ask at resume. Exit: no burst after a reload.
 40. **`within_walk` passes shut doors at short range** (webwalk/render.rs `arrival_area`; farm.rs `walk_near`). A fighter one
    tile from a warrior across the palace wall counts as within 5 walking steps. Check whether `at()` and Goal::near share
    the fault. Exit: a test with the palace door; `walk_near` false across it.
+
+41. **A desk with no trade for hours raises no alarm** (bots/tools/triage.py, triage-gate.py). The pantry did nothing for
+   10 h on 2026-12-12 and the gate stayed quiet: it reports only new or growing clusters. Flag any desk in
+   desk-trades.jsonl whose last trade is over 1 h old while it has waiting partners. Exit: the gate names a stalled desk.
+42. **What fills a desk owner's pack with gems and runes** (pantry owner Ned Smith: gems 1617-1623, runes, arrows, feathers).
+   Probably random-event rewards. Check the other desk owners' packs for the same; bank or drop them as they arrive.
 
 ## Later
 
@@ -124,6 +127,11 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - The first sail attempt on the Karamja and Brimhaven boats (3b0c2ea1 widened the budget): rule out several bots on one officer and a leftover dialog.
 
 ## Done
+- **Pantry stalled 10 h; 39 chat asks after a reload** (2026-12-12; cf609fe8, 277353e8). The pantry owner's pack was full
+  (17 junk slots: gems, runes, arrows), so `load_for` refused every partner while chat still answered "trade me"; it banked
+  only when it held fish. Now clutter (under 6 free slots and a non-fish item) forces the notes bank visit. cf609fe8: the
+  owner had ignored every off-shift Fisher's `wts raw` (pantry.rs `unserved`), so those asks always ran the full 120 s; a
+  reload only lined the waits up. After both: 13 pantry_in and 4 pantry_out in 30 min, 0 `CHAT fallback` lines.
 - **37 coin desk timeouts** (2026-12-12; diagnostic 17c5bc81 `desk coin_in: GIVER ... at the timeout`). Cause: the 12 s runs
   from the pick and includes the giver's walk; givers are picked up to 31 tiles out (radius 25, fleet.rs:2190) and ask
   only within 4 tiles (first ask 9-12 s after the pick). Steady state already meets the exit: 22-25 hand-ins and 1-5
