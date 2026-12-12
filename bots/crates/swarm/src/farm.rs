@@ -638,7 +638,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == nid as i32);
         let pick = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z) && !barred(n.nid)
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
-            .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z), n.ntype));
+            .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z), n.ntype))
+            // a cross-pod hand-over waits for us (handover.rs starts between fights): no new fight, so there is a gap to start in
+            .filter(|_| !crate::handover::pending(name));
         match pick {
             Some((nid, at, ntype)) => {
                 { static PN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);

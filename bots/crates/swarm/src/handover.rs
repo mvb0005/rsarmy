@@ -380,7 +380,10 @@ pub fn tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh: &std::syn
             return false;
         }
         active = ACTIVE.lock();
-        if !safe || w.region() != Region::Surface || crate::army::in_trade(w) {
+        // a dungeon pen counts as ground we can walk out of (Eli Steel fought hill giants under Edgeville for 40 min with an
+        // entry pending, 2026-12-11); altars, the mine and the event rooms have their own regions and still wait
+        let ground = w.region() == Region::Surface || (w.region() == Region::Elsewhere && w.pos().is_some_and(|p| p.1 >= 6400 && p.2 == 0));
+        if !safe || !ground || crate::army::in_trade(w) {
             let mut n = NOT_SAFE.lock();
             if n.get(name).is_none_or(|t| t.elapsed() > WHY_EVERY) {
                 n.insert(name.to_string(), Instant::now()); drop(n); drop(active);
