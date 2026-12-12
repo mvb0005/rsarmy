@@ -76,6 +76,9 @@ pub struct Delivered { pub partner: String, pub items: Vec<(u16, u32)>, pub tick
 pub struct DeskState {
     /// partner -> (when it last sent the owner a trade request, the pick_id it believed was its turn); read by the stranger-window event
     pub asked: std::collections::HashMap<String, (Instant, u64)>,
+    /// diagnostics (BACKLOG 37): partner -> (s after the pick of its first ask this pick, pick_id); and the giver's tiles from the owner at the pick
+    pub first_ask: std::collections::HashMap<String, (f32, u64)>,
+    pub pick_dist: Option<i32>,
     pub queue: VecDeque<String>,
     pub current: Option<String>,
     /// a desk that several accounts can hold (the farm's hide runners): who holds it now. The caller resolves and
@@ -313,11 +316,12 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                     for (o, c) in load.iter_mut() { if *c > 0 { *c = (*c).min(w.inv.count(*o)); } }
                     if load.iter().any(|(o, c)| *c == 0 && w.inv.count(*o) == 0) { continue; }
                 }
+                let pick_dist = s.live.get(&n).and_then(|l| l.pos).map(|(x, z, _)| w.dist(x, z));
                 let q_pick = state(&mut s, spec).queue.len();
                 let before = counts(w, &load);
                 let before_inv = inv_totals(w);
                 let d = state(&mut s, spec);
-                d.current = Some(n); d.load = load; d.before = before; d.before_inv = before_inv; d.picked = Some(Instant::now()); d.progress = d.picked;
+                d.current = Some(n); d.load = load; d.before = before; d.before_inv = before_inv; d.picked = Some(Instant::now()); d.progress = d.picked; d.pick_dist = pick_dist;
                 d.was_open = false; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = None; d.f_confirm = None; d.q_pick = Some(q_pick);
                 // a request heard before this pick is not this turn's (answering it would be a second op)
                 d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)]; d.msg_pick = w.msg_seq;
@@ -403,6 +407,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         let d = state(&mut s, spec);
         append_trade(&trade_record(spec.name, owner, &partner, "timeout", 0, (d.f_pick, d.f_req, d.f_open, d.f_confirm), w.frames, d.q_pick, &format!("{partner} timed out ({} s)", spec.timeout.as_secs())));
         let (pick_id, pick_ago, asked) = (d.pick_id, d.picked.map(|t| t.elapsed().as_secs_f32()), d.asked.get(&partner).map(|(t, p)| (t.elapsed().as_millis(), *p)));
+        let (first_ask, pick_dist) = (d.first_ask.get(&partner).copied(), d.pick_dist);
         // the owner's side: the request it heard (who, ms ago, frame; None = none since the pick), its last answer, an open chat, the giver's pid
         let (heard, my_pid) = (d.req.as_ref().map(|(n, t, f)| (n.clone(), t.elapsed().as_millis(), *f)), s.live.get(&partner).and_then(|l| l.pid));
         let d = state(&mut s, spec);
@@ -415,7 +420,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             let g = s.live.get(&partner).map(|l| format!("state '{}' for {} s, pos {:?} ({} tiles from the owner), hp {:?}, main_if {:?}, online {}, msgs {:?}", l.state,
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|x| x.as_secs()).unwrap_or(0).saturating_sub(l.since), l.pos,
                 l.pos.map(|(x, z, _)| w.dist(x, z).to_string()).unwrap_or_else(|| "?".into()), l.hp, l.main_if, l.online, l.last_msgs.iter().rev().take(2).collect::<Vec<_>>())).unwrap_or_else(|| "no live".into());
-            s.event(format!("desk {}: GIVER {partner} at the timeout: picked {:?} s ago (pick {pick_id}), asked {:?} (ms ago, pick), owner window open {open}, owner heard {heard:?} (frame {}), answered {:?} ms ago, chat {:?}, gap {gap}, giver pid {my_pid:?}; {g}", spec.name, pick_ago, asked, w.frames, ctl.answered.map(|a| a.elapsed().as_millis()), w.chat));
+            s.event(format!("desk {}: GIVER {partner} at the timeout: picked {:?} s ago (pick {pick_id}), giver {pick_dist:?} tiles out at the pick, first ask {first_ask:?} (s after the pick, pick), last ask {:?} (ms ago, pick), owner window open {open}, owner heard {heard:?} (frame {}), answered {:?} ms ago, chat {:?}, gap {gap}, giver pid {my_pid:?}; {g}", spec.name, pick_ago, asked, w.frames, ctl.answered.map(|a| a.elapsed().as_millis()), w.chat));
         }
         drop(s);
         if open { out.close_modal(); }
@@ -547,7 +552,9 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
             let due = match ctl.requested { None => true, Some(t) => t.elapsed() > if busy { Duration::from_millis(1200) } else { Duration::from_secs(4) } };
             if due && !gap && w.chat.is_none() {
                 out.op_player_trade(pid); ctl.requested = Some(Instant::now()); ctl.req_seq = w.msg_seq;
-                let mut s = sh.lock(); state(&mut s, spec).asked.insert(name.to_string(), (Instant::now(), pick));
+                let mut s = sh.lock(); let d = state(&mut s, spec); d.asked.insert(name.to_string(), (Instant::now(), pick));
+                let el = d.picked.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0);
+                let e = d.first_ask.entry(name.to_string()).or_insert((el, pick)); if e.1 != pick { *e = (el, pick); }
             }
         }
     }
