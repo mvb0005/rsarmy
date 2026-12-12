@@ -90,14 +90,18 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    (9 spawns, 1080), cows 90 (10, 666), chickens 50 (9, 1080); the engine speeds them about 4% at this player count.
    Retry only when more than 10 shift fighters are on; measure with the `FARM kill in <pen>` lines. Exit: no pen holds
    more fighters than its respawns can feed at 100 kills/h each, and pen-hour kills do not fall.
-36. **Warriors pen: "I can't reach that!"** (farm.rs ~549-572). Half of the warriors' target lines end in it; one warrior at
-   3292,3169 is re-picked by every fighter; 20 s of fighting per 80 s. Log each refusal (nid, both tiles, the bar stage)
-   before any fix. Exit: the cause named; warriors over 300 kills/h with 5 fighters.
 37. **A Thief beside the Treasurer does not answer for 12 s** (fleet.rs Thief hand-in, desk.rs partner_tick). coin_in ran at
    about one timeout per hand-in on 2026-12-12; far Thieves explain some (28-35 tiles), not Lia Dyer next to the desk.
    Log the giver's side at a timeout (exec label, stun, distance, window). Exit: the cause named; timeouts under 1 in 5.
 38. **Bury ordinary bones at Prayer 43+?** (farm.rs keeps_loot; the user's rule of 2026-11-25 banks them). Asked 2026-12-12:
    Rex, Lux and Ora Steel bank 12-15k each, Demon Slayer needs 25. Waiting for the user's answer; then item 33.
+
+39. **Chat asks time out together after every hot reload** (fleet chat ask, 120 s). 16-20 guild Fishers log `CHAT fallback
+   ... raw lobster: no answer in 120 s; the desk queue` in one second, 120 s after each reload (3 of 3 on 2026-12-12); the
+   gate flags it GROWING each time. Carry the pending asks over the reload or re-ask at resume. Exit: no burst after a reload.
+40. **`within_walk` passes shut doors at short range** (webwalk/render.rs `arrival_area`; farm.rs `walk_near`). A fighter one
+   tile from a warrior across the palace wall counts as within 5 walking steps. Check whether `at()` and Goal::near share
+   the fault. Exit: a test with the palace door; `walk_near` false across it.
 
 ## Later
 
@@ -123,6 +127,11 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - The first sail attempt on the Karamja and Brimhaven boats (3b0c2ea1 widened the budget): rule out several bots on one officer and a leftover dialog.
 
 ## Done
+- **36 Warriors pen "I can't reach that!"** (2026-12-12; farm.rs door trip, 4c00a14c + 772dfe5a). The palace's inner room has
+  shut double doors (1506/1508); a refused fighter stood 1-3 tiles from a warrior across the wall and barred it 10 min. Now
+  a refusal Travels onto the npc's tile once per 20 s (webwalk opens the door) and lifts the bars. Measured 40 min:
+  warriors 421 kills/h (205 before), goblins 590 (about 430; its hut door 1530 too). e16554cb (pick a walkable npc first)
+  measured flat: `within_walk` passes those doors at short range, so `walk_near` does not separate the two sides.
 
 - 2026-12-12 **Ada and Bo Steel's 4 s trips** (BACKLOG 34; efc3fcca). Not a retreat loop: the tick chased an ice warrior north,
   the planner pulled the fighter back whenever it stood over 4 tiles from the camp. The camp Travel now follows only a
