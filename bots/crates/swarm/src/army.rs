@@ -1327,7 +1327,12 @@ pub fn bank_ferry_tick(name: &str, w: &World, out: &mut Out, exec: &mut Exec, sh
             s.event(format!("{name}: off the bank at {:?} holding the miners' desk (partner {partner:?}); releasing it", w.pos()));
         }
     }
-    if exec.busy() { return; }
+    if exec.busy() {
+        // a plan took us over inside the altar (a random event's flee or maze walk, a plant pick): our queue spot is
+        // dead, and the crafter would wait 12 s on us (6 desk timeouts in 6 h, ~108 ticks, 2026-12-12)
+        if w.region() == site().region && !in_trade(w) && !tr.seen.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { release_crafter_spot(&mut sh.lock(), name); }
+        return;
+    }
     if to_mule { runner_trade(name, w, out, sh, tc, Desk::Mule); return; }
     match w.region() {
         r if r == site().region => {
@@ -1596,6 +1601,17 @@ impl TradeCtl {
     fn due(&self, ms: u64) -> bool { self.last.map(|t| t.elapsed() >= Duration::from_millis(ms)).unwrap_or(true) }
 }
 
+/// Give up `name`'s place at the crafter desk (queued or current) with no window open: its bot is busy elsewhere.
+pub fn release_crafter_spot(s: &mut Shared, name: &str) -> bool {
+    let q = s.desk(Desk::Crafter);
+    let was_cur = q.current.as_deref() == Some(name);
+    let was_q = q.queue.iter().any(|n| n == name);
+    if was_cur { q.current = None; }
+    q.queue.retain(|n| n != name);
+    if was_cur || was_q { s.event(format!("Crafter desk: {name} is busy in an event; dropping its spot{}", if was_cur { " (was current)" } else { "" })); }
+    was_cur || was_q
+}
+
 pub fn runner_trade(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCtl, desk: Desk) {
     let mut s = sh.lock();
     let q = s.desk(desk);
@@ -1849,6 +1865,12 @@ fn desk_tick(w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, tc: &mut TradeCt
         s.desk(desk).was_open = open;
     }
     if in_trade(w) { s.desk(desk).since = Some(Instant::now()); tc.seen = s.desk(desk).since; let q = s.desk(desk); if q.t_open.is_none() { q.t_open = q.picked.map(|t| t.elapsed().as_secs_f32()); } } // progress: the timeout only covers "partner never showed"
+    // the partner left (maze, logout, out of the altar) with no window open: waiting out the 12 s only idles the crafter
+    if desk == Desk::Crafter && !in_trade(w) && s.live.get(&partner).is_none_or(|l| !l.online || !here(l)) && s.desk(desk).since.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)) {
+        s.event(format!("{desk:?} desk: {partner} left the altar before the trade; next in line"));
+        s.desk(desk).current = None;
+        return;
+    }
     if s.desk(desk).since.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) {
         s.event(format!("{desk:?} desk: trade with {partner} timed out; requeueing (main_if {:?} chat {:?} mine {:?} other {:?})", w.main_if, w.chat,
             w.trade_mine.slots.iter().flatten().collect::<Vec<_>>(), w.trade_other.slots.iter().flatten().collect::<Vec<_>>()));
@@ -2679,6 +2701,21 @@ mod trade_tick_tests {
         w.trade_other = rs_proto::inv::Inv { slots: vec![Some((BODY_RUNE, 100_000))] };
         let mut o = out(); runner_trade("Gia", &w, &mut o, &sh, &mut tc, Desk::Crafter);
         assert_eq!(o.buf, buttons(&[COM_TRADEMAIN_ACCEPT]), "the crafter's runes reset our accept: accept again now");
+    }
+
+    #[test]
+    fn busy_giver_gives_up_its_spot() {
+        let sh = shared();
+        let mut s = sh.lock();
+        let q = s.desk(Desk::Crafter);
+        q.current = Some("Gia".into());
+        q.queue.push_back("Gia".into()); q.queue.push_back("Bo".into());
+        assert!(release_crafter_spot(&mut s, "Gia"));
+        let q = s.desk(Desk::Crafter);
+        assert!(q.current.is_none());
+        assert_eq!(q.queue.iter().collect::<Vec<_>>(), vec!["Bo"]);
+        assert!(!release_crafter_spot(&mut s, "Gia"), "nothing left to release");
+        assert_eq!(s.desk(Desk::Crafter).queue.len(), 1, "others keep their place");
     }
 
     #[test]
