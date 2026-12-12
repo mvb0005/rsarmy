@@ -1582,8 +1582,8 @@ fn stall_note(name: &str, m: &Member, w: &World, exec: &Exec, on_stage: bool, at
         if e.1.elapsed() < Duration::from_secs(600) || e.2.is_some_and(|t: Instant| t.elapsed() < Duration::from_secs(600)) { return; }
         e.2 = Some(Instant::now());
     }
-    sh.lock().event(format!("{name}: STALL {:?} site {:?} at {:?} region {:?}: on_stage {on_stage} exec '{label}' busy {} at_desk {at_desk} main_if {:?} chat {:?} in_trade {} backlog 29",
-        m.job, m.site, p, w.region(), exec.busy(), w.main_if, w.chat, in_trade(w)));
+    sh.lock().event(format!("{name}: STALL {:?} site {:?} at {:?} region {:?}: on_stage {on_stage} exec '{label}' busy {} ({}) at_desk {at_desk} main_if {:?} chat {:?} in_trade {} backlog 29",
+        m.job, m.site, p, w.region(), exec.busy(), exec.stall_debug(), w.main_if, w.chat, in_trade(w)));
 }
 static STALL_AT: std::sync::LazyLock<Mutex<HashMap<String, ((i32, i32, u8), Instant, Option<Instant>)>>> = std::sync::LazyLock::new(Default::default);
 static IDLE_LOGGED: std::sync::LazyLock<Mutex<HashMap<String, Instant>>> = std::sync::LazyLock::new(Default::default);

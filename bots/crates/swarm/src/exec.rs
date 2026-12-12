@@ -420,6 +420,11 @@ impl Exec {
         if self.current.is_some() { let n = Instant::now(); self.st.started = Some(n); if self.st.leg_started.is_some() { self.st.leg_started = Some(n); } }
     }
     pub fn busy(&self) -> bool { self.current.is_some() || !self.queue.is_empty() || self.held.is_some() }
+    /// why `busy()` holds with nothing current (fleet::stall_note): the parked status and the queue's head
+    pub fn stall_debug(&self) -> String {
+        format!("held {} queue {} next {:?}", match &self.held { Some(Status::Failed(w)) => format!("Failed({w})"), Some(Status::Done) => "Done".into(), Some(_) => "other".into(), None => "none".into() },
+            self.queue.len(), self.queue.front().map(|a| a.label()))
+    }
     /// the npc the running action works: an OpNpcId's nid, or the one an OpNpc last clicked (events: never fled from)
     pub fn npc_target(&self) -> Option<u16> {
         match &self.current { Some(Action::OpNpcId { nid, .. }) => Some(*nid), Some(Action::OpNpc { .. }) => self.st.clicked.map(|(n, _, _)| n), _ => None }
