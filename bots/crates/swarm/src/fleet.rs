@@ -1551,6 +1551,22 @@ fn hold_safe(name: &str, m: &Member, w: &World, exec: &mut Exec, sh: &Arc<Mutex<
         }
     }
 }
+/// BACKLOG 25: why a gatherer has no action queued ("thinking" was 41% of Fisher and 30% of Digger bot-hours, 2026-12-12 and the
+/// silent ones logged nothing). One IDLE line per bot per 10 min: which gate (the plan, the backoff, a desk) and what the plan
+/// branches read (shift, kit leftovers, pack, coins, backoff left).
+fn idle_note(name: &str, m: &Member, w: &World, why: &str, backoff: Instant, trade_recent: bool, at_desk: bool, sh: &Arc<Mutex<Shared>>) {
+    if !matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) { return; }
+    {
+        let mut l = IDLE_LOGGED.lock();
+        if l.get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(600)) { return; }
+        l.insert(name.to_string(), Instant::now());
+    }
+    let left = backoff.saturating_duration_since(Instant::now()).as_secs();
+    sh.lock().event(format!("{name}: IDLE {why}: {:?} site {:?} at {:?} region {:?} free {} coins {} shift {} pilot {} leftovers {} backoff {left}s trade_recent {trade_recent} at_desk {at_desk} gated {}",
+        m.job, m.site, w.pos(), w.region(), w.free_slots(), w.inv.count(COINS), crate::farm::on_shift(name), crate::farm::is_pilot(name), crate::farm::shift_leftovers(w),
+        crate::army::mountain_fragile(w)));
+}
+static IDLE_LOGGED: std::sync::LazyLock<Mutex<HashMap<String, Instant>>> = std::sync::LazyLock::new(Default::default);
 /// hold_safe's "no way out" line, rate-limited per bot (taken and dropped before Shared: the lock order)
 static ESCAPE_LOGGED: std::sync::LazyLock<Mutex<HashMap<String, Instant>>> = std::sync::LazyLock::new(Default::default);
 
@@ -3585,8 +3601,9 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let routes = exec.routes.clone();
         let p = match crate::army::mountain_gated(name, w, &routes) { Some(v) => v, None => { let p = plan(&m, w, &routes, &mut ss.rot, sh); gate_mountain(w, &routes, p) } };
         if !p.is_empty() { exec.set(p); }
-        else { hold_safe(name, &m, w, exec, sh); }
-    } else if !on_stage && !exec.busy() && !trade_recent && !at_desk { hold_safe(name, &m, w, exec, sh); }
+        else { idle_note(name, &m, w, "plan empty", ss.backoff, trade_recent, at_desk, sh); hold_safe(name, &m, w, exec, sh); }
+    } else if !on_stage && !exec.busy() && !trade_recent && !at_desk { idle_note(name, &m, w, "backoff", ss.backoff, trade_recent, at_desk, sh); hold_safe(name, &m, w, exec, sh); }
+    else if !on_stage && !exec.busy() { idle_note(name, &m, w, "desk or trade holds the plan", ss.backoff, trade_recent, at_desk, sh); }
     // a Fisher or Digger on a combat shift in its pen: fight (farm::shift_tick runs duel::tick, which runs farm::tick)
     if crate::farm::shift_job(m.job) && !on_stage && !exec.busy() && !trade_recent && !at_desk && !in_trade(w) { crate::farm::shift_tick(name, w, out, sh); }
     // a shift fighter at a food desk (questsupply::trip from farm::fight_plan): ask for the food and take the trade

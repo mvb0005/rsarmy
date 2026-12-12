@@ -1335,7 +1335,7 @@ fn shift_keeps(o: u16) -> bool {
         || RAW_ALL.contains(&o) || crate::fleet::PICKAXES.contains(&o)
 }
 /// after a shift: kit worn or carried, or more food than a gatherer keeps (crate::fleet::GATHER_FOOD), or loot
-fn shift_leftovers(w: &World) -> bool {
+pub fn shift_leftovers(w: &World) -> bool {
     !worn_kit(w).is_empty() || food_held(w) > crate::fleet::GATHER_FOOD
         || w.inv.slots.iter().flatten().any(|(o, _)| is_kit(*o) || *o == FEATHER || *o == COW_HIDE || *o == BONES)
 }
