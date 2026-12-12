@@ -506,6 +506,12 @@ const HAND_BACK_GAP: Duration = Duration::from_secs(300);
 static HANDED_BACK: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 
 /// One think for a fighter in farm mode. Returns false when not in its pen (the planner walks it there).
+/// can the bot walk to this tile within a few steps more than the straight line, doors shut (no map data: yes)?
+fn walk_near(w: &World, to: (i32, i32)) -> bool {
+    let Some(p) = w.pos() else { return true };
+    let r = (w.dist(to.0, to.1) + 4).min(24);
+    crate::webwalk::render::Goal::near(p.2, to.0, to.1, r).reached_pos((p.2, p.0, p.1))
+}
 pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, hp_max: u8) -> bool {
     let Some(pen) = pen_for(name, w) else { return false };
     let throttle = |t: &Option<Instant>, ms: u128| t.is_none_or(|t| t.elapsed().as_millis() >= ms);
@@ -664,7 +670,9 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == nid as i32);
         let pick = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z) && !barred(n.nid)
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
-            .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z), n.ntype))
+            // one it can walk to first (doors shut: the map's walls), then the nearest: a warrior 1 tile away behind a
+            // palace wall answers "I can't reach that!" and takes a 10 min bar (BACKLOG 36, 2026-12-12)
+            .min_by_key(|n| (!walk_near(w, (n.x, n.z)), w.dist(n.x, n.z))).map(|n| (n.nid, (n.x, n.z), n.ntype))
             // a cross-pod hand-over waits for us (handover.rs starts between fights): no new fight, so there is a gap to start in
             .filter(|_| !crate::handover::pending(name));
         match pick {
