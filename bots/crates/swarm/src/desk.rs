@@ -152,6 +152,8 @@ fn state<'a>(s: &'a mut Shared, spec: &DeskSpec) -> &'a mut DeskState { s.desks.
 pub const COM_TRADE_OTHERPLAYER: u16 = 3417;
 pub fn window_partner(w: &World) -> Option<String> { w.texts.get(&COM_TRADE_OTHERPLAYER).and_then(|t| t.split_once(": ").map(|(_, n)| n.trim().to_string())) }
 
+/// a giver within this many tiles of the owner answers inside the timeout; farther ones walk over first
+const WALK_NEAR: i32 = 8;
 fn near(l: &Live, spec: &DeskSpec) -> bool {
     l.online && l.pos.is_some_and(|(x, z, lv)| lv == spec.level && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius)
 }
@@ -295,6 +297,16 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     let gap = ctl.seen.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
     if active.is_none() && !in_trade(w) && !gap {
         'pick: for spec in specs {
+            // a giver walks to the owner once picked, and the 12 s timeout runs from the pick: a thief picked 25-35 tiles out at its
+            // marks timed out on the walk (coin_in, 4 of 4 incidents at z 3236-3243 vs the owner at 3208, 2026-12-12). Serve the ones
+            // beside the owner first (stable: queue order within each group); the far ones are picked when none is near.
+            if spec.flow == Flow::ToOwner && spec.radius > WALK_NEAR {
+                let d = state(&mut s, spec);
+                let q: Vec<String> = d.queue.iter().cloned().collect();
+                let is_near = |n: &String, s: &Shared| s.live.get(n).and_then(|l| l.pos).is_some_and(|(x, z, _)| w.dist(x, z) <= WALK_NEAR);
+                let (nearq, farq): (Vec<String>, Vec<String>) = q.into_iter().partition(|n| is_near(n, &s));
+                state(&mut s, spec).queue = nearq.into_iter().chain(farq).collect();
+            }
             loop {
                 let Some(n) = state(&mut s, spec).queue.pop_front() else { break };
                 if state(&mut s, spec).benched.get(&n).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { continue; }
@@ -592,6 +604,22 @@ mod tests {
     /// the owner after the server's "Accepted trade." (the only proof a trade completed)
     fn accepted(n: u32) -> World { let mut w = owner_world(n); w.msg_seq = 1; w.recent.push_back((1, "Accepted trade.".into())); w }
     fn give300(_: &Shared, _: &DeskSpec, _: &str) -> Option<Load> { Some(vec![(441, 300)]) }
+
+    /// a giver beside the owner is picked before one far out at its marks, whatever the queue order (coin_in timeouts on the walk, 2026-12-12)
+    #[test]
+    fn to_owner_picks_the_near_giver_first() {
+        let mut sp = spec(Flow::ToOwner); sp.radius = 40;
+        let sh = shared((3200, 3235)); // P: 35 tiles out, first in line
+        { let mut s = sh.lock();
+          s.live.insert("N".into(), Live { online: true, pos: Some((3203, 3201, 0)), pid: Some(9), inv: vec![(995, 50)], ..Default::default() });
+          s.live.get_mut("P").unwrap().inv = vec![(995, 50)];
+          let d = s.desks.entry("test").or_default(); d.queue.push_back("P".into()); d.queue.push_back("N".into()); }
+        let (mut out, mut ctl) = (Out::new(rs_proto::isaac::Isaac::new(&[0, 0, 0, 0])), DeskCtl::default());
+        let any = |_: &Shared, _: &DeskSpec, _: &str| Some(vec![(995u16, 0u32)]);
+        owner_tick("Q", &[&sp], &owner_world(0), &mut out, &sh, &mut ctl, &any);
+        assert_eq!(current(&sh, &sp).as_deref(), Some("N"));
+        assert!(sh.lock().desks["test"].queue.iter().any(|n| n == "P"), "the far one keeps its place in line");
+    }
 
     /// the owner picks a queued partner standing at the desk, and the trade is done only when the load left it
     #[test]
