@@ -84,10 +84,12 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    time; the pack fills with bones (banked for Demon Slayer and the Architect: user rule 2026-11-25) in a few kills. The
    giants hand-over: 37 tiles but 112-130 s a leg through door 1557, ~16%. Options: a loot runner at the hobgoblins, the
    giants runner inside the camp, bones noted or carried by a runner. Exit: Steels moving under 35%.
-35. **Deal shift fighters by respawn rate** (farm.rs `spawns`, `assign_shift`; follows 73b2fe83). The goblin pen is
-   respawn-bound: 11 spawns x 84 s = about 470 kills/h and it makes 428-445; 150 a fighter needs about 3 fighters, not 7.
-   A warrior spawn (30 s) yields about 2.8x a goblin spawn. Check the respawn numbers against what the server loads.
-   Exit: no pen holds more fighters than its respawns can feed at 100 kills/h each.
+35. **Deal shift fighters by respawn yield: retry under load** (farm.rs `assign_shift`). Tried 2026-12-12 (8cbdf8a7,
+   reverted 9fbb6413): with about 6 shift fighters on, the caps never bound; goblins 412 kills/h (430 before), warriors
+   207 (227), likely noise. Respawn ticks from the live content: goblins 140 (11 spawns, 471 kills/h), warriors 50
+   (9 spawns, 1080), cows 90 (10, 666), chickens 50 (9, 1080); the engine speeds them about 4% at this player count.
+   Retry only when more than 10 shift fighters are on; measure with the `FARM kill in <pen>` lines. Exit: no pen holds
+   more fighters than its respawns can feed at 100 kills/h each, and pen-hour kills do not fall.
 36. **Warriors pen: "I can't reach that!"** (farm.rs ~549-572). Half of the warriors' target lines end in it; one warrior at
    3292,3169 is re-picked by every fighter; 20 s of fighting per 80 s. Log each refusal (nid, both tiles, the bar stage)
    before any fix. Exit: the cause named; warriors over 300 kills/h with 5 fighters.

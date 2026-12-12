@@ -579,6 +579,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                     st.by_fighter.entry(name.to_string()).or_default().push(Instant::now());
                     if pen.name == DARK_WIZARDS.name { eprintln!("[rcarmy] {name}: WIZARD kill {} (npc {}, at {:?}; pen kills so far {})", c.g_kill_n, TARGET_TYPE.lock().get(name).copied().unwrap_or(0), c.g_target_at, st.kills.get(pen.name).copied().unwrap_or(0)); }
                     if let Some(at) = c.g_target_at { c.g_kills.push((at, Instant::now())); note_kill(name, at); } // its bones land here
+                    eprintln!("[rcarmy] {name}: FARM kill in {} (#{})", pen.name, c.g_kill_n); // one line per kill: pen-hour kills from the log
                 }
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
             } else {
