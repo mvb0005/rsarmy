@@ -57,9 +57,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 22. **Trade windows after the 15 s pick timeout** (fleet.rs cook_tick; 472f524c adopts them). Find what opens a Fisher's
    window after its pair was cleared; pick only a Fisher already in the room. Exit: no "adopted the open window" lines in 2 h.
 
-23. **Runelord's long cycles that are not plants** (army.rs desk; rc-army skill). In 4 h on 2026-12-11: cycles of 47, 80 and
-   132 ticks against a 7-tick norm; the 47 was a BLIND-craft failure plus "5 failed trades in a row; resetting the desk".
-   Exit: each cause named, none over 30 ticks in 4 h.
 25. **Bots earning nothing and not moving** (score, 2026-12-12, 5 min): 24 Diggers, 15 Fishers, 5 Smiths, 4 Cooks. Sort each
    into waiting on purpose or stuck; fix the stuck ones. Exit: under 10 across the fleet.
 26. **The scoreboard as a tool** (bots/tools/score.py). xp gained per bot over a window by running job, goods moved for the
@@ -87,11 +84,18 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    time; the pack fills with bones (banked for Demon Slayer and the Architect: user rule 2026-11-25) in a few kills. The
    giants hand-over: 37 tiles but 112-130 s a leg through door 1557, ~16%. Options: a loot runner at the hobgoblins, the
    giants runner inside the camp, bones noted or carried by a runner. Exit: Steels moving under 35%.
-34. **Ada and Bo Steel loop between retreat and pen entry** (farm.rs `retreat`, `fighter_plan`; Slayer ice warriors pen at
-   2954,3900). About 500 four-second trips in 3 h; 2.4k and 4.6k xp/h against 8-12k for the others. Exit: no trip under
-   10 s repeated more than 5 times an hour; both over 8k xp/h.
-35. **Goblin pen after the spread** (73b2fe83; BACKLOG 31 not met). Re-measure after a full shift cycle; the bars ("someone
-   else's fight", 10 s) and goblins inside the fenced hut still leave fighters without a target. Exit as 31.
+35. **Deal shift fighters by respawn rate** (farm.rs `spawns`, `assign_shift`; follows 73b2fe83). The goblin pen is
+   respawn-bound: 11 spawns x 84 s = about 470 kills/h and it makes 428-445; 150 a fighter needs about 3 fighters, not 7.
+   A warrior spawn (30 s) yields about 2.8x a goblin spawn. Check the respawn numbers against what the server loads.
+   Exit: no pen holds more fighters than its respawns can feed at 100 kills/h each.
+36. **Warriors pen: "I can't reach that!"** (farm.rs ~549-572). Half of the warriors' target lines end in it; one warrior at
+   3292,3169 is re-picked by every fighter; 20 s of fighting per 80 s. Log each refusal (nid, both tiles, the bar stage)
+   before any fix. Exit: the cause named; warriors over 300 kills/h with 5 fighters.
+37. **A Thief beside the Treasurer does not answer for 12 s** (fleet.rs Thief hand-in, desk.rs partner_tick). coin_in ran at
+   about one timeout per hand-in on 2026-12-12; far Thieves explain some (28-35 tiles), not Lia Dyer next to the desk.
+   Log the giver's side at a timeout (exec label, stun, distance, window). Exit: the cause named; timeouts under 1 in 5.
+38. **Bury ordinary bones at Prayer 43+?** (farm.rs keeps_loot; the user's rule of 2026-11-25 banks them). Asked 2026-12-12:
+   Rex, Lux and Ora Steel bank 12-15k each, Demon Slayer needs 25. Waiting for the user's answer; then item 33.
 
 ## Later
 
@@ -118,6 +122,15 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Done
 
+- 2026-12-12 **Ada and Bo Steel's 4 s trips** (BACKLOG 34; efc3fcca). Not a retreat loop: the tick chased an ice warrior north,
+  the planner pulled the fighter back whenever it stood over 4 tiles from the camp. The camp Travel now follows only a
+  real no-target hand-back (at most one per 5 min). 0 short trips in 15 min (was ~50). Their xp/h is still to read.
+- 2026-12-12 **Runelord's long cycles** (BACKLOG 23, partly; 41bd40f8). 6 h, 4,976 trades, 13 cycles of 20+ ticks, ~67 ticks/h:
+  maze ~20, a partner in an event while the desk waited 12 s ~18 (fixed: the giver drops its spot, the desk drops a
+  partner that left), no cause logged ~11, event + declined trade + reset ~9, own plant ~8. Rate 167.7k after.
+- 2026-12-12 **Two reverts.** 0fbc3d59 (unreachable bar keyed to the npc's tile: warriors 227 -> ~143 kills/h; reverted
+  f8cf4f58) and e440ce50 (ToOwner desk picks the near giver first: coin_in 4 hand-ins against 64 timeouts, one near Thief
+  re-picked 27 times; reverted aebec02c). Both came from small samples: log the cause first.
 - 2026-12-12 **Combat xp in the snapshot rows** (BACKLOG 32; d600710c): `xp_total`, `xp_combat` on every row; score.py rates
   Steels and shifts. swarm-rc still needs the deploy.
 - 2026-12-12 **Death Plateau banked its own pickaxe** (2895baf1): `death::KEEP` lacked 1265; Mae Steel looped at Edgeville for
