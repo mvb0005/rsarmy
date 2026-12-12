@@ -97,9 +97,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    tile from a warrior across the palace wall counts as within 5 walking steps. Check whether `at()` and Goal::near share
    the fault. Exit: a test with the palace door; `walk_near` false across it.
 
-41. **A desk with no trade for hours raises no alarm** (bots/tools/triage.py, triage-gate.py). The pantry did nothing for
-   10 h on 2026-12-12 and the gate stayed quiet: it reports only new or growing clusters. Flag any desk in
-   desk-trades.jsonl whose last trade is over 1 h old while it has waiting partners. Exit: the gate names a stalled desk.
 42. **What fills a desk owner's pack with gems and runes** (pantry owner Ned Smith: gems 1617-1623, runes, arrows, feathers).
    Probably random-event rewards. Check the other desk owners' packs for the same; bank or drop them as they arrive.
 
@@ -127,6 +124,10 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - The first sail attempt on the Karamja and Brimhaven boats (3b0c2ea1 widened the budget): rule out several bots on one officer and a leftover dialog.
 
 ## Done
+- **41 stalled-desk alarm** (2026-12-12; triage-gate.py `stalled_desks`). The gate prints `NEW stalled desk <pod> <desk>` once
+  when a desk with 20+ trades in the last day has none for 90 min. It cannot tell a demand lull from a stall (first run
+  flagged bread_out and food_out, both waiting for Steels to ask). The fish_guild chat-fallback KNOWN entry is removed:
+  it had hidden the pantry's unanswered asks since 2026-12-09.
 - **Pantry stalled 10 h; 39 chat asks after a reload** (2026-12-12; cf609fe8, 277353e8). The pantry owner's pack was full
   (17 junk slots: gems, runes, arrows), so `load_for` refused every partner while chat still answered "trade me"; it banked
   only when it held fish. Now clutter (under 6 free slots and a non-fish item) forces the notes bank visit. cf609fe8: the
