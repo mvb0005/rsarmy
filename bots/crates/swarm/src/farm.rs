@@ -504,6 +504,14 @@ const HAND_BACK_GAP: Duration = Duration::from_secs(300);
 /// for that (until 2026-12-11 it did so whenever the fighter stood 5+ tiles from the camp, so the planner pulled Ada/Bo Steel back
 /// from every ice warrior they chased north of the camp, ~500 four-second trips in 3 h, BACKLOG 34)
 static HANDED_BACK: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// fighter -> the refused npc's tile it Travels to (a shut door between them) and when the tick handed back for it
+static DOOR_TRIP: LazyLock<Mutex<HashMap<String, ((i32, i32), Instant)>>> = LazyLock::new(Default::default);
+const DOOR_TRIP_GAP: Duration = Duration::from_secs(20);
+/// the door trip the tick just handed back for (within 5 s), if any
+fn door_trip(name: &str) -> Option<Vec<Action>> {
+    let (to, at) = *DOOR_TRIP.lock().get(name)?;
+    (at.elapsed() < Duration::from_secs(5)).then(|| vec![Action::Travel(crate::webwalk::render::Goal::near(0, to.0, to.1, 1))])
+}
 
 /// One think for a fighter in farm mode. Returns false when not in its pen (the planner walks it there).
 /// can the bot walk to this tile within a few steps more than the straight line, doors shut (no map data: yes)?
@@ -589,6 +597,18 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                         eprintln!("[rcarmy] {name}: FARM refused \"I can't reach that\" in {}: npc #{t} at {now_at:?} (picked at {:?}), me {me:?}, dist {:?}, last_op {:?} s ago, still {:?} s, bar stage: #{t} barred {prior}x, {bars} unreachable bars held",
                             pen.name, c.g_target_at, now_at.map(|(x, z)| w.dist(x, z)), c.last_op.map(|o| o.elapsed().as_secs()), c.g_still.map(|(_, s)| s.elapsed().as_secs()));
                     }
+                }
+                // a refused npc a few tiles off stands behind a shut door (the Al Kharid palace's inner room: 1-3 tiles away through door
+                // 1506/1508, BACKLOG 36): hand back once per DOOR_TRIP_GAP, the plan Travels to its tile (webwalk opens the door, it stays
+                // open 500 ticks for everyone) and the unreachable bars are lifted. A second refusal inside the gap bars it as before.
+                let door_to = w.npcs.list.iter().find(|n| n.nid == t).map(|n| (n.x, n.z))
+                    .filter(|&(x, z)| npc_unreachable && !pen.name.starts_with("slayer") && pen.contains(x, z) && w.dist(x, z) <= 8 && w.pos().is_some_and(|p| p.2 == 0));
+                if let Some(to) = door_to.filter(|_| DOOR_TRIP.lock().get(name).is_none_or(|(_, i)| i.elapsed() > DOOR_TRIP_GAP)) {
+                    DOOR_TRIP.lock().insert(name.to_string(), (to, Instant::now()));
+                    eprintln!("[rcarmy] {name}: FARM door trip in {}: npc #{t} at {to:?} refused, me {:?}; Travel to it", pen.name, w.pos());
+                    c.g_bad_tiles.retain(|(b, _)| b.0 != -2); c.g_walk = None; c.g_op_seq = w.msg_seq;
+                    claims.remove(&t); c.g_target = None; c.g_target_at = None;
+                    return false;
                 }
                 c.g_bad_tiles.push(((if busy { -1 } else { -2 }, t as i32), Instant::now()));
                 c.g_op_seq = w.msg_seq;
@@ -909,6 +929,7 @@ pub fn fighter_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
         if let Some(bank) = gear_fetch_plan(name, w, rt) { return bank; }
     }
     if let Some(v) = altar_plan(name, w, pen) { return v; }
+    if pen.here(w) { if let Some(v) = door_trip(name) { return v; } }
     // (a Slayer pen's camp behind a door: the tick handed back with no target, see tick; Travel opens the door)
     if pen.here(w) && pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 && w.pos().is_some_and(|p| p.2 == 0)
         && HANDED_BACK.lock().get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
@@ -1598,6 +1619,7 @@ fn fight_plan(name: &str, w: &World, rt: &Routes, pantry: Option<&'static crate:
     // food, 2026-11-26. Food or notes in the pack, or no walk)
     if food == 0 && !notes && !pen.here(w) { POSTPONE_WHY.lock().insert(name.to_string(), (bank_any, desk_at.is_some(), pantry.is_some())); postpone(); return vec![]; }
     if pen.here(w) {
+        if let Some(v) = door_trip(name) { return v; }
         // (the tick handed back: no target and the camp out of sight behind a door, tick's slayer note)
         if pen.name.starts_with("slayer") && w.dist(pen.camp.0, pen.camp.1) > 4 && HANDED_BACK.lock().get(name).is_some_and(|t| t.elapsed() < Duration::from_secs(5)) { return vec![Action::Travel(crate::webwalk::render::Goal::near(0, pen.camp.0, pen.camp.1, 2))]; }
         return vec![];
