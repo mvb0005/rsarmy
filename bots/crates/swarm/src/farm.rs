@@ -415,6 +415,18 @@ pub fn cook_tick(name: &str, w: &World, out: &mut Out, sh: &Arc<Mutex<Shared>>, 
 static FETCHED: LazyLock<Mutex<HashMap<String, (Instant, u32)>>> = LazyLock::new(Default::default);
 /// how long a bar lasts: (-1, nid) someone else's fight 10 s; (-2, nid) unreachable (a fence does not move) 10 min; a loot tile 2 min
 fn bar_secs(k: i32) -> u64 { match k { -1 => 10, -2 => 600, _ => 120 } }
+/// (fighter, npc) → the tile the npc stood on when it was barred as unreachable. The 10 min bar is on the npc, which survives its respawn
+/// and wanders (goblins wanderrange 15): it holds only while the npc is within 1 tile of that tile (a warrior blocked at the palace wall
+/// stays barred; one that walked out, or respawned elsewhere, is picked again: 6 of 6.7 warriors barred per fighter, 2026-12-12).
+/// Slayer pens keep the plain bar (BACKLOG 34: the Rogues' door loop).
+static BAR_AT: LazyLock<Mutex<HashMap<(String, u16), (i32, i32)>>> = LazyLock::new(Default::default);
+fn note_bar_at(name: &str, nid: u16, at: Option<(i32, i32)>) {
+    let mut m = BAR_AT.lock();
+    match at { Some(t) => { m.insert((name.to_string(), nid), t); } None => { m.remove(&(name.to_string(), nid)); } }
+}
+fn unreachable_bar_holds(name: &str, pen: &Pen, nid: u16, at: (i32, i32)) -> bool {
+    pen.name.starts_with("slayer") || BAR_AT.lock().get(&(name.to_string(), nid)).is_none_or(|t| (t.0 - at.0).abs().max((t.1 - at.1).abs()) <= 1)
+}
 /// a re-plan within 20 s of the trip start keeps the first stamp, or a bank that gives nothing re-arms the check forever
 /// (Fen/Ada Steel livelocked at the Draynor booth, 2026-11-23)
 fn note_fetch(name: &str, held: u32) {
@@ -571,6 +583,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
             let gone = !visible(t);
             if (busy || npc_unreachable) && !gone {
                 c.g_bad_tiles.push(((if busy { -1 } else { -2 }, t as i32), Instant::now()));
+                if !busy { note_bar_at(name, t, c.g_target_at); }
                 c.g_op_seq = w.msg_seq;
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
             } else if gone {
@@ -602,6 +615,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 if c.g_still.is_some_and(|(_, since)| since.elapsed().as_secs() >= 15) && c.last_op.is_some() {
                     eprintln!("[rcarmy] {name}: FARM target #{t} unreachable (no progress 15 s at {me:?}, npc at {:?}, pen {}): barred 10 min", c.g_target_at, pen.name);
                     c.g_bad_tiles.push(((-2, t as i32), Instant::now()));
+                    note_bar_at(name, t, c.g_target_at);
                     claims.remove(&t); c.g_target = None; c.g_target_at = None; c.g_still = None;
                 }
             }
@@ -646,8 +660,8 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
 
     let mut claims = CLAIMS.lock();
     if c.g_target.is_none() {
-        let barred = |nid: u16| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == nid as i32);
-        let pick = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z) && !barred(n.nid)
+        let barred = |n: &rs_proto::npc::Npc| c.g_bad_tiles.iter().any(|(b, _)| b.0 < 0 && b.1 == n.nid as i32 && (b.0 == -1 || unreachable_bar_holds(name, pen, n.nid, (n.x, n.z))));
+        let pick = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z) && !barred(n)
                 && claims.get(&n.nid).is_none_or(|(who, _)| who == name))
             .min_by_key(|n| w.dist(n.x, n.z)).map(|n| (n.nid, (n.x, n.z), n.ntype))
             // a cross-pod hand-over waits for us (handover.rs starts between fights): no new fight, so there is a gap to start in
@@ -2288,6 +2302,35 @@ mod tests {
         let v = fighter_plan("Ice Chase", &w, &Routes::default());
         ASSIGN.lock().remove("Ice Chase");
         assert!(v.is_empty(), "the tick did not hand back: the planner leaves the fight alone, {v:?}");
+    }
+
+    /// an unreachable bar is on the npc at its tile: a warrior that walked 3 tiles is a target again, one that stays is not (BACKLOG 35);
+    /// "someone else's fight" bars (10 s) and the Slayer pens keep the plain rule
+    #[test]
+    fn unreachable_bar_follows_the_npc_tile() {
+        let _t = SERIAL.lock();
+        ASSIGN.lock().insert("Bar Warrior".into(), &WARRIORS);
+        let at = (3292, 3169);
+        let tick_with = |nx: i32, bar: i32| {
+            let mut w = pen_world((3292, 3172), vec![], &[]);
+            w.npcs.list = vec![npc(235, 18, nx, at.1)];
+            let (mut o, mut c) = (out(), DuelCtl::default());
+            c.g_bad_tiles.push(((bar, 235), Instant::now()));
+            tick("Bar Warrior", &w, &mut o, &mut c, 30, 30);
+            c.g_target
+        };
+        note_bar_at("Bar Warrior", 235, Some(at));
+        CLAIMS.lock().remove(&235);
+        assert_eq!(tick_with(at.0, -2), None, "still on its tile: barred");
+        assert_eq!(tick_with(at.0 + 1, -2), None, "one tile: still barred");
+        CLAIMS.lock().remove(&235);
+        assert_eq!(tick_with(at.0 + 4, -2), Some(235), "walked out: a target again");
+        CLAIMS.lock().remove(&235);
+        assert_eq!(tick_with(at.0, -1), None, "a fight bar holds whatever the tile");
+        assert_eq!(tick_with(at.0 + 4, -1), None, "a fight bar holds whatever the tile");
+        BAR_AT.lock().remove(&("Bar Warrior".to_string(), 235));
+        CLAIMS.lock().remove(&235);
+        ASSIGN.lock().remove("Bar Warrior");
     }
 
     #[test]
