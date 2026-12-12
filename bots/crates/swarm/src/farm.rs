@@ -677,6 +677,19 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
             .filter(|_| !crate::handover::pending(name));
         match pick {
             Some((nid, at, ntype)) => {
+                // instrument (BACKLOG 36): a pick it cannot walk to means every walkable one was barred, claimed or dead
+                if !walk_near(w, at) {
+                    static WN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+                    let mut t = WN.lock();
+                    if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(30)) {
+                        t.insert(name.to_string(), Instant::now());
+                        let zone: Vec<_> = w.npcs.list.iter().filter(|n| pen.npcs.contains(&n.ntype) && pen.contains(n.x, n.z)).collect();
+                        let walk = zone.iter().filter(|n| walk_near(w, (n.x, n.z))).count();
+                        let walk_free = zone.iter().filter(|n| walk_near(w, (n.x, n.z)) && !barred(n.nid) && claims.get(&n.nid).is_none_or(|(who, _)| who == name)).count();
+                        let walk_barred = zone.iter().filter(|n| walk_near(w, (n.x, n.z)) && barred(n.nid)).count();
+                        eprintln!("[rcarmy] {name}: FARM pick beyond a wall #{nid} at {at:?} in {} (me {:?}; in zone {}, walkable {walk}: free {walk_free}, barred {walk_barred})", pen.name, w.pos(), zone.len());
+                    }
+                }
                 { static PN: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
                   let mut t = PN.lock();
                   if t.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(120)) {
