@@ -67,6 +67,8 @@ fix there reaches every gather job; don't add a gather loop in fleet.rs. Exec fa
 - `fleet::headless_step` (Woodcutter plan, before the knife trip): feathers held -> shaft stack out of the bank -> `UseOnHeld`
   feather on shaft (15 a use, 1 xp each, no delay) until a side is gone -> `DepositAll(HEADLESS_ARROW)` (the rest of the shafts
   go back by the `SHAFT_BANK` rule). Feathers and headless arrows are in `KEEP`.
+- Measured 2026-12-12 (Eli Steel → Sam Forger, 5,000 feathers, Edgeville): **16.9k Fletching xp/h**, 15 arrows about every
+  5.6 ticks. A giver fighting in a pen starts once its fight ends (2f0e5b0c); it withdraws its whole feather stack and gives `n`.
 
 ## Coal and the stock bank (slice 2, 2026-11-25; docs/toolkit/11-fleet-progression.md)
 - **Coal at the Mining Guild:** `gen-fleet-sites.py` keeps underground rocks (z ≥ 6400) that webwalk reaches from the

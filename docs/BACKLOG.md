@@ -16,11 +16,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Progress: Death Plateau (b745980, quest/death.rs) and Troll Stronghold (quest/troll.rs) shipped for death::PICKED (Ivo, Ned,
    Wyn Steel; the rest treat both as done). Not run live yet: the watchdog checks the ledger entries quest:death / quest:troll.
    Ivo and Wyn may first train Agility 15 (train REQS "troll"). Troll country is in web walking since gen 14 (a42dc02); the spec still hops it.
-8. **Runelord picks his own strange plant only between crafts** (events.rs plant wait, army.rs crafter). **doing 2026-12-11**. Measured
-   (65345eb): idle is 0.67% of ticks, but 4 holes of 43-56 ticks in 6.3 h are Runelord's own triffid plant in the altar.
-   He re-picks every 2 s, and each pick closes a ferry's trade (Pebble was benched after 3). Pick only in the free tick
-   after a craft. Exit: no hole ≥ 30 ticks from his plant in a 4 h window.
-
 9. **Crafter 2's line to nature at Runecraft 44** (crafter2.rs, handover.rs; doc 12). **blocked 2026-11-27: the
    hauler → Ferry hand-off at the landing.** Food fixed the deaths (item 12: 0 in 78 min on nature) and Quartz got a nature
    talisman from Cy Steel. But only ~10 crafter2_nature trades in 78 min (Runecraft 51, +2.3k xp, ~1.7k xp/h): c2ferry0/1
@@ -34,10 +29,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Feeders. Needs a cross-pod hand-over (PM meet, chatmarket.rs). Exit: crafter 2 + 2 ferries hold a nature talisman.
 11. **Law runes at Runecraft 54 via Entrana** (after Troll Stronghold gives law talismans). Entrana bans every weapon and
    armour (pickaxes too): crafter and ferries travel bare, bank-to-bank via Port Sarim. Exit: crafter 2 crafts laws.
-12. **Woodcutters' banked arrow shafts -> headless arrows** (Fletching xp). **doing 2026-11-26**. Feathers (stackable, no notes) go
-    from a Steel in swarm to a Woodcutter in swarm-wood by `handover`; the Woodcutter fletches its own banked shafts (`fleet::headless_step`).
-    Exit: Fletching xp/h measured live, route in the fleet skill.
-
 13. **Troll food from the Falador west desk; one `west_side`** (quest/troll.rs supply, fleet.rs west_side). Burthorpe-side
    Steels plan troll food trips to Edgeville/Lumbridge across White Wolf Mountain, then the guard sends them to Yanille to
    earn a fare (b77ba91, 470b110 patched two of five `west_side` call sites one by one). Route the supply to the nearest
@@ -46,10 +37,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 14. **Shift food check on resume** (farm.rs, from 95b9ea2). A bot resuming a shift after a reload skips the
    "stocked food source" check. Exit: no shift death with food 0 in 24 h.
 
-15. **BankFerry stuck at Yanille** (swarm-rc; army.rs / events.rs). **doing 2026-12-11**. Wyn Shale at 2596,3105 with hp 6, "stuck 10 min at ...;
-   re-planning (BankFerrys and hand-overs aren't retired)" 11 times an hour since 2026-12-10; Slate, Rex Hematite and Sam
-   Tigereye were there too and got out. They flee an npc and walk back. Exit: no RC bot logs "stuck 10 min" west of the
-   mountain for 2 h.
 16. **Why bots stand on a tree's own tile** (fleet.rs gather, task/gather.rs). c735b6e8 steps them off and skips the tree, but
    Finn Forger walked back onto 3060,3311 seven times in 90 min, and four bots hit 2934,3438. Find what puts them there
    (the stump's tile is walkable while the tree is felled? a flee end? the click target?). Exit: no "is on our own tile"
@@ -69,6 +56,18 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    there. Stream the log instead of loading it. Exit: `fixes.py check` finishes on all three pods.
 22. **Trade windows after the 15 s pick timeout** (fleet.rs cook_tick; 472f524c adopts them). Find what opens a Fisher's
    window after its pair was cleared; pick only a Fisher already in the room. Exit: no "adopted the open window" lines in 2 h.
+
+23. **Runelord's long cycles that are not plants** (army.rs desk; rc-army skill). In 4 h on 2026-12-11: cycles of 47, 80 and
+   132 ticks against a 7-tick norm; the 47 was a BLIND-craft failure plus "5 failed trades in a row; resetting the desk".
+   Exit: each cause named, none over 30 ticks in 4 h.
+24. **Thieves: 72 bots make 19k xp/h** (fleet.rs Thief plan ~1246; site thieve_lumbridge, cap 60). Measured 2026-12-12 over
+   5 min: 287 xp/h median, about 36 picks an hour each; the plan deals one shared mark per site. Exit: the cause measured,
+   and either 5x the rate or the bots dealt to work that pays.
+25. **Bots earning nothing and not moving** (score, 2026-12-12, 5 min): 24 Diggers, 15 Fishers, 5 Smiths, 4 Cooks. Sort each
+   into waiting on purpose or stuck; fix the stuck ones. Exit: under 10 across the fleet.
+26. **The scoreboard as a tool** (bots/tools/score.py). xp gained per bot over a window by running job, goods moved for the
+   jobs that earn no xp (BankFerry, Carrier, Courier), against docs/XPH.md's ceiling; one army-wide efficiency number,
+   kept per day. Exit: the number on the army site, and the backlog ranked by lost xp/h.
 
 ## Later
 
@@ -94,6 +93,18 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - The first sail attempt on the Karamja and Brimhaven boats (3b0c2ea1 widened the budget): rule out several bots on one officer and a leftover dialog.
 
 ## Done
+
+- 2026-12-12 **Woodcutters' shafts -> headless arrows** (BACKLOG 12; 2f0e5b0c). Measured live: Eli Steel gave Sam Forger 5,000
+  feathers at Edgeville; 5,000 headless arrows and 5,000 Fletching xp in 1,066 s = **16.9k xp/h** (15 arrows about every 5.6
+  ticks, not "no delay"). That is below a Woodcutter's own 18.6k xp/h median, so it is an arrow supply, not an xp gain.
+  The giver never started while fighting in a dungeon pen; 2f0e5b0c stops new fights while an entry waits and lets a
+  dungeon pen count as ground. Route: fleet skill, references/gathering-fletching.md.
+- 2026-12-12 **Runelord's strange plant** (BACKLOG 8; e81e5ce4). Already met by 64e020a2/008b0047: in 4 h his own plant cost
+  1 tick. The leak left was someone else's plant (17-tick cycle); a bot told "isn't ready" now claims it. Longer holes in
+  that window (47, 80, 132 ticks) are not plants: see item 23.
+- 2026-12-12 **BankFerry stuck at Yanille** (BACKLOG 15; 489dbd18, be50815f). A fare-earning ferry with a full pack drops
+  its loose essence first, and four callers no longer append a cross-map plain walk to the fare plan. Wyn Shale, Lux
+  Dolomite and Beryl hold 42-72 coins and log no walk timeouts. Open: how they get west of the mountain (no log line).
 
 - 2026-11-27 **A food source for the RC group** (BACKLOG 12; f7d9f11, 9f1e637, 81a8540, 6c74aab): noted hand-overs (handover.rs
   `"noted": true`; the fleet's food couriers give from `fleet::think`) moved 100 lobster notes each from Ada Chandl's Falador west
