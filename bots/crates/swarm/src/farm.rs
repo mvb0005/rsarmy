@@ -86,7 +86,7 @@ pub const CHICKENS: Pen = Pen { name: "chickens", npcs: &[41], zone: (3222, 3293
 /// x 3282-3301, z 3168-3177 (9). Both are reachable from the pens (webwalk, risk 0), low-level npcs a Steel (hp 40+) outclasses.
 /// The zone starts at x 3247: the spawns at x 3244-3246 stand inside the fenced hut at the pen's west edge ("I can't reach that!",
 /// Ora/Fen Steel stood at 3244,3242 for 10 min, 2026-11-23); webwalk finds no route to the old camp 3252,3243 or to 3246,3245.
-pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3247, 3232, 3262, 3253), camp: (3249, 3243), loot: 0, cap: 7, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
+pub const GOBLINS: Pen = Pen { name: "goblins", npcs: &[100, 101, 102], zone: (3247, 3232, 3262, 3253), camp: (3249, 3243), loot: 0, cap: 5, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
 pub const WARRIORS: Pen = Pen { name: "warriors", npcs: &[18], zone: (3279, 3165, 3304, 3180), camp: (3292, 3172), loot: 0, cap: 5, bones: BONES, min_hp: 0, min_att: 0, max_att: 0, food: 0,
     from_spawn: "", from_tower: "", from_fal: "", min_prayer: 0, runner: "", under: NO_UNDER };
@@ -221,7 +221,7 @@ pub fn deal_waits(s: &Shared, names: &[&str], assigned: bool) -> bool {
     !assigned && names.iter().any(|n| s.live.get(*n).is_some_and(|l| l.online) && !s.duel.stats.contains_key(*n))
 }
 /// Deal the shift fighters over the open pens (no hp gate): the recruit pens (cows, chickens) first while the fighter is a
-/// recruit, the least loaded relative to its cap (the Steels already in `base` count), never one over its cap while another
+/// recruit, the most spare yield per fighter (yield_kph; the Steels already in `base` count), never one over its cap while another
 /// has room. A fighter keeps its last pen while that has room (`prev`), so a reload or a new shift doesn't shuffle the rest.
 pub fn assign_shift(names: &[&str], pens: &[&'static Pen], base: &HashMap<String, &'static Pen>, prev: &dyn Fn(&str) -> Option<&'static str>, lvl: &dyn Fn(&str) -> u8) -> Vec<(String, &'static Pen)> {
     let mut load: HashMap<&str, usize> = HashMap::new();
@@ -235,15 +235,30 @@ pub fn assign_shift(names: &[&str], pens: &[&'static Pen], base: &HashMap<String
         let with_room = |v: &Vec<&'static Pen>| v.iter().copied().filter(|p| room(p, &load)).collect::<Vec<_>>();
         let cands = [with_room(&recruit), with_room(&open), recruit.clone(), open.clone()].into_iter().find(|v| !v.is_empty()).unwrap_or_default();
         let keep = prev(name).and_then(|pn| cands.iter().copied().find(|p| p.name == pn && room(p, &load)));
-        let pick = keep.or_else(|| cands.iter().copied().min_by_key(|p| { let l = load.get(p.name).copied().unwrap_or(0); (!room(p, &load), l * 1000 / spawns(p).max(1)) }));
+        let pick = keep.or_else(|| cands.iter().copied().min_by_key(|p| { let l = load.get(p.name).copied().unwrap_or(0); (!room(p, &load), std::cmp::Reverse(spare_kph(p, l))) }));
         if let Some(p) = pick { *load.entry(p.name).or_default() += 1; out.push((name.to_string(), p)); }
     }
     out
 }
-/// Spawns inside a pen's zone (content maps m50_50, m51_49): the goblins' 11 (the hut's excluded) and the warriors' 9. Others: twice the cap
-/// (the rule the caps follow). A shift fighter is dealt to the pen with the fewest fighters per spawn: the goblin pen held 9 fighters on 11
-/// spawns (about 12 kills/h each, "FARM no target ... barred 6") while the warriors had 3 on 9 and gave a fighter 4x the xp (2026-12-11).
-pub fn spawns(p: &Pen) -> usize { match p.name { "goblins" => 11, "warriors" => 9, _ => p.cap * 2 } }
+/// Spawns inside a pen's zone (content maps m50_50: goblins 12 in the zone, the 11 outside the fenced hut; al_kharid_warrior 9; cows 10
+/// (m50_50/m50_51); chickens 9). Others: twice the cap.
+pub fn spawns(p: &Pen) -> usize { match p.name { "goblins" => 11, "warriors" => 9, "cows" => 10, "chickens" => 9, _ => p.cap * 2 } }
+/// A spawn's respawn time in ticks (the content's `respawnrate`: goblins _unpack/225/all.npc:2704, cows :2119, chickens :1076,
+/// al_kharid_warrior areas/area_alkharid/configs/alkharid.npc:456). The engine default is 100.
+pub fn respawn_ticks(p: &Pen) -> usize { match p.name { "goblins" => 140, "cows" => 90, "chickens" | "warriors" => 50, _ => 100 } }
+/// Kills per hour a pen's respawns can feed: spawns x 6000 ticks per hour / respawn ticks (backlog 35: the goblin pen made 428-445
+/// an hour on 11 spawns x 84 s = 471, however many fought there).
+pub fn yield_kph(p: &Pen) -> usize { spawns(p) * 6000 / respawn_ticks(p).max(1) }
+/// Kills per hour one fighter should get from the pen's respawns; a pen holds at most yield / this fighters.
+pub const KPH_EACH: usize = 100;
+/// The most fighters a pen's respawns feed at KPH_EACH each (rounded up, at least 2)
+pub fn yield_cap(p: &Pen) -> usize { yield_kph(p).div_ceil(KPH_EACH).max(2) }
+/// What one more fighter would get from the pen (kills/h) with `load` already there: the yield shared by load + 1
+pub fn spare_kph(p: &Pen, load: usize) -> usize { yield_kph(p) / (load + 1) }
+/// is there an open pen with room for a fighter of this level (`load` counts the Steels and the shift fighters there)
+pub fn has_slot(lvl: u8, load: &dyn Fn(&Pen) -> usize) -> bool {
+    PENS.iter().any(|p| p.min_hp == 0 && recruit_ok(p, lvl) && load(p) < p.cap)
+}
 /// Sorted names deal round-robin over the pens, skipping a full one (at most `cap` each); when every pen is full the
 /// rest still deal round-robin (never leave a fighter unassigned). Stable across hot reloads.
 /// a fighter of this Attack/Strength may work `p` (the recruit pens have a ceiling)
@@ -579,6 +594,7 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                     st.by_fighter.entry(name.to_string()).or_default().push(Instant::now());
                     if pen.name == DARK_WIZARDS.name { eprintln!("[rcarmy] {name}: WIZARD kill {} (npc {}, at {:?}; pen kills so far {})", c.g_kill_n, TARGET_TYPE.lock().get(name).copied().unwrap_or(0), c.g_target_at, st.kills.get(pen.name).copied().unwrap_or(0)); }
                     if let Some(at) = c.g_target_at { c.g_kills.push((at, Instant::now())); note_kill(name, at); } // its bones land here
+                    eprintln!("[rcarmy] {name}: FARM kill in {} (#{})", pen.name, c.g_kill_n);
                 }
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
             } else {
@@ -1436,7 +1452,10 @@ pub fn shift_note(name: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> (Shift, boo
         let hub = { let s = sh.lock(); s.roster.iter().find(|m| m.name == name).and_then(|m| m.site.as_deref()).and_then(|n| crate::fleet::sites().site(n)).is_some_and(|x| x.hub.is_some()) };
         // (the job's cap: its pilots already on shift; a reload's resume counts too, so a full pen of them never doubles)
         let full = !resuming && pilot_job(name).is_some_and(|(_, l)| { let on = ON.lock(); l.iter().filter(|n| on.contains_key(n.as_str())).count() >= shift_cap(l.len()) });
-        if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && fed && !hub && !full && stats_in && start_place(w) && !crate::army::in_trade(w) {
+        // (a pen slot: every open pen this fighter may take holds its yield's worth of fighters already (yield_cap), so the shift
+        // waits and the pilot keeps its gathering job; the window's next poll tries again as a fighter leaves)
+        let slot = resuming || { let lv = combat_levels(w); let lvl = lv[0].max(lv[1]); let a = ASSIGN.lock(); has_slot(lvl, &|p: &Pen| a.iter().filter(|(n, q)| q.name == p.name && n.as_str() != name && !crate::quest::role::active(n)).count()) };
+        if (resuming || now - st + SHIFT_MIN_LEFT <= SHIFT_SECS) && fed && !hub && !full && slot && stats_in && start_place(w) && !crate::army::in_trade(w) {
             let lv = combat_levels(w);
             ON.lock().insert(name.to_string(), OnShift { start: st, xp0: combat_xp_of(w), lv0: lv, since: Instant::now(), desk_at: None, banked: in_pen(w), kit: 0, refill_at: None, deaths: 0, food: food_held(w), unnoted: false, guardian: false, retaliated: false, worn: worn_kit(w).len() as u32 });
             CTL.lock().insert(name.to_string(), DuelCtl::default());
@@ -2584,7 +2603,7 @@ mod tests {
         let all = assign(&refs, &PENS);
         for p in PENS { let n = all.values().filter(|q| q.name == p.name).count(); assert!(n <= p.cap, "{} has {n}", p.name); }
         // 20 fighters over the two small pens and goblins: the pens stop at their caps, goblins takes the rest
-        let many: Vec<String> = (0..16).map(|i| format!("T{i:02}")).collect();
+        let many: Vec<String> = (0..(COWS.cap + CHICKENS.cap + GOBLINS.cap)).map(|i| format!("T{i:02}")).collect();
         let refs: Vec<&str> = many.iter().map(|s| s.as_str()).collect();
         let three = assign(&refs, &[&COWS, &CHICKENS, &GOBLINS]);
         assert_eq!(three.values().filter(|q| q.name == COWS.name).count(), COWS.cap);
@@ -2683,8 +2702,8 @@ mod tests {
         let low = |_: &str| 1u8;
         let d = assign_shift(&["A", "B", "C"], &PENS, &base, &none, &low);
         let pen = |n: &str| d.iter().find(|(x, _)| x == n).map(|(_, p)| p.name).unwrap();
-        // cows 1/5 = 20% vs chickens 0/4: A to chickens, then B cows (1/5 < 1/4), then C chickens (2/5 = 40%, 1/4 = 25% -> chickens)
-        assert_eq!((pen("A"), pen("B"), pen("C")), ("chickens", "cows", "chickens"));
+        // spare yield: chickens 1080/(n+1) vs cows 666/2 = 333 with the Steel there: chickens at 1, 2 and 3 (360), cows only after that
+        assert_eq!((pen("A"), pen("B"), pen("C")), ("chickens", "chickens", "chickens"));
         // a fighter keeps its last pen while it has room
         let prev = |n: &str| (n == "A").then_some("cows");
         let d = assign_shift(&["A"], &PENS, &base, &prev, &low);
@@ -2713,7 +2732,44 @@ mod tests {
         let strong = |_: &str| 25u8;
         let d = assign_shift(&refs, &PENS, &base, &|_| None, &strong);
         let count = |p: &str| d.iter().filter(|(_, x)| x.name == p).count();
-        assert_eq!((count("goblins") + 3, count("warriors") + 1), (5, 4), "9 fighters: 5 on 11 goblin spawns, 4 on 9 warriors (cap-percent dealing gave 6 and 3)");
+        assert_eq!((count("goblins") + 3, count("warriors") + 1), (4, 5), "9 fighters: the goblins (471 kills/h) hold 4 and the warriors (1080) their cap of 5");
+    }
+
+    /// backlog 35: the yield numbers from the content's respawnrate (goblins 140 ticks, warriors 50, cows 90, chickens 50)
+    #[test]
+    fn pen_yields_follow_the_respawns() {
+        assert_eq!((yield_kph(&GOBLINS), yield_kph(&WARRIORS), yield_kph(&COWS), yield_kph(&CHICKENS)), (471, 1080, 666, 1080));
+        assert_eq!((yield_cap(&GOBLINS), yield_cap(&WARRIORS), yield_cap(&COWS), yield_cap(&CHICKENS)), (5, 11, 7, 11));
+        for p in PENS.iter().filter(|p| p.min_hp == 0) { assert!(p.cap <= yield_cap(p), "{} cap {} over its yield's {}", p.name, p.cap, yield_cap(p)); }
+    }
+
+    /// backlog 35: a strong shift fighter goes where one more fighter gets the most (yield / (load + 1)), never past the cap
+    #[test]
+    fn shift_fighters_take_the_most_spare_yield() {
+        let strong = |_: &str| 25u8;
+        let mut base: HashMap<String, &'static Pen> = HashMap::new();
+        for n in ["S1", "S2", "S3"] { base.insert(n.into(), &GOBLINS); }
+        let d = assign_shift(&["A", "B", "C"], &PENS, &base, &|_| None, &strong);
+        // goblins 471/4 = 117 vs warriors 1080/1: warriors until 1080/(n+1) < 117 (n = 8), cap 5 first
+        assert!(d.iter().all(|(_, p)| p.name == "warriors"), "{:?}", d.iter().map(|(n, p)| (n, p.name)).collect::<Vec<_>>());
+        let names: Vec<String> = (0..9).map(|i| format!("F{i}")).collect();
+        let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let d = assign_shift(&refs, &PENS, &base, &|_| None, &strong);
+        let count = |p: &str| d.iter().filter(|(_, x)| x.name == p).count();
+        assert_eq!((count("goblins") + 3, count("warriors")), (5, 7), "goblins stop at 5 (the Steels count), the warriors take 5, and with every pen full the rest still deal (to the most spare yield), never unassigned");
+        assert!(spare_kph(&WARRIORS, 4) > spare_kph(&GOBLINS, 3));
+    }
+
+    /// backlog 35: with every open pen at its cap a pilot's shift waits (it keeps gathering); a free slot lets it start
+    #[test]
+    fn a_full_pen_set_holds_the_shift() {
+        let full = |_: &Pen| usize::MAX;
+        assert!(!has_slot(30, &full));
+        let goblins_free = |p: &Pen| if p.name == "goblins" { 4 } else { usize::MAX };
+        assert!(has_slot(30, &goblins_free));
+        let recruit_free = |p: &Pen| if p.name == "cows" { 0 } else { usize::MAX };
+        assert!(has_slot(10, &recruit_free));
+        assert!(!has_slot(30, &recruit_free), "a strong fighter cannot take the cows");
     }
 
     /// backlog 8: a guild Digger starts its shift at work underground (coal in the pack); on the surface only with no catch
