@@ -510,7 +510,7 @@ const DOOR_TRIP_GAP: Duration = Duration::from_secs(20);
 /// the door trip the tick just handed back for (within 5 s), if any
 fn door_trip(name: &str) -> Option<Vec<Action>> {
     let (to, at) = *DOOR_TRIP.lock().get(name)?;
-    (at.elapsed() < Duration::from_secs(5)).then(|| vec![Action::Travel(crate::webwalk::render::Goal::near(0, to.0, to.1, 1))])
+    (at.elapsed() < Duration::from_secs(5)).then(|| vec![Action::Travel(crate::webwalk::render::Goal::near(0, to.0, to.1, 0))])
 }
 
 /// One think for a fighter in farm mode. Returns false when not in its pen (the planner walks it there).
