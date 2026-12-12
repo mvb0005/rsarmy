@@ -1566,6 +1566,26 @@ fn idle_note(name: &str, m: &Member, w: &World, why: &str, backoff: Instant, tra
         m.job, m.site, w.pos(), w.region(), w.free_slots(), w.inv.count(COINS), crate::farm::on_shift(name), crate::farm::is_pilot(name), crate::farm::shift_leftovers(w),
         crate::army::mountain_fragile(w)));
 }
+/// BACKLOG 29: 20 of 138 Diggers and Fishers sat on one surface tile for an hour in state "thinking" (Al Kharid and Lumbridge:
+/// Oli Thatch at 3267,3220), with no log line and no IDLE line: so they never reached idle_note's three branches, i.e. they are
+/// on stage (random event) or exec holds an action that is not gathering. Once per 10 min per bot, when it has not moved for 10 min
+/// and is not clicking a loc/npc/bank: what exec holds, the stage, the open interfaces.
+fn stall_note(name: &str, m: &Member, w: &World, exec: &Exec, on_stage: bool, at_desk: bool, sh: &Arc<Mutex<Shared>>) {
+    if !matches!(m.job, Job::Woodcutter | Job::Digger | Job::Fisher) { return; }
+    let Some(p) = w.pos() else { return };
+    let label = exec.label();
+    if !on_stage && (label.starts_with("op") || label.starts_with("bank") || label.starts_with("take")) { STALL_AT.lock().remove(name); return; }
+    {
+        let mut a = STALL_AT.lock();
+        let e = a.entry(name.to_string()).or_insert((p, Instant::now(), None));
+        if e.0 != p { *e = (p, Instant::now(), None); return; }
+        if e.1.elapsed() < Duration::from_secs(600) || e.2.is_some_and(|t: Instant| t.elapsed() < Duration::from_secs(600)) { return; }
+        e.2 = Some(Instant::now());
+    }
+    sh.lock().event(format!("{name}: STALL {:?} site {:?} at {:?} region {:?}: on_stage {on_stage} exec '{label}' busy {} at_desk {at_desk} main_if {:?} chat {:?} in_trade {} backlog 29",
+        m.job, m.site, p, w.region(), exec.busy(), w.main_if, w.chat, in_trade(w)));
+}
+static STALL_AT: std::sync::LazyLock<Mutex<HashMap<String, ((i32, i32, u8), Instant, Option<Instant>)>>> = std::sync::LazyLock::new(Default::default);
 static IDLE_LOGGED: std::sync::LazyLock<Mutex<HashMap<String, Instant>>> = std::sync::LazyLock::new(Default::default);
 /// hold_safe's "no way out" line, rate-limited per bot (taken and dropped before Shared: the lock order)
 static ESCAPE_LOGGED: std::sync::LazyLock<Mutex<HashMap<String, Instant>>> = std::sync::LazyLock::new(Default::default);
@@ -3617,6 +3637,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         else { idle_note(name, &m, w, "plan empty", ss.backoff, trade_recent, at_desk, sh); hold_safe(name, &m, w, exec, sh); }
     } else if !on_stage && !exec.busy() && !trade_recent && !at_desk { idle_note(name, &m, w, "backoff", ss.backoff, trade_recent, at_desk, sh); hold_safe(name, &m, w, exec, sh); }
     else if !on_stage && !exec.busy() { idle_note(name, &m, w, "desk or trade holds the plan", ss.backoff, trade_recent, at_desk, sh); }
+    else { stall_note(name, &m, w, exec, on_stage, at_desk, sh); }
     // a Fisher or Digger on a combat shift in its pen: fight (farm::shift_tick runs duel::tick, which runs farm::tick)
     if crate::farm::shift_job(m.job) && !on_stage && !exec.busy() && !trade_recent && !at_desk && !in_trade(w) { crate::farm::shift_tick(name, w, out, sh); }
     // a shift fighter at a food desk (questsupply::trip from farm::fight_plan): ask for the food and take the trade
