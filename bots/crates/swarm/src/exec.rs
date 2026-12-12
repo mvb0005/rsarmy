@@ -841,7 +841,9 @@ impl Exec {
                 }
             }
             Action::Unwield { obj, until, timeout } => {
-                if until.eval(w, self.st.msg0) { Status::Done }
+                // (still worn: a second copy in the pack already answers `Has(obj)`. 20 Fishers and Diggers stood in their pens
+                // for 8+ h after a shift, the plan done at once and the kit never off, 2026-12-12)
+                if until.eval(w, self.st.msg0) && w.worn.count(*obj) == 0 { Status::Done }
                 else if elapsed > Duration::from_secs(*timeout) { return self.fail(format!("unwield {obj}: timed out")); }
                 else {
                     if since_send >= Duration::from_secs(3) {
@@ -1605,6 +1607,19 @@ mod tests {
         assert_eq!(links::snapshot().get("walk_near").map(|a| a.n), Some(after.n));
     }
 
+    #[test]
+    fn unwield_with_a_second_copy_in_the_pack_still_takes_the_worn_one_off() {
+        let mut e = exec();
+        let mut w = World::default(); w.me.pos = Some((3267, 3220, 0));
+        w.worn.slots = vec![None; 14]; w.worn.slots[7] = Some((1071, 1));
+        w.inv.slots = vec![None; 28]; w.inv.slots[0] = Some((1071, 1));
+        e.set(vec![Action::Unwield { obj: 1071, until: Cond::Has(1071), timeout: 10 }]);
+        let mut out = out();
+        assert!(matches!(e.tick(&w, &mut out), Status::Running), "the worn piece is still on");
+        assert!(!out.buf.is_empty(), "the worn-item op is sent");
+        w.worn.slots[7] = None; w.inv.slots[1] = Some((1071, 1));
+        assert!(matches!(e.tick(&w, &mut out), Status::Done));
+    }
     #[test]
     fn dialog_with_choices_fails_on_no_match() {
         let (mut e, mut o, mut w) = (exec(), out(), world());
