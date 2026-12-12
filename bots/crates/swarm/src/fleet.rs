@@ -1812,9 +1812,22 @@ pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
     if west_side(c.0) && !at(w, (mark.x, mark.z), 1) {
         if let Some(v) = go(rt, w, (mark.x, mark.z), &[], 1) { if !v.is_empty() { return Some(v); } }
     }
+    // a full pack takes no coins: Cora and Bram Thatch picked pockets at Lumbridge for hours with 25 raw fish and 0 coins
+    // (2026-12-12; the army side: army::fare_gate, 489dbd18). Drop the smallest pile that is not kit to make the one slot.
+    if let Some(keep) = fare_room(w) { return Some(vec![Action::Drop { keep }]); }
     // a failed pick hits 1 and stuns: not a Thief (whose death is its heal), so rest first (Diggers died here at 10 hp, 2026-11-22)
     if w.stats.get(&3).map_or(false, |s| s.1 < EARN_MIN_HP) { return Some(vec![Action::Wait { until: Cond::HpAtLeast(EARN_RESUME_HP), timeout: 300 }]); }
     Some(vec![Action::OpNpcId { op: 3, nid: mark.nid, timeout: 30, until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }])
+}
+
+/// A full pack with no coins can't take a pickpocket's coins: the `keep` list of a Drop that frees one slot (everything
+/// but the smallest non-kit pile), or None when there is room, coins, or nothing but kit.
+fn fare_room(w: &World) -> Option<Vec<u16>> {
+    if w.free_slots() > 0 || w.inv.count(COINS) > 0 { return None; }
+    let mut held: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).collect();
+    held.sort(); held.dedup();
+    let drop = held.iter().copied().filter(|o| !KEEP.contains(o)).min_by_key(|o| (w.inv.slots.iter().flatten().filter(|(h, _)| h == o).count(), *o))?;
+    Some(held.into_iter().filter(|o| *o != drop).collect())
 }
 
 /// An iron site's banking: a full load (or ore left over by the bank) → note it at the site's bank; a 150-note batch
@@ -3890,6 +3903,20 @@ mod bar_desk_tests {
         s
     }
     /// the Carrier's load is the keeper's whole note stack (offer-all, no count dialog); the keeper's turn outlives its empty pack
+    #[test]
+    fn a_full_pack_with_no_coins_drops_its_smallest_pile_before_picking_pockets() {
+        let mut w = World::default();
+        w.inv.slots = vec![Some((LOBSTER_POT, 1)), Some((NET, 1)), Some((HARPOON, 1))];
+        w.inv.slots.extend(std::iter::repeat(Some((317u16, 1))).take(19)); // raw shrimps
+        w.inv.slots.extend(std::iter::repeat(Some((321u16, 1))).take(6));  // raw anchovies
+        assert_eq!(w.free_slots(), 0);
+        let keep = fare_room(&w).expect("a full pack frees a slot");
+        assert!(!keep.contains(&321) && keep.contains(&317) && keep.contains(&HARPOON), "the smallest non-kit pile goes: {keep:?}");
+        w.inv.slots[27] = Some((COINS, 3));
+        assert!(fare_room(&w).is_none(), "coins already stack");
+        w.inv.slots = vec![Some((LOBSTER_POT, 1)); 28];
+        assert!(fare_room(&w).is_none(), "kit is never dropped");
+    }
     #[test]
     fn note_desk_load_and_turn() {
         let mut s = carry_world();
