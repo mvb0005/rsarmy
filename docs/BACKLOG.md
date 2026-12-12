@@ -73,11 +73,17 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    or give the Smiths other work. Exit: anvil Smiths under 20% idle in score.py.
 28. **One Quartermaster desk for six furnace Smiths, and 3 coal in stock** (fleet.rs qm desk; coal Diggers). A quarter of the
    Smiths' idle time is the queue. Exit: furnace Smiths under 20% idle, coal stock over 500.
-29. **Idle Diggers and Fishers, by reason** (the IDLE line, 3bb30efb; score.py). 28% and 42% idle on 2026-12-12 after shifts
-   are counted as work. Read a day of IDLE lines by reason and site (respawn wait at coal_falador_underground with 35
+29. **Idle Diggers and Fishers, by reason** (the IDLE line, 3bb30efb; score.py). Diggers 17%, Fishers 3.5% after 638056bb and
+   04589634 (was 28% and 42%). Read a day of IDLE lines by reason and site (respawn wait at coal_falador_underground with 35
    bots on 35 rocks; desk queues; fish_guild 42%), then fix the largest. Exit: both under 20%.
 30. **Why a pickpocket times out** (fleet.rs Thief plan, earn_fare; c2e5945e works around it). 236 `FAIL op3 npc` in 30 min on
    14 npcs. Exit: the cause named; Thieves under 10% idle.
+
+31. **The Lumbridge goblin pen is over-subscribed** (farm.rs shifts, pens). 2026-12-12: shift fighters there get about 63
+   kills/h and log `FARM no target ... claimed 7 barred 7`. Deal shifts across pens by free monsters. Exit: no shift
+   fighter under 150 kills/h for want of a target.
+32. **Combat xp in the snapshot rows** (the metrics writer; score.py). Rows carry six skills only, so score.py cannot rate a
+   shift or a Steel. Add the combat skills and total xp. Exit: score.py prints xp per bot-hour for every job.
 
 ## Later
 
@@ -104,6 +110,13 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 
 ## Done
 
+- 2026-12-12 **Frozen after a shift** (BACKLOG 25/29; 638056bb, found with the STALL line of 04cd8985/2465f773). About 20
+  Fishers and Diggers stood in their shift pens for 8+ h, silent: `Unwield { until: Has(obj) }` was done at once when the
+  pack held a second copy of the worn piece. Unwield now ends only when the piece is off. Five sampled bots had the kit
+  off and were working within minutes. Digger idle 28% -> 17%.
+- 2026-12-12 **Shift fighters read as idle** (04589634). The snapshot's xp has no combat skills, so a shift looked like
+  "thinking, no xp"; the state is now "combat shift". Fisher idle 27% -> 3.5%, mostly relabelling: earlier idle figures
+  for Fishers and Diggers were overstated by the bots on shift.
 - 2026-12-12 **Thieves** (BACKLOG 24; c2e5945e). One timed-out pick barred the shared mark for every Thief for 10 min; with
   all marks barred the plan walked to where the bot stood. Now the mark barred longest ago is taken. Snapshot rows, 15
   min: pickpocketing 19% -> 73%, no action 64% -> 8%, median Thieving 897 -> 2,819 xp/h, 66k -> 206k for 73 bots.
