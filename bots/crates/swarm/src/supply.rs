@@ -359,6 +359,8 @@ pub fn bank_fetch(w: &World) -> Option<u16> {
 // never flood the Smiths and three couriers.
 /// pilots with kit orders on the book at once
 pub const KIT_ORDERERS: usize = 6;
+/// a waiting pilot orders its kit only this close to its next window (seconds): the Smiths make a piece in minutes
+pub const KIT_AHEAD: u64 = 3600;
 /// a pilot's want not refreshed for this long leaves the queue (logged out, off shift jobs)
 const KIT_FRESH: Duration = Duration::from_secs(60);
 /// Who keeps orders on the book
@@ -385,7 +387,9 @@ pub fn kit_choice(stats: &Stats, slot: &str, avail: &dyn Fn(&Gear) -> bool) -> O
 /// The kit queue, pure: of the pilots wanting a piece (name, kit rank), the `cap` lowest ranks (on shift with the most time left,
 /// then in a window, then the soonest next window); ties by name
 pub fn kit_admit(q: &[(String, u64)], cap: usize) -> Vec<String> {
-    let mut v: Vec<&(String, u64)> = q.iter().collect();
+    // (a window over KIT_AHEAD away is not admitted: its wares rode the three couriers' packs for hours, room 0, and every anvil
+    // Smith stood "handover blocked": six pilots with windows 161-834 min off held all 17 open orders, 2026-12-12)
+    let mut v: Vec<&(String, u64)> = q.iter().filter(|(_, r)| *r < 2 * KIT_TIER + KIT_AHEAD).collect();
     v.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
     v.into_iter().take(cap).map(|(n, _)| n.clone()).collect()
 }
@@ -1482,6 +1486,8 @@ mod tests {
         assert_eq!(kit_admit(&q, 3), vec!["Di", "Al", "Bo"], "an open window (start in the past) first; ties by name");
         assert_eq!(kit_admit(&q, 10).len(), 5);
         assert!(kit_admit(&[], 6).is_empty());
+        let far: Vec<(String, u64)> = vec![("Near".into(), 2 * KIT_TIER + 1800), ("Far".into(), 2 * KIT_TIER + 9000), ("On".into(), 50)];
+        assert_eq!(kit_admit(&far, 6), vec!["On", "Near"], "a window hours away orders nothing yet");
         // through the gate: KIT_ORDERERS at once; a filled pilot (wants nothing) frees its place for the next
         let _t = SERIAL.lock();
         KIT_Q.lock().clear();
