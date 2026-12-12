@@ -570,6 +570,20 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
         if let Some(t) = c.g_target {
             let gone = !visible(t);
             if (busy || npc_unreachable) && !gone {
+                if npc_unreachable {
+                    // BACKLOG 36 diagnostic: one line per refusal, at most one per fighter per 30 s (warriors pen: half the targets end here)
+                    static RF: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+                    let mut rf = RF.lock();
+                    if rf.get(name).is_none_or(|i| i.elapsed() > Duration::from_secs(30)) {
+                        rf.insert(name.to_string(), Instant::now());
+                        let me = w.pos().map(|p| (p.0, p.1, p.2));
+                        let now_at = w.npcs.list.iter().find(|n| n.nid == t).map(|n| (n.x, n.z));
+                        let prior = c.g_bad_tiles.iter().filter(|(b, _)| b.0 == -2 && b.1 == t as i32).count();
+                        let bars = c.g_bad_tiles.iter().filter(|(b, _)| b.0 == -2).count();
+                        eprintln!("[rcarmy] {name}: FARM refused \"I can't reach that\" in {}: npc #{t} at {now_at:?} (picked at {:?}), me {me:?}, dist {:?}, last_op {:?} s ago, still {:?} s, bar stage: #{t} barred {prior}x, {bars} unreachable bars held",
+                            pen.name, c.g_target_at, now_at.map(|(x, z)| w.dist(x, z)), c.last_op.map(|o| o.elapsed().as_secs()), c.g_still.map(|(_, s)| s.elapsed().as_secs()));
+                    }
+                }
                 c.g_bad_tiles.push(((if busy { -1 } else { -2 }, t as i32), Instant::now()));
                 c.g_op_seq = w.msg_seq;
                 claims.remove(&t); c.g_target = None; c.g_target_at = None;
