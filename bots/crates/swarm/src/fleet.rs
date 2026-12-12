@@ -1095,6 +1095,15 @@ pub(crate) fn go(rt: &Routes, w: &World, dest: (i32, i32), cands: &[String], arr
     }
 }
 
+/// The thieves' one shared mark: of `near` (nid, distance from the site center) the nearest not barred (BAD_NPCS, within
+/// BAD_NPC_FOR); when every one is barred, the one barred longest ago (it may have wandered back out; a still-unreachable one
+/// times out once and is barred afresh, and the next oldest follows) instead of none.
+fn thief_mark(near: &[(u16, i32)], bars: &[(u16, Instant)]) -> Option<u16> {
+    let age = |nid: u16| bars.iter().filter(|(n, _)| *n == nid).map(|(_, t)| t.elapsed()).min().filter(|a| *a < BAD_NPC_FOR);
+    near.iter().filter(|(n, _)| age(*n).is_none()).min_by_key(|(n, d)| (*d, *n)).map(|(n, _)| *n)
+        .or_else(|| near.iter().max_by_key(|(n, _)| (age(*n), std::cmp::Reverse(*n))).map(|(n, _)| *n))
+}
+
 /// ground coin stacks a thief failed to take: (x, z, when)
 static BAD_TAKES: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
 /// npcs a thief timed out on (walked into a building with a shut door, out of reach): every thief skips them for
@@ -1273,15 +1282,18 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             if !v.is_empty() && w.dist(c.0, c.1) > 25 { return v; }
             // one mark for the whole crew (user, 2026-11-17: preferred): the person nearest the site center, minus any
             // that walked out of reach (indoors behind a shut door: BAD_NPCS)
-            let bad: Vec<u16> = { let b = BAD_NPCS.lock(); b.iter().filter(|(_, t)| t.elapsed() < BAD_NPC_FOR).map(|(n, _)| *n).collect() };
-            let mark = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25 && !bad.contains(&n.nid))
-                .min_by_key(|n| ((n.x - c.0).abs().max((n.z - c.1).abs()), n.nid));
+            // (all of them barred, which one shared bar per failed click makes likely for 72 thieves: the oldest bar is retried
+            // rather than the whole crew standing at the center for ten minutes, 64% "thinking", 2026-12-11)
+            let bars: Vec<(u16, Instant)> = BAD_NPCS.lock().clone();
+            let near: Vec<(u16, i32)> = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25)
+                .map(|n| (n.nid, (n.x - c.0).abs().max((n.z - c.1).abs()))).collect();
+            let mark = thief_mark(&near, &bars);
             // Done only on a pick (or a dead mark). A fail stuns for 8 ticks, during which the server drops op3
             // without a word (pickpocket.rs2: `%stunned > map_clock` → return); the action re-clicks every 3 s and
             // gets through once the stun is over. 2026-11-17: ending on "You fail" made the next click land in the
             // stun and time out (~190 timeouts/min over 60 thieves).
             match mark {
-                Some(n) => vec![Action::OpNpcId { op: 3, nid: n.nid, timeout: 30,
+                Some(nid) => vec![Action::OpNpcId { op: 3, nid, timeout: 30,
                     until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }],
                 None => vec![Action::WalkNear(c.0, c.1, 3)],
             }
@@ -3790,6 +3802,19 @@ fn publish_live(name: &str, m: &Member, w: &World, exec: &Exec, sh: &Arc<Mutex<S
 #[cfg(test)]
 mod bar_desk_tests {
     use super::*;
+    #[test]
+    fn thief_mark_is_nearest_unbarred_else_oldest_bar() {
+        let now = Instant::now();
+        let near = [(10u16, 5), (11, 2), (12, 9)];
+        assert_eq!(thief_mark(&near, &[]), Some(11));
+        assert_eq!(thief_mark(&near, &[(11, now)]), Some(10));
+        // every one barred: the oldest bar (12), not none; a lapsed bar counts as unbarred
+        let bars = [(10, now), (11, now - Duration::from_secs(60)), (12, now - Duration::from_secs(300))];
+        assert_eq!(thief_mark(&near, &bars), Some(12));
+        let lapsed = [(10, now), (11, now), (12, now - BAD_NPC_FOR - Duration::from_secs(1))];
+        assert_eq!(thief_mark(&near, &lapsed), Some(12));
+        assert_eq!(thief_mark(&[], &bars), None);
+    }
     use crate::army::Live;
 
     /// the bar keeper being served at qm_iron is not keeping (keeping closed its window)
