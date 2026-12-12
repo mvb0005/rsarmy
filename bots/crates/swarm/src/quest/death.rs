@@ -108,7 +108,7 @@ const MAX_BET: u32 = 1000;
 const BET_COINS: u32 = 1100;
 
 pub const KEEP: &[u16] = &[ALE, BREAD, TROUT, RAW_TROUT, FLY_ROD, FEATHER, IRON_BAR, super::squire::IRON_ORE, CLIMBING_BOOTS,
-    SPIKED_BOOTS, COMBINATION, IOU, SECRET_MAP, CERT, BALL_RED, BALL_BLUE, BALL_YELLOW, BALL_PURPLE, BALL_GREEN, COINS];
+    SPIKED_BOOTS, COMBINATION, IOU, SECRET_MAP, CERT, BALL_RED, BALL_BLUE, BALL_YELLOW, BALL_PURPLE, BALL_GREEN, COINS, crate::ids::BRONZE_PICKAXE];
 
 /// this quest's own items that may go to the bank to make room once the spiked boots are made (Tenzing's supplies): the
 /// fishing kit and the boots' iron. The spec withdraws each itself when it needs it again (quest::fetched_by_spec), so the
@@ -581,5 +581,12 @@ mod tests {
         assert!(matches!(supplies(&w), Some(Do::BuyN { obj: BREAD, .. })), "{:?}", supplies(&w));
         // the bank-first rule leaves the spare kit in the bank (the spec fetches it itself)
         assert!(SPARE.iter().all(|o| super::super::fetched_by_spec("death").contains(o)));
+    }
+
+    #[test]
+    fn keeps_the_pickaxe_for_the_iron_rock() {
+        // Mae Steel looped at the Edgeville bank: bank-first deposited the pickaxe the iron-mining step withdrew (2026-12-11)
+        assert!(KEEP.contains(&crate::ids::BRONZE_PICKAXE));
+        assert!(super::super::keep_items("death").contains(&crate::ids::BRONZE_PICKAXE));
     }
 }
