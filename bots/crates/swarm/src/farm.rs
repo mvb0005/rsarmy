@@ -602,8 +602,11 @@ pub fn tick(name: &str, w: &World, out: &mut Out, c: &mut DuelCtl, hp_now: u8, h
                 // 1506/1508, BACKLOG 36): hand back once per DOOR_TRIP_GAP, the plan Travels to its tile (webwalk opens the door, it stays
                 // open 500 ticks for everyone) and the unreachable bars are lifted. A second refusal inside the gap bars it as before.
                 let door_to = w.npcs.list.iter().find(|n| n.nid == t).map(|n| (n.x, n.z))
-                    .filter(|&(x, z)| npc_unreachable && !pen.name.starts_with("slayer") && pen.contains(x, z) && w.dist(x, z) <= 8 && w.pos().is_some_and(|p| p.2 == 0));
-                if let Some(to) = door_to.filter(|_| DOOR_TRIP.lock().get(name).is_none_or(|(_, i)| i.elapsed() > DOOR_TRIP_GAP)) {
+                    .filter(|&(x, z)| npc_unreachable && pen.contains(x, z) && w.dist(x, z) <= 8 && w.pos().is_some_and(|p| p.2 == 0));
+                // (slayer pens too since 2026-12-12: Bo Steel stood 1 tile from a dark warrior behind a Dark Warriors' Fortress door for 60 min, camp on his side
+                // so no hand-back. A longer gap there: the ice warriors loop of BACKLOG 34 must not return as a trip every 20 s)
+                let gap = if pen.name.starts_with("slayer") { DOOR_TRIP_GAP * 3 } else { DOOR_TRIP_GAP };
+                if let Some(to) = door_to.filter(|_| DOOR_TRIP.lock().get(name).is_none_or(|(_, i)| i.elapsed() > gap)) {
                     DOOR_TRIP.lock().insert(name.to_string(), (to, Instant::now()));
                     eprintln!("[rcarmy] {name}: FARM door trip in {}: npc #{t} at {to:?} refused, me {:?}; Travel to it", pen.name, w.pos());
                     c.g_bad_tiles.retain(|(b, _)| b.0 != -2); c.g_walk = None; c.g_op_seq = w.msg_seq;
