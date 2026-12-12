@@ -1089,12 +1089,18 @@ fn keeps_gear(o: u16, w: &World) -> bool {
 
 /// feathers stack in one slot, so a Steel carried 20-89k of them (lost on death, 2026-11-25): bank them from this many
 const FEATHER_BANK_AT: u32 = 500;
-/// The loot kinds a fighter banks: none while it has more than 2 free slots, except a big stack of feathers.
+/// When the pack's junk (loot nobody here wants, which the bank keeps for Demon Slayer's bones, the Oath's big bones and the
+/// quests' items) is worth a bank trip: a truly full pack, or 2 or fewer free slots with the pen's food low (the same visit
+/// then restocks it: the food trip needs the room). Measured 2026-12-12: the 20 Steels spent ~28% of their time on 3.65
+/// bank trips per hour, from the hobgoblins at 2 free slots with food in hand, 26 of 28 slots used.
+pub fn loot_trip_due(free: usize, food_low: bool) -> bool { free == 0 || (free <= 2 && food_low) }
+/// The loot kinds a fighter banks: none until `loot_trip_due`, except a big stack of feathers.
 /// A law or nature talisman is banked at once (rare: ~1 per 3 bot-hours, and lost on a Wilderness death).
 /// A pen whose loot runner is open to this Steel hands it the load instead (loot_due): only the law and nature talismans.
 fn bankable_loot(name: &str, w: &World, pen: &Pen) -> Vec<u16> {
     let runner = has_runner(pen) && crate::courier::loot::open_to(name, pen.runner);
-    let mut junk: Vec<u16> = if w.free_slots() > 2 || runner { if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] } }
+    let food_low = food_need(pen, w) > 0 && food_held(w) < pen.food;
+    let mut junk: Vec<u16> = if !loot_trip_due(w.free_slots(), food_low) || runner { if w.inv.count(FEATHER) >= FEATHER_BANK_AT { vec![FEATHER] } else { vec![] } }
         else { w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keeps_loot(*o, pen, w)).collect() };
     // (and Larran's keys: always lost on death [LK], so banked at once like the rare talismans; slayer.rs)
     junk.extend([LAW_TALISMAN, NATURE_TALISMAN, crate::slayer::LARRANS_KEY].into_iter().filter(|t| w.has(*t)));
@@ -2447,6 +2453,29 @@ mod tests {
 
     /// a giants Steel with a full pack and no runner banks from inside the dungeon (it stood in the pen before: the bank
     /// trip was surface-only)
+    /// 2026-12-12: 26 of 28 slots (12 lobsters, bones, climbing boots, coins) sent a Steel 140 s to the bank with food in hand
+    #[test]
+    fn two_free_slots_with_food_in_hand_do_not_bank() {
+        let _t = SERIAL.lock();
+        assert!(!loot_trip_due(1, false) && !loot_trip_due(2, false), "food in hand: wait for a full pack");
+        assert!(loot_trip_due(0, false), "a full pack goes");
+        assert!(loot_trip_due(2, true) && loot_trip_due(1, true), "food low: the same visit restocks it");
+        assert!(!loot_trip_due(3, true), "room for the food: no trip");
+        ASSIGN.lock().insert("Slack Test".into(), &HOBGOBLINS);
+        crate::courier::loot::test_open("hobgoblins", false);
+        let (cx, cz) = HOBGOBLINS.camp;
+        let mut w = pen_world((cx, cz), vec![(379, 12), (crate::ids::COINS, 5)], &[]);
+        w.inv.slots = vec![Some((crate::ids::COINS, 5))];
+        w.inv.slots.extend((0..12).map(|_| Some((379, 1))));
+        w.inv.slots.extend((0..11).map(|_| Some((BONES, 1))));
+        w.inv.slots.extend([Some((3105, 1)), Some((3105, 1))]);
+        assert_eq!(w.free_slots(), 2);
+        assert!(bankable_loot("Slack Test", &w, &HOBGOBLINS).is_empty(), "12 food held: no bank trip at 2 free");
+        w.inv.slots.resize(28, Some((1095, 1)));
+        assert_eq!(w.free_slots(), 0);
+        assert!(bankable_loot("Slack Test", &w, &HOBGOBLINS).contains(&1095), "full: the junk goes");
+    }
+
     #[test]
     fn full_pack_in_the_dungeon_banks_without_a_runner() {
         let _t = SERIAL.lock();
