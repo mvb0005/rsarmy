@@ -922,6 +922,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes) -> Vec<Action> {
             Region::Surface if runes_held(w) >= 1000 && w.in_danger() => {
                 let b = site().bank;
                 let mut v = to_site_bank(w, rt);
+                if fare_gated_far(w, b) { return v; }
                 v.push(Action::WalkNear(b.0, b.1, 1));
                 v.push(Action::BankOps { booth: site().booth, ops: vec![BankOp::DepositAll(AIR_RUNE), BankOp::DepositAll(BODY_RUNE)], timeout: 30 });
                 v
@@ -1066,6 +1067,11 @@ fn to_varrock_bank(w: &World, rt: &Routes) -> Vec<Action> {
 }
 
 /// to the current site's ferry bank (Falador east for air, Edgeville for body)
+/// A fragile bot far west of the mountain: `to_site_bank`/`to_varrock_bank` return the fare gate's plan (earn a fare, or an empty hold),
+/// never a way to `dest`; a `WalkNear(dest)` appended to it is a plain walk across the map that times out for ever (Wyn Shale, Lux Dolomite,
+/// Beryl at Yanille, "walk near 3094,3491 timed out", 2026-12-11). The caller returns the plan as it is.
+fn fare_gated_far(w: &World, dest: (i32, i32)) -> bool { mountain_fragile(w) && w.dist(dest.0, dest.1) > 100 }
+
 fn to_site_bank(w: &World, rt: &Routes) -> Vec<Action> {
     let s = site();
     if w.dist(s.bank.0, s.bank.1) <= 3 { return vec![]; }
@@ -1137,10 +1143,10 @@ fn miner_plan(w: &World, rt: &Routes) -> Vec<Action> {
                 if courier == 0 || w.dist(b.0, b.1) <= 30 {
                     if w.dist(b.0, b.1) <= 3 { return vec![]; } // the session's trade hook hands them over
                     let mut v = to_site_bank(w, rt);
-                    v.push(Action::WalkNear(b.0, b.1, 1));
+                    if !fare_gated_far(w, b) { v.push(Action::WalkNear(b.0, b.1, 1)); }
                     return v;
                 }
-                if w.dist(VAR_BANK.0, VAR_BANK.1) > 3 { let mut v = to_varrock_bank(w, rt); v.push(Action::WalkNear(VAR_BANK.0, VAR_BANK.1, 1)); return v; }
+                if w.dist(VAR_BANK.0, VAR_BANK.1) > 3 { let mut v = to_varrock_bank(w, rt); if !fare_gated_far(w, VAR_BANK) { v.push(Action::WalkNear(VAR_BANK.0, VAR_BANK.1, 1)); } return v; }
                 if courier == 2 { return vec![]; } // the session's trade hook hands them to the Varrock courier
                 return vec![Action::BankOps { booth: VAR_BOOTH, ops: vec![BankOp::DepositAll(ESSENCE_NOTE)], timeout: 30 }]; // courier away: bank them
             }
@@ -1176,7 +1182,7 @@ fn bank_ferry_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
     let ess = w.inv.count(ESSENCE);
     let s = site();
     let (bank, booth) = (s.bank, s.booth);
-    let to_bank = || { let mut v = to_site_bank(w, rt); v.push(Action::WalkNear(bank.0, bank.1, 1)); v };
+    let to_bank = || { let mut v = to_site_bank(w, rt); if !fare_gated_far(w, bank) { v.push(Action::WalkNear(bank.0, bank.1, 1)); } v };
     match w.region() {
         r if r == s.region => { crate::dispatch::arrived(name); if full_load(w) || in_trade(w) { vec![] } else { vec![site::exit_altar(w)] } }
         r if site::of_region(r).is_some() => if in_trade(w) { vec![] } else { vec![site::exit_altar(w)] },
@@ -2261,7 +2267,7 @@ fn courier_plan(name: &str, w: &World, rt: &Routes) -> Vec<Action> {
             let (x, z) = if goal == 0 { VAR_BANK } else { site().bank };
             if w.dist(x, z) <= 2 { return vec![]; } // courier_tick works the desks
             let mut v = if goal == 0 { to_varrock_bank(w, rt) } else { to_site_bank(w, rt) };
-            v.push(Action::WalkNear(x, z, 1));
+            if !fare_gated_far(w, (x, z)) { v.push(Action::WalkNear(x, z, 1)); }
             v
         }
         _ => vec![],
