@@ -374,6 +374,10 @@ impl World {
     pub fn pos(&self) -> Option<(i32, i32, u8)> { self.me.pos }
     pub fn xp(&self, stat: u8) -> u32 { self.stats.get(&stat).map(|s| s.0).unwrap_or(0) }
     pub fn level(&self, stat: u8) -> u8 { self.stats.get(&stat).map(|s| s.1).unwrap_or(1) }
+    /// xp over every skill the client knows (the snapshot rows' `xp_total`)
+    pub fn xp_total(&self) -> u64 { self.stats.values().map(|s| s.0 as u64).sum() }
+    /// xp in the combat skills: attack 0, defence 1, strength 2, hitpoints 3, ranged 4, prayer 5, magic 6 (`xp_combat`)
+    pub fn xp_combat(&self) -> u64 { (0..=6u8).map(|k| self.xp(k) as u64).sum() }
     /// base (unboosted, undamaged) level from the stat's xp; 1 before the stat arrives
     pub fn base_level(&self, stat: u8) -> u8 { self.stats.get(&stat).map(|s| level_for_xp(s.0)).unwrap_or(1) }
     /// combat level as the engine computes it (Player.getCombatLevel, base levels)
@@ -583,6 +587,13 @@ mod poison_tests {
     fn msg(w: &mut World, m: &str) { let mut b = m.as_bytes().to_vec(); b.push(10); w.on_frame(prot::server::MESSAGE_GAME, &b); }
     fn hp(w: &mut World, lvl: u8) { let xp = w.stats.get(&3).map_or(1154, |s| s.0); let mut b = vec![3]; b.extend_from_slice(&xp.to_be_bytes()); b.push(lvl); w.on_frame(prot::server::UPDATE_STAT, &b); }
     fn bot(cur: u8, base_xp: u32) -> World { let mut w = World::default(); w.inv.slots = vec![None; 28]; w.stats.insert(3, (base_xp, cur)); w.frames = 1000; w }
+    #[test]
+    fn xp_totals_split_combat_from_the_rest() {
+        let mut w = World::default();
+        for (k, x) in [(0u8, 100u32), (1, 10), (2, 20), (3, 1154), (4, 5), (5, 6), (6, 7), (8, 1000), (14, 500), (20, 3)] { w.stats.insert(k, (x, 1)); }
+        assert_eq!(w.xp_combat(), 100 + 10 + 20 + 1154 + 5 + 6 + 7);
+        assert_eq!(w.xp_total(), w.xp_combat() + 1000 + 500 + 3);
+    }
 
     /// a poison of `sev` run tick by tick through on_frame (the server's frames: "You have been poisoned!" on tick 0,
     /// the timer's hits from tick 30 + `lag`, health_regen every 100 ticks from `regen0`): (tick, hp, poison_left) after each hit

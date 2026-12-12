@@ -11,7 +11,7 @@ per job: bots, bot-hours, xp per bot-hour, and the share of rows by state class:
   move    travel / walk                         supply  bank, desk, trade, shop
   wait    wait / hold / rest
 triage.py ranks failures; this ranks lost time. First baseline (2026-12-11): fleet pod 32% work / 41% idle, wood pod
-82% / 6%, RC pod 53% / 4% with 39% moving. RC jobs carry no xp in their rows yet.
+82% / 6%, RC pod 53% / 4% with 39% moving. Rows carry xp_total (all skills) since 2026-12-11; older rows fall back to sum(xp) of six skills.
 """
 import subprocess, datetime, sys
 if "--in-pod" not in sys.argv:
@@ -37,10 +37,13 @@ for l in open(f):
     except Exception: continue
     if not d.get("online",True) or not d.get("job"): continue
     j=d["job"]; n=d["name"]; c=cls(d.get("state"))
-    x=d.get("xp"); v=sum(x) if isinstance(x,list) else None
+    x=d.get("xp"); v=d["xp_total"] if isinstance(d.get("xp_total"),int) else (sum(x) if isinstance(x,list) else None)
     # no action queued but xp rose since the bot's last row: a combat shift (farm::shift_tick drives it, not the plan) is work
-    if c=="idle" and v is not None and prev.get(n) is not None and v>prev[n]: c="work"
-    if v is not None: prev[n]=v
+    # (a bot's rows from before the deploy carry the six-skill sum: don't compare it with xp_total, restart the series)
+    tot=isinstance(d.get("xp_total"),int)
+    if prev.get(n) is not None and prev[n][1]!=tot: first.pop((n,j),None); prev[n]=None
+    if c=="idle" and v is not None and prev.get(n) is not None and v>prev[n][0]: c="work"
+    if v is not None: prev[n]=(v,tot)
     rows[j][c]+=1
     if v is not None: first.setdefault((n,j),(d["t"],v)); last[(n,j)]=(d["t"],v)
 per=collections.defaultdict(list)

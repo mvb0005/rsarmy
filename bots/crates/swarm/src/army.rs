@@ -199,6 +199,9 @@ pub struct Live {
     /// walking in circles or re-planning one step, never logs a FAIL: this is how triage sees it)
     pub progress: u64,
     pub xp_sum: u64,
+    /// all-skill and combat-skill xp (World::xp_total / xp_combat): the snap rows' `xp_total`, `xp_combat`
+    pub xp_total: u64,
+    pub xp_combat: u64,
     pub inv_sig: u64,
 }
 
@@ -621,7 +624,7 @@ impl Shared {
             serde_json::json!({ "name": m.name, "job": format!("{:?}", m.job), "stage": stage::name(m.stage), "online": l.online,
                 "state": l.state, "region": l.region, "pos": l.pos, "trips": l.trips, "ess_delivered": l.ess_delivered,
                 "fails": l.fails, "last_error": l.last_error, "mining": l.mining_lvl, "energy": l.run_energy, "ess_held": l.ess_held, "inv": l.inv, "worn": l.worn, "pid": l.pid, "hp": [l.hp.0, l.hp.1], "poisoned": l.poison > 0, "poison_due": l.poison, "quests": l.quests.iter().cloned().collect::<std::collections::BTreeMap<_, _>>(),
-                "paused": self.paused.contains(&m.name) })
+                "paused": self.paused.contains(&m.name), "xp_total": l.xp_total, "xp_combat": l.xp_combat })
         }).collect();
         // one record per bot, every job, one schema (debuggability: triage, the watchdog and spectate read this)
         let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);

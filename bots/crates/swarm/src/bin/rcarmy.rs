@@ -863,6 +863,7 @@ async fn session(name: &str, mut ss: Session, mut w: World, sh: &Arc<Mutex<Share
                     l.task = task;
                     l.hp = w.stats.get(&3).map(|x| (x.1, swarm::duel::base_level(x.0))).unwrap_or((0, 0));
                     l.poison = w.poison_left();
+                    l.xp_total = w.xp_total(); l.xp_combat = w.xp_combat();
                     l.main_if = w.main_if;
                     {
                         let xp: u64 = w.stats.values().map(|x| x.0 as u64).sum();
