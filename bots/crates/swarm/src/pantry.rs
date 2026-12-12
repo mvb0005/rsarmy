@@ -136,6 +136,10 @@ pub fn cooked_stock(site: &Site) -> HashMap<u16, u32> {
 /// Cook's `wtb <raw>` is served when the pantry holds a stack (CHEF_MIN, or all it asked), else `no`. None: not the pantry's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Reply { Take, Give, No }
+/// A heard ask the owner leaves alone, pure: a Fisher's cooked want (`wtb`) off a combat shift. Its raw SELL is always answered
+/// (the guard once ignored every Fisher off shift, so each hand-in waited the full ASK_WAIT and a hot reload, which restarts
+/// the asks, made them all time out together: backlog 39, 2026-12-12).
+pub fn unserved(job: Job, buy: bool, on_shift: bool) -> bool { job == Job::Fisher && buy && !on_shift }
 pub fn decide(job: Job, ours: bool, buy: bool, obj: u16, raw: &[u16], cooked: &[u16], stock: u32, n: u32) -> Option<Reply> {
     if !ours { return None; }
     match (job, buy) {
@@ -305,7 +309,7 @@ pub fn owner_tick(name: &str, site: &'static Site, w: &World, out: &mut Out, exe
         // the lobster courier takes cooked note stacks out (to the Steels); everyone else trades by decide's rules
         let r = if is_cooked_taker(s, h.who) { courier_reply(h.buy, h.obj, &site.cooked, st)? } else {
             let ours = h.who != name && crate::fleet::desk_site_of(s, h.who).is_some_and(|d| d.name == site.name);
-            if job == Job::Fisher && !crate::farm::on_shift(h.who) { return None; }
+            if unserved(job, h.buy, crate::farm::on_shift(h.who)) { return None; }
             decide(job, ours, h.buy, h.obj, &raw, &site.cooked, st, h.n)?
         };
         let ask = chatmarket::render_ask(h.buy, h.item, h.n);
@@ -469,6 +473,14 @@ pub(crate) fn lock_probe(v: &mut Vec<(&'static str, bool)>) {
 
 #[cfg(test)]
 mod tests {
+    /// backlog 39: a Fisher off shift selling raw is answered; only its cooked want is left alone
+    #[test]
+    fn fisher_raw_sell_is_served_off_shift() {
+        assert!(!unserved(Job::Fisher, false, false));
+        assert!(unserved(Job::Fisher, true, false));
+        assert!(!unserved(Job::Fisher, true, true));
+        assert!(!unserved(Job::Cook, false, false));
+    }
     use super::*;
     use crate::chatmarket::{ask_step, parse, render_ask, render_no, render_trade, Ask, AskDo, Msg, ASK_WAIT};
     use rs_proto::chat::{pack, unpack};
