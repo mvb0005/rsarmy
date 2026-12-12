@@ -403,6 +403,9 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         let d = state(&mut s, spec);
         append_trade(&trade_record(spec.name, owner, &partner, "timeout", 0, (d.f_pick, d.f_req, d.f_open, d.f_confirm), w.frames, d.q_pick, &format!("{partner} timed out ({} s)", spec.timeout.as_secs())));
         let (pick_id, pick_ago, asked) = (d.pick_id, d.picked.map(|t| t.elapsed().as_secs_f32()), d.asked.get(&partner).map(|(t, p)| (t.elapsed().as_millis(), *p)));
+        // the owner's side: the request it heard (who, ms ago, frame; None = none since the pick), its last answer, an open chat, the giver's pid
+        let (heard, my_pid) = (d.req.as_ref().map(|(n, t, f)| (n.clone(), t.elapsed().as_millis(), *f)), s.live.get(&partner).and_then(|l| l.pid));
+        let d = state(&mut s, spec);
         d.current = None; if back { d.queue.push_back(partner.clone()); }
         s.event(format!("desk {}: {partner} timed out ({} s){}", spec.name, spec.timeout.as_secs(), if back { "; back in line" } else { "" }));
         // the giver's side (BACKLOG 37, 2026-12-12): what its exec held (Live.state is the exec label, or "at the desk" once its desk code ran), how far
@@ -412,7 +415,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             let g = s.live.get(&partner).map(|l| format!("state '{}' for {} s, pos {:?} ({} tiles from the owner), hp {:?}, main_if {:?}, online {}, msgs {:?}", l.state,
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|x| x.as_secs()).unwrap_or(0).saturating_sub(l.since), l.pos,
                 l.pos.map(|(x, z, _)| w.dist(x, z).to_string()).unwrap_or_else(|| "?".into()), l.hp, l.main_if, l.online, l.last_msgs.iter().rev().take(2).collect::<Vec<_>>())).unwrap_or_else(|| "no live".into());
-            s.event(format!("desk {}: GIVER {partner} at the timeout: picked {:?} s ago (pick {pick_id}), asked {:?} (ms ago, pick), owner window open {open}; {g}", spec.name, pick_ago, asked));
+            s.event(format!("desk {}: GIVER {partner} at the timeout: picked {:?} s ago (pick {pick_id}), asked {:?} (ms ago, pick), owner window open {open}, owner heard {heard:?} (frame {}), answered {:?} ms ago, chat {:?}, gap {gap}, giver pid {my_pid:?}; {g}", spec.name, pick_ago, asked, w.frames, ctl.answered.map(|a| a.elapsed().as_millis()), w.chat));
         }
         drop(s);
         if open { out.close_modal(); }
