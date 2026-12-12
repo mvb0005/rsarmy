@@ -3517,7 +3517,10 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
     let abar = if m.job == Job::Smith && m.anvil == Some(true) && !on_stage && !ware_turn && w.region() == Region::Surface && w.dist(abar_spec.at.0, abar_spec.at.1) <= abar_spec.radius {
         let s = sh.lock();
         // (in a window with the courier, see it through: the notes are in our pack a frame before the window closes)
-        crate::supply::station_courier(&s).filter(|c| !holds_bars_to_smith(w) && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars(w, b))))
+        // (bars in the pack the plan has no piece to smith from do not count as "smiths on": the xp lead held 7 adamant bars with adamant under
+        // XP_RESERVE, smithed nothing and never queued for the mithril the couriers held; 40k xp/h fell to 4k per 2 h, 2026-12-12)
+        let smiths_on = holds_bars_to_smith(w) && (crate::stock::making(name).is_some() || crate::supply::making(name).is_some());
+        crate::supply::station_courier(&s).filter(|c| !smiths_on && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars(w, b))))
             || (window_recent && crate::desk::in_line_locked(&s, &abar_spec, name)))
     } else { None };
     if abar.is_some() && !exec.busy() { at_desk = true; }
