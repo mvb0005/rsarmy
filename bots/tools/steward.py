@@ -428,8 +428,9 @@ def levels(ctx):
             up(fac.get(b["name"]), "attack", b.get("att"), b["name"])
         m = s.get("main") or {}
         if m.get("name"): up(fac.get(m["name"]), "rc", m.get("level"), m["name"])
-        for a, v in (s.get("potters") or {}).items(): up(fac.get(a), "craft", v.get("level"), a)   # the Crafting trainer (swarm potter.rs)
-        for a, v in (s.get("mages") or {}).items(): up(fac.get(a), "magic", v.get("level"), a)   # the Magic trainer (swarm mage.rs)
+        # (the trainers are ninth-altar Miners; one with no Bot CR (Ada Chert, Crafting 57 vs the order's 46, idled 67 min on a never-closing order, 2026-12-12) still counts for the house)
+        for a, v in (s.get("potters") or {}).items(): up(fac.get(a) or "ninth-altar", "craft", v.get("level"), a)   # the Crafting trainer (swarm potter.rs)
+        for a, v in (s.get("mages") or {}).items(): up(fac.get(a) or "ninth-altar", "magic", v.get("level"), a)   # the Magic trainer (swarm mage.rs)
         for a, v in (s.get("rangers") or {}).items(): up(fac.get(a), "ranged", v.get("level"), a)   # the Ranged trainer (swarm ranger.rs)
         fl = (s.get("fleet") or {}).get("fletching") or {}
         bands = [int(k) for k, v in (fl.get("levels_by_5") or {}).items() if v]
