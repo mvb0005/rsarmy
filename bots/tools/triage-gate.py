@@ -120,6 +120,8 @@ def idle_lines(pods, prev, min_min=60):
     return lines, sorted(now)
 
 
+DEMAND_DESKS = {"law_in", "lobster_out", "food_out", "bread_out", "ware_in", "trout_out", "cook_food"}
+DEMAND_S = 8 * 3600
 DESK_PODS = ["swarm-0", "swarm-rc-0", "swarm-wood-0"]
 DESK_PY = r"""
 import json, time, collections
@@ -149,7 +151,10 @@ def stalled_desks(quiet_s=5400, busy=20):
         for d, (age, n) in desks.items():
             # (a bursty desk is not stalled by one long gap: quiet for ten of its average gaps, at least quiet_s. law_in, 75
             # trades a day in bursts, flagged at 117 min on 2026-12-13 with nothing wrong)
-            if ":" not in d and n >= busy and max(quiet_s, 10 * 86400 // n) <= age < 86400: out[f"{pod}|{d}"] = age // 60
+            # (desks that wait for a customer to come: a Steel's food, bread or law runes, a ware order. Hours of quiet there were
+            # demand each time, 2026-12-13: six false alarms in a day. They flag only after DEMAND_S)
+            floor = DEMAND_S if d in DEMAND_DESKS else quiet_s
+            if ":" not in d and n >= busy and max(floor, 10 * 86400 // n) <= age < 86400: out[f"{pod}|{d}"] = age // 60
     return out
 
 
