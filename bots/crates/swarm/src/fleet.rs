@@ -2293,6 +2293,9 @@ pub fn station_wants_bars(s: &Shared, has: &dyn Fn(u16) -> bool) -> bool {
     s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true)).any(|m| {
         let here = s.live.get(&m.name).is_some_and(|l| l.online && l.pos.is_some_and(|(x, z, lv)| lv == 0 && (x - sx).abs().max((z - sz).abs()) <= r));
         let Some(bank) = s.fleet.bar_bank.get(&m.name).filter(|_| here) else { return false };
+        // (a full pack takes no note: anvil_bar_load gives it nothing. Nia Fisher's 28 slots kept the adamant-note courier the desk owner for good while
+        // the xp lead waited for the mithril another courier held, 2026-12-12)
+        if s.live.get(&m.name).is_some_and(|l| l.inv.iter().filter(|(_, n)| *n > 0).count() >= 28) { return false; }
         BARS.iter().any(|b| has(*b) && smiths_bar(smith_level(s, &m.name), *b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < ANVIL_BUF)
     })
 }
