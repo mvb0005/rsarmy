@@ -280,7 +280,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                         let before_inv = inv_totals(w);
                         let d = state(&mut s, sp);
                         d.queue.retain(|q| !is(q));
-                        d.current = Some(n.clone()); d.load = load; d.before = before; d.before_inv = before_inv; d.picked = Some(Instant::now()); d.progress = d.picked;
+                        d.current = Some(n.clone()); d.load = load; d.before = before; d.before_inv = before_inv; d.picked = Some(Instant::now()); d.progress = d.picked; d.pick_dist = None;
                         d.was_open = true; d.closed_at = None; d.f_pick = w.frames; d.f_req = None; d.f_open = Some(w.frames); d.f_confirm = None; d.q_pick = None;
                         d.req = None; d.pick_id += 1; d.trace = vec![(0, w.main_if)]; d.msg_pick = w.msg_seq.saturating_sub(1);
                         *ctl = DeskCtl { seen: Some(Instant::now()), ..Default::default() };
@@ -401,7 +401,10 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
     }
     if open { d.progress = Some(Instant::now()); }
     // no progress: requeue per the desk's rule
-    if d.progress.is_some_and(|t| t.elapsed() > spec.timeout) {
+    // (a far partner walks first: picked 23-28 tiles out it first asked 11 s in and the 12 s ran out at its first ask, 27 timeouts to
+    // 33 hand-ins in 30 min at coin_in, 2026-12-13. The walk gets its own time: 450 ms a tile beyond the asking range)
+    let walk = Duration::from_millis(450 * d.pick_dist.map_or(0, |x| (x - 4).clamp(0, 40)) as u64);
+    if d.progress.is_some_and(|t| t.elapsed() > spec.timeout + walk) {
         let holding = s.live.get(&partner).is_some_and(|l| d_holds(l, &s.desks[spec.name].load));
         let back = match spec.requeue { Requeue::Always => true, Requeue::IfHolding => holding, Requeue::Never => false };
         let d = state(&mut s, spec);
