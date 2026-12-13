@@ -119,6 +119,26 @@ pub struct DeskState {
     pub rates: VecDeque<(String, u32, u64)>,
 }
 
+/// Turns in a row a partner may time out before the desk benches it. Only a trade that completes clears the count, so one partner
+/// that never opens its window can no longer hold the desk by being re-queued every 20 s (Oli Forger at pantry_out: 280 timeouts
+/// in 100 min while 21 givers waited at pantry_in, 2026-12-13).
+pub const TIMEOUT_BENCH_AFTER: u32 = 3;
+/// how long such a partner sits out (the 60 s of the plain bench check, plus this much)
+pub const TIMEOUT_BENCH_EXTRA: Duration = Duration::from_secs(120);
+
+impl DeskState {
+    /// A partner's turn timed out: count it, and after TIMEOUT_BENCH_AFTER in a row bench it (every bench check reads `elapsed() < 60 s`,
+    /// so a stamp in the future holds it that much longer) and drop it from the line. Returns whether it was benched.
+    pub fn note_timeout(&mut self, partner: &str) -> bool {
+        let pf = { let e = self.partner_fails.entry(partner.to_string()).or_insert(0); *e += 1; *e };
+        if pf < TIMEOUT_BENCH_AFTER { return false; }
+        self.partner_fails.remove(partner);
+        self.benched.insert(partner.to_string(), Instant::now() + TIMEOUT_BENCH_EXTRA);
+        self.queue.retain(|n| n != partner);
+        true
+    }
+}
+
 /// per-session trade control (owner or partner)
 #[derive(Default)]
 pub struct DeskCtl {
@@ -414,8 +434,14 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
         // the owner's side: the request it heard (who, ms ago, frame; None = none since the pick), its last answer, an open chat, the giver's pid
         let (heard, my_pid) = (d.req.as_ref().map(|(n, t, f)| (n.clone(), t.elapsed().as_millis(), *f)), s.live.get(&partner).and_then(|l| l.pid));
         let d = state(&mut s, spec);
-        d.current = None; if back { d.queue.push_back(partner.clone()); }
-        s.event(format!("desk {}: {partner} timed out ({} s){}", spec.name, spec.timeout.as_secs(), if back { "; back in line" } else { "" }));
+        d.current = None;
+        let benched = d.note_timeout(&partner);
+        if back && !benched { d.queue.push_back(partner.clone()); }
+        // (the partner's side, whatever the flow: a ToPartner turn that never opens was invisible, Oli Forger 2026-12-13)
+        let pnote = s.live.get(&partner).map(|l| format!("state '{}', pos {:?}, main_if {:?}, online {}, pid {:?}, msgs {:?}", l.state, l.pos, l.main_if, l.online, l.pid, l.last_msgs.iter().rev().take(2).collect::<Vec<_>>())).unwrap_or_else(|| "no live".into());
+        s.event(format!("desk {}: {partner} timed out ({} s){}{}; asked {:?} (ms ago, pick), owner heard {:?}, owner window open {open}, chat {:?}, partner {pnote}", spec.name, spec.timeout.as_secs(),
+            if back && !benched { "; back in line" } else { "" }, if benched { format!("; {TIMEOUT_BENCH_AFTER} timeouts in a row: benched {} s", 60 + TIMEOUT_BENCH_EXTRA.as_secs()) } else { String::new() },
+            asked, heard, w.chat));
         // the giver's side (BACKLOG 37, 2026-12-12): what its exec held (Live.state is the exec label, or "at the desk" once its desk code ran), how far
         // it was, whether it asked this pick (asked: ms ago, pick id), hp, interface, last messages. At most one line per 3 s.
         if spec.flow == Flow::ToOwner && GIVER_NOTE.load(std::sync::atomic::Ordering::Relaxed) + 5 <= w.frames {
@@ -606,6 +632,21 @@ mod tests {
         let bad = trade_record("d", "Own", "Par", "timeout", 0, (100, None, None, None), 120, None, "timed out");
         assert_eq!(bad["ticks"], serde_json::json!({"answer": null, "open": null, "confirm": null, "done": null, "total": 20}));
         assert!(bad["queue"].is_null() && bad["t"].as_f64().unwrap() > 0.0);
+    }
+    /// a partner that times out TIMEOUT_BENCH_AFTER turns in a row is benched on that desk and leaves its line; the others stay
+    #[test]
+    fn timeouts_in_a_row_bench_the_partner() {
+        let mut d = DeskState::default();
+        d.queue.push_back("Oli".into()); d.queue.push_back("Ned".into());
+        assert!(!d.note_timeout("Oli")); assert!(!d.note_timeout("Oli"));
+        assert!(!d.note_timeout("Ned"));
+        assert!(d.note_timeout("Oli"));
+        assert!(d.benched.get("Oli").is_some_and(|t| t.elapsed() < Duration::from_secs(60)));
+        assert!(!d.queue.iter().any(|n| n == "Oli") && d.queue.iter().any(|n| n == "Ned"));
+        assert!(!d.benched.contains_key("Ned"));
+        // a completed trade clears the count (desk.rs's success path removes it): two more timeouts don't bench
+        d.partner_fails.remove("Ned");
+        assert!(!d.note_timeout("Ned")); assert!(!d.note_timeout("Ned"));
     }
     fn spec(flow: Flow) -> DeskSpec { DeskSpec { level: 0, name: "test", flow, at: (3200, 3200), radius: 6, timeout: Duration::from_secs(12), requeue: Requeue::Always } }
     fn shared(partner_at: (i32, i32)) -> Arc<Mutex<Shared>> {
