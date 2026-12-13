@@ -100,6 +100,10 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 42. **What fills a desk owner's pack with gems and runes** (pantry owner Ned Smith: gems 1617-1623, runes, arrows, feathers).
    Probably random-event rewards. Check the other desk owners' packs for the same; bank or drop them as they arrive.
 
+43. **Anvil Smiths have almost no ordered work** (supply.rs book, stock.rs xp mode). With kit orders an hour ahead the book
+   holds 0-4 orders; three Smiths at 88 idle by design and only the xp lead smiths, on about 530 spare mithril bars, then
+   steel. 11 anvil-side bots for one worker. Part of the economy overhaul: fewer Smiths, or real demand for their wares.
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
@@ -124,6 +128,12 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - The first sail attempt on the Karamja and Brimhaven boats (3b0c2ea1 widened the budget): rule out several bots on one officer and a leftover dialog.
 
 ## Done
+- **Smith chain stopped 2.5 h** (2026-12-12; 8d5250f6, fb708a91, 97674d97; found by the stalled-desk alarm). Three stacked causes.
+  (1) Six pilots with shift windows 161-834 min off held all 17 kit orders; their wares filled the three couriers (room 0)
+  and every anvil Smith stood "handover blocked": a pilot now orders only within an hour of its window (`KIT_AHEAD`).
+  (2) The xp lead held 7 adamant bars under XP_RESERVE: nothing to smith, yet "has bars" kept it off the bar desk.
+  (3) A level-88 Smith with a full pack wanted adamant, so the adamant courier owned the bar desk and the mithril/steel
+  courier never served the lead. After all three: the lead +19,175 xp in 30 min (150 before). `DIAG smith idle` stays.
 - **41 stalled-desk alarm** (2026-12-12; triage-gate.py `stalled_desks`). The gate prints `NEW stalled desk <pod> <desk>` once
   when a desk with 20+ trades in the last day has none for 90 min. It cannot tell a demand lull from a stall (first run
   flagged bread_out and food_out, both waiting for Steels to ask). The fish_guild chat-fallback KNOWN entry is removed:
