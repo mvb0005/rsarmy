@@ -186,6 +186,13 @@ pub fn making(smith: &str) -> Option<&'static Gear> { MAKING.lock().get(smith).a
 static HANDING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 /// The Smith holds notes it withdrew for the courier recently: its bank steps keep them in the pack.
 pub fn keep_certs(smith: &str) -> bool { HANDING.lock().get(smith).is_some_and(|t| t.elapsed() < HAND_HOLD) }
+/// when a top-level Smith last withdrew bar notes for the xp lead (fleet.rs handback_bar): not again within BACK_REST
+static BACK: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+const BACK_REST: Duration = Duration::from_secs(120);
+/// a bar hand-back withdraw is due (none in the last BACK_REST)
+pub fn back_due(smith: &str) -> bool { BACK.lock().get(smith).is_none_or(|t| t.elapsed() >= BACK_REST) }
+/// the withdraw step is issued: starts the BACK_REST clock
+pub fn back_mark(smith: &str) { BACK.lock().insert(smith.to_string(), Instant::now()); }
 /// A hand-over is due: HAND_MIN pieces or more banked that the Quartermaster wants (`wanted`), none held as notes, a courier stationed at the anvils, and no
 /// withdraw in the last HAND_HOLD.
 pub fn hand_due(smith: &str, w: &World, courier_here: bool, wanted: &dyn Fn(u16) -> bool) -> bool {
@@ -202,7 +209,9 @@ pub fn handover(smith: &str, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<(Stri
     // (in the window the notes have left the pack for the offer: count them there, or the hand-over ends mid-trade and nobody
     // accepts; every ware_in window sat 20 s to the watchdog, 2026-11-25)
     let offered = |c: u16| if crate::army::in_trade(w) { w.trade_mine.count(c) } else { 0 };
-    let load: Vec<(u16, u32)> = STOCK.iter().filter(|s| w.inv.count(s.1) + offered(s.1) > 0).map(|s| (s.1, 0)).collect();
+    let mut load: Vec<(u16, u32)> = STOCK.iter().filter(|s| w.inv.count(s.1) + offered(s.1) > 0).map(|s| (s.1, 0)).collect();
+    // (a top-level Smith's bar notes back to the xp lead, fleet.rs handback_give)
+    if let Some(b) = { let s = sh.lock(); crate::fleet::handback_give(&s, smith, &|c| w.inv.count(c) + offered(c)) } { load.push(b); }
     if load.is_empty() { return None; }
     let spec = crate::supply::ware_desk();
     if !w.pos().is_some_and(|(x, z, l)| l == 0 && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius) { return None; }
@@ -218,7 +227,8 @@ static OFFER: LazyLock<Mutex<HashMap<String, (Instant, Vec<(u16, u32)>)>>> = Laz
 pub fn ware_load(s: &Shared, partner: &str) -> Option<Vec<(u16, u32)>> {
     if !s.roster.iter().any(|m| m.name == partner && m.job == Job::Smith) { return None; }
     let l = s.live.get(partner)?;
-    let v: Vec<(u16, u32)> = STOCK.iter().filter(|st| l.inv.iter().any(|(o, n)| *o == st.1 && *n > 0)).map(|st| (st.1, 0)).collect();
+    let mut v: Vec<(u16, u32)> = STOCK.iter().filter(|st| l.inv.iter().any(|(o, n)| *o == st.1 && *n > 0)).map(|st| (st.1, 0)).collect();
+    v.extend(crate::fleet::handback_give(s, partner, &|c| l.inv.iter().filter(|(o, _)| *o == c).map(|(_, n)| *n).sum()));
     if !v.is_empty() { return Some(v); }
     // (mid-window: the notes are in its offer; its hand-over think said so within the last 30 s)
     OFFER.lock().get(partner).filter(|(t, v)| t.elapsed() < Duration::from_secs(30) && !v.is_empty()).map(|(_, v)| v.clone())

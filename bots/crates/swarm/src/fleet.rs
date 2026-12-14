@@ -2286,6 +2286,34 @@ pub fn anvil_wants_bars_buf(w: &World, bar: u16, buf: u32) -> bool {
 pub fn anvil_buf(s: &Shared, name: &str) -> u32 { if xp_lead(s).as_deref() == Some(name) { LEAD_BUF } else { ANVIL_BUF } }
 /// what the xp lead keeps ahead (pack + bank): two courier loads (supply.rs BAR_GIVE)
 pub const LEAD_BUF: u32 = 120;
+/// The bar a Smith at the top level (the lead's pick skips it: nothing more to gain) hands back to the xp lead: the first bar of the
+/// lead's xp list (stock.rs xp_bars, best xp first) that the lead holds under LEAD_BUF and this Smith holds over ANVIL_BUF. The 88s
+/// banked 5-6k steel and mithril while the lead stood idle with the furnace keepers dry (backlog 44, 2026-12-14).
+pub fn handback_bar(s: &Shared, name: &str) -> Option<u16> {
+    let lead = xp_lead(s).filter(|l| l != name)?;
+    s.roster.iter().find(|m| m.name == name && m.job == Job::Smith && !m.retired && m.anvil == Some(true))?;
+    if !s.live.get(name).is_some_and(|l| l.online) || smith_level(s, name)? < crate::stock::top_level() { return None; }
+    let lvl = smith_level(s, &lead)?;
+    let made = bar_counts(s);
+    handback_pick(&crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0), &crate::toll::reserve), lvl,
+        &|b| bars_all_of(s, &lead, b), &|b| bars_all_of(s, name, b))
+}
+/// `handback_bar`'s choice from the lead's xp bars: what the lead holds (`lead_has`) and this Smith holds (`mine`)
+pub fn handback_pick(xp: &[(u16, u32)], lead_lvl: u8, lead_has: &dyn Fn(u16) -> u32, mine: &dyn Fn(u16) -> u32) -> Option<u16> {
+    xp.iter().map(|(b, _)| *b).find(|b| smiths_bar(Some(lead_lvl), *b) && lead_has(*b) < LEAD_BUF && mine(*b) > ANVIL_BUF)
+}
+/// The notes this top-level Smith offers the station courier now: (the bar's note, how many: BAR_GIVE at most, `held` of them in
+/// pack and offer). Only while the courier holds under a load of that bar (one load at a time: the lead takes it at the bar desk, and
+/// a courier left holding notes nobody takes starved the wares, 2026-11-24).
+pub fn handback_give(s: &Shared, name: &str, held: &dyn Fn(u16) -> u32) -> Option<(u16, u32)> {
+    let bar = handback_bar(s, name)?;
+    let cert = bar_cert(bar);
+    let n = held(cert).min(crate::supply::BAR_GIVE);
+    let courier = crate::supply::station_courier(s)?;
+    let c = s.live.get(&courier)?;
+    let has: u32 = c.inv.iter().filter(|(o, _)| *o == bar || *o == cert).map(|(_, n)| *n).sum();
+    (n > 0 && has < crate::supply::BAR_GIVE).then_some((cert, n))
+}
 /// An anvil Smith of this Smithing level (None: not known yet) can use `bar`: it reaches the stock's lowest piece of it (adamant: the
 /// med helm, 73). Bars handed to one under it sat in its bank for good, and the bar runs went on for it (slice 4: three 67-68 anvils)
 pub fn smiths_bar(level: Option<u8>, bar: u16) -> bool { level.is_none_or(|l| l >= crate::stock::bar_level(bar)) }
@@ -2805,8 +2833,11 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     let wares = if !anvil { vec![] } else { crate::supply::keep_wares(&m.name, &w.inv.slots.iter().flatten().map(|(o, _)| *o).collect::<Vec<_>>(), &|o| w.inv.count(o)) };
     // (and the stock notes it just took out for the courier, stock.rs hand_ops)
     let hand_certs = anvil && crate::stock::keep_certs(&m.name);
+    // (a top-level Smith's bar notes for the xp lead stay in the pack: handback_bar)
+    let hb = if anvil { let s = sh.lock(); handback_bar(&s, &m.name) } else { None };
+    let hb_cert = hb.map(bar_cert);
     let junk_ops = |keep: &[u16]| -> Vec<BankOp> {
-        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) && !wares.contains(o) && !(hand_certs && crate::stock::is_cert(*o))).collect();
+        let mut v: Vec<u16> = w.inv.slots.iter().flatten().map(|(o, _)| *o).filter(|o| !keep.contains(o) && !wares.contains(o) && Some(*o) != hb_cert && !(hand_certs && crate::stock::is_cert(*o))).collect();
         v.sort(); v.dedup(); v.into_iter().map(BankOp::DepositAll).collect()
     };
     // smith only once everything is smelted (2026-11-17: at 15-19 a dagger takes 1 bar, so "bars >= per" sent a
@@ -2833,7 +2864,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         }
     }
     // the Carrier's noted bars (supply.rs anvil_bar_desk): into the bank (a deposit un-notes them), the book's bar out unnoted
-    if anvil && BARS.iter().any(|b| w.inv.count(bar_cert(*b)) > 0) {
+    if anvil && BARS.iter().any(|b| Some(bar_cert(*b)) != hb_cert && w.inv.count(bar_cert(*b)) > 0) {
         let (bid, bx, bz) = VAR_W_BOOTH;
         let v = go(rt, w, (bx - 1, bz), &[], 3)?;
         if !v.is_empty() { return Some(v); }
@@ -2872,6 +2903,19 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         let mut ops = junk_ops(&[HAMMER]);
         ops.extend(crate::stock::hand_ops(&m.name, w, &|o| crate::stock::wanted(&sh.lock(), o)));
         return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
+    }
+    // a top-level Smith's banked bars back to the xp lead: out as notes (the courier takes BAR_GIVE a trade, the think's ware_in handover)
+    if let Some(b) = hb.filter(|b| anvil && !smithing && w.bank_seen && w.inv.count(bar_cert(*b)) == 0 && w.bank.count(*b) > ANVIL_BUF) {
+        if crate::stock::back_due(&m.name) {
+            let (bid, bx, bz) = VAR_W_BOOTH;
+            let v = go(rt, w, (bx - 1, bz), &[], 3)?;
+            if !v.is_empty() { return Some(v); }
+            let mut ops = junk_ops(&[HAMMER]);
+            ops.push(BankOp::Withdraw { obj: b, got: bar_cert(b), noted: true, min: 1 });
+            crate::stock::back_mark(&m.name);
+            sh.lock().event(format!("[rcarmy] {}: BARS back to the lead: {} x {b} out as notes, {} a trade", m.name, w.bank.count(b), crate::supply::BAR_GIVE));
+            return Some(vec![Action::BankOps { booth: (bid, bx, bz), ops, timeout: 60 }]);
+        }
     }
     if anvil && !smithing {
         // no bars of this kind in the pack or the bank: wait beside the anvils for the courier's bars (the think joins the
@@ -4101,6 +4145,39 @@ mod bar_desk_tests {
         s.fleet.bar_keeper = Some("Nia Fisher".into());
         s.fleet.bar_dry.insert("Nia Fisher".into(), Instant::now());
         assert_eq!(bar_keeper(&s).as_deref(), Some("Zed Sawyer"));
+    }
+
+    /// backlog 44: a top-level Smith hands back to the lead only a bar the lead wants (under LEAD_BUF, in its xp list) and it holds over ANVIL_BUF
+    #[test]
+    fn handback_only_what_the_lead_wants() {
+        let xp = [(MITHRIL_BAR, 28), (STEEL_BAR, 28)];
+        let none = |_: u16| 0;
+        assert_eq!(handback_pick(&xp, 85, &none, &|b| if b == STEEL_BAR { 3000 } else { 0 }), Some(STEEL_BAR));
+        assert_eq!(handback_pick(&xp, 85, &none, &|_| 3000), Some(MITHRIL_BAR), "best xp first");
+        assert_eq!(handback_pick(&xp, 85, &|b| if b == MITHRIL_BAR { LEAD_BUF } else { 0 }, &|_| 3000), Some(STEEL_BAR), "the lead is full of mithril");
+        assert_eq!(handback_pick(&xp, 85, &|_| LEAD_BUF, &|_| 3000), None, "the lead is full");
+        assert_eq!(handback_pick(&xp, 85, &none, &|_| ANVIL_BUF), None, "it keeps its own buffer");
+        assert_eq!(handback_pick(&[(ADAMANT_BAR, 8)], 60, &none, &|_| 3000), None, "a bar the lead cannot smith");
+    }
+
+    /// the 88s hand back; the lead and furnace Smiths do not, and one load at a time
+    #[test]
+    fn handback_gives_one_load_to_the_station_courier() {
+        let mut s = Shared::default();
+        for (n, lvl, xp) in [("Cora Miller", 85u8, 1_000_000u32), ("Zed Cooper", 88, 1_900_000)] {
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) });
+            s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, lvl], [0, 0, 0, 0, 0, xp]));
+            s.live.insert(n.into(), Live { online: true, ..Default::default() });
+        }
+        s.fleet.bar_bank.insert("Zed Cooper".into(), [(STEEL_BAR, 9000)].into_iter().collect());
+        assert_eq!(xp_lead(&s).as_deref(), Some("Cora Miller"));
+        assert_eq!(handback_bar(&s, "Cora Miller"), None, "the lead keeps its own");
+        assert_eq!(handback_bar(&s, "Zed Cooper"), Some(STEEL_BAR));
+        s.live.get_mut("Zed Cooper").unwrap().online = false;
+        assert_eq!(handback_bar(&s, "Zed Cooper"), None, "offline");
+        s.live.get_mut("Zed Cooper").unwrap().online = true;
+        s.fleet.bar_bank.insert("Cora Miller".into(), [(STEEL_BAR, LEAD_BUF)].into_iter().collect());
+        assert_eq!(handback_bar(&s, "Zed Cooper"), None, "the lead holds LEAD_BUF");
     }
 
     /// a Smith holding a piece's worth of bars smiths on instead of queuing at the bar desk for another kind (full pack: no slot for the notes)
