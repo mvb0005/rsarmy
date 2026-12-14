@@ -2340,7 +2340,7 @@ fn bars_of(s: &Shared, name: &str, bar: u16) -> u32 { s.live.get(name).map(|l| l
 /// unnoted bars only (what a Steel can be handed)
 fn raw_bars_of(s: &Shared, name: &str, bar: u16) -> u32 { s.live.get(name).map(|l| l.inv.iter().filter(|(o, _)| *o == bar).map(|(_, n)| *n).sum()).unwrap_or(0) }
 /// one bar type a Smith holds plus what its bank held when last seen
-fn bars_all_of(s: &Shared, name: &str, bar: u16) -> u32 { bars_of(s, name, bar) + s.fleet.bar_bank.get(name).and_then(|x| x.get(&bar)).copied().unwrap_or(0) }
+pub(crate) fn bars_all_of(s: &Shared, name: &str, bar: u16) -> u32 { bars_of(s, name, bar) + s.fleet.bar_bank.get(name).and_then(|x| x.get(&bar)).copied().unwrap_or(0) }
 /// bars of every type a bot holds (the keeper is the smith holding the most)
 fn bars_all(s: &Shared, name: &str) -> u32 { BARS.iter().map(|b| bars_all_of(s, name, *b)).sum() }
 /// bars still owed to the Steels in line (what they registered, less what they hold)
