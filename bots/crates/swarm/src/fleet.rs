@@ -2282,6 +2282,10 @@ pub fn anvil_wants_bars_buf(w: &World, bar: u16, buf: u32) -> bool {
     smiths_bar(w.stats.get(&STAT_SMITHING).map(|x| x.1), bar)
         && w.inv.count(bar) + w.inv.count(bar_cert(bar)) + if w.bank_seen { w.bank.count(bar) } else { buf } < buf
 }
+/// the pack has a free slot, or a stack of `bar`'s note, for the courier's bars (supply.rs anvil_bar_load gives a full pack nothing). A lead holding
+/// 27 steel bars and its hammer queued at the bar desk for more, never got a load, and sat there with its plan (and `making`) frozen: 0 Smithing xp
+/// for 2 h (2026-12-14)
+pub fn pack_takes_bar(w: &World, bar: u16) -> bool { w.free_slots() > 0 || w.inv.count(bar_cert(bar)) > 0 }
 /// the bars this anvil Smith keeps ahead: LEAD_BUF for the xp lead (it smiths every bar it gets), ANVIL_BUF for the rest
 pub fn anvil_buf(s: &Shared, name: &str) -> u32 { if xp_lead(s).as_deref() == Some(name) { LEAD_BUF } else { ANVIL_BUF } }
 /// what the xp lead keeps ahead (pack + bank): two courier loads (supply.rs BAR_GIVE)
@@ -3594,7 +3598,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         // XP_RESERVE, smithed nothing and never queued for the mithril the couriers held; 40k xp/h fell to 4k per 2 h, 2026-12-12)
         let smiths_on = holds_bars_to_smith(w) && (crate::stock::making(name).is_some() || crate::supply::making(name).is_some());
         let buf = anvil_buf(&s, name);
-        crate::supply::station_courier(&s).filter(|c| !smiths_on && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars_buf(w, b, buf))))
+        crate::supply::station_courier(&s).filter(|c| !smiths_on && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars_buf(w, b, buf) && pack_takes_bar(w, b))))
             || (window_recent && crate::desk::in_line_locked(&s, &abar_spec, name)))
     } else { None };
     if abar.is_some() && !exec.busy() { at_desk = true; }
@@ -4071,6 +4075,15 @@ mod bar_desk_tests {
         assert!(!anvil_wants_bars(&w, IRON_BAR));
         w.inv.slots = vec![Some((2354, 20))];
         assert!(!anvil_wants_bars(&w, STEEL_BAR), "notes held count");
+    }
+    /// a full pack (27 bars and the hammer) takes no note: the Smith does not queue at the bar desk, the plan runs and smiths
+    #[test]
+    fn full_pack_does_not_queue_for_bars() {
+        let mut w = World::default();
+        w.inv.slots = vec![Some((STEEL_BAR, 1)); 27]; w.inv.slots.push(Some((HAMMER, 1)));
+        assert!(!pack_takes_bar(&w, STEEL_BAR));
+        w.inv.slots.pop();
+        assert!(pack_takes_bar(&w, STEEL_BAR));
     }
     /// the station courier mid-trade (its stack in the window: Live shows no bars) keeps the desks
     #[test]
