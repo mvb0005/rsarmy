@@ -3873,6 +3873,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         // (bind first: an `if let` keeps the guard alive through its block, and partner_tick locks Shared → deadlock, 2026-11-17)
         let t = treasurer(&sh.lock());
         if let Some(t) = t { crate::desk::partner_tick(name, &t, spec, load, w, out, sh, &mut ss.dctl); }
+        // (a walk to the Treasurer that makes no progress, e.g. from inside the Lumbridge church: the web walker opens the doors)
+        if let (Some((x, z)), Some(p)) = (ss.dctl.take_travel(), w.pos()) { exec.set(vec![Action::Travel(Goal::near(p.2, x, z, 0))]); }
     }
     else if book_give { crate::supply::deliver_serve(name, w, out, exec, sh, &mut ss.give); }
     else if m.job == Job::Smith && at_desk {

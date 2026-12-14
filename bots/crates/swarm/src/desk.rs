@@ -159,9 +159,28 @@ pub struct DeskCtl {
     mismatch_since: Option<u64>,
     /// partner: last move click toward the owner (it walks over before asking)
     walked: Option<Instant>,
+    /// partner: (when, our tile, distance to the owner) at the first far-walk click of this stretch; see `walk_stuck`
+    walk_ref: Option<(Instant, (i32, i32), i32)>,
+    /// partner: the owner's tile when the walk made no progress: the caller hands the bot to the web walker (doors) with `take_travel`
+    travel: Option<(i32, i32)>,
+}
+
+/// how long a partner's click-walk toward the owner may leave it where it was before the web walker takes over
+const WALK_STUCK_AFTER: Duration = Duration::from_secs(6);
+/// true when a far partner's walk has made no progress for WALK_STUCK_AFTER: still within 1 tile of where the stretch began
+/// and no closer to the owner. (A wall or shut door in between: the click-walk never gets closer, 2026-12-14.) Re-arms itself.
+fn walk_stuck(r: &mut Option<(Instant, (i32, i32), i32)>, now: Instant, pos: (i32, i32), dist: i32) -> bool {
+    match *r {
+        Some((t, p, d)) if (p.0 - pos.0).abs().max((p.1 - pos.1).abs()) < 2 && dist >= d => {
+            if now.duration_since(t) >= WALK_STUCK_AFTER { *r = None; true } else { false }
+        }
+        _ => { *r = Some((now, pos, dist)); false }
+    }
 }
 
 impl DeskCtl {
+    /// the owner's tile to Travel to when the partner's walk got stuck (once per detection)
+    pub fn take_travel(&mut self) -> Option<(i32, i32)> { self.travel.take() }
     /// the last think a trade window was up (the caller's own "no other op within 3 s of a window" guards read it)
     pub fn seen(&self) -> Option<Instant> { self.seen }
     /// a trade window was up within `d`: the caller's planner and ops wait (between the two trade screens `main_if` is
@@ -539,7 +558,7 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
         let has_load = spec.flow != Flow::ToOwner || load.iter().any(|(o, _)| w.inv.count(*o) > 0);
         if d.current.as_deref() != Some(name) && !d.queue.iter().any(|n| n == name) && !in_trade(w) && has_load { d.queue.push_back(name.to_string()); }
         if d.current.as_deref() != Some(name) {
-            ctl.turn = None;
+            ctl.turn = None; ctl.walk_ref = None;
             // an open confirm screen with the owner that no turn of ours owns (the desk lost the turn mid-window and followed it:
             // still reachable after the legacy desk went): accept it, or it sits 20 s to the watchdog (Tia Glazer at qm_iron, 13 incidents, 2026-11-22)
             if spec.flow == Flow::ToPartner && w.main_if == Some(IF_TRADECONFIRM) && window_partner(w).is_some_and(|p| p.eq_ignore_ascii_case(owner))
@@ -556,6 +575,12 @@ pub fn partner_tick(name: &str, owner: &str, spec: &DeskSpec, load: &Load, w: &W
     // the Treasurer and timed out every turn, 2026-11-17)
     if let Some((ox, oz, _)) = owner_at {
         if !in_trade(w) && w.dist(ox, oz) > 4 {
+            if let Some((px, pz, _)) = w.pos() {
+                if walk_stuck(&mut ctl.walk_ref, Instant::now(), (px, pz), w.dist(ox, oz)) {
+                    ctl.travel = Some((ox, oz));
+                    sh.lock().event(format!("{name}: desk {}: walk to the owner stuck at ({px},{pz}), {} tiles from {owner}; travelling", spec.name, w.dist(ox, oz)));
+                }
+            }
             if ctl.walked.is_none_or(|t| t.elapsed() > Duration::from_millis(1800)) { out.move_click(ox, oz, true); ctl.walked = Some(Instant::now()); }
             return true;
         }
@@ -624,6 +649,21 @@ pub fn status(s: &Shared, spec: &DeskSpec) -> serde_json::Value {
 mod tests {
     use super::*;
 
+    #[test]
+    fn walk_stuck_detects_no_progress() {
+        let t0 = Instant::now();
+        let mut r = None;
+        assert!(!walk_stuck(&mut r, t0, (3240, 3215), 6));
+        assert!(!walk_stuck(&mut r, t0 + Duration::from_secs(3), (3240, 3215), 6));
+        assert!(walk_stuck(&mut r, t0 + Duration::from_secs(6), (3240, 3216), 6)); // 1 tile of jitter, no closer
+        assert!(!walk_stuck(&mut r, t0 + Duration::from_secs(7), (3240, 3215), 6)); // re-armed
+        // progress (closer, or moved on) restarts the clock
+        let mut r = None;
+        assert!(!walk_stuck(&mut r, t0, (3240, 3215), 20));
+        assert!(!walk_stuck(&mut r, t0 + Duration::from_secs(5), (3240, 3213), 18));
+        assert!(!walk_stuck(&mut r, t0 + Duration::from_secs(10), (3240, 3213), 18));
+        assert!(walk_stuck(&mut r, t0 + Duration::from_secs(11), (3240, 3213), 18));
+    }
     #[test]
     fn trade_record_schema() {
         let ok = trade_record("d", "Own", "Par", "ok", 5, (100, Some(102), Some(104), Some(106)), 108, Some(3), "");
