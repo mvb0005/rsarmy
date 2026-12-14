@@ -2249,7 +2249,9 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     // the furnace side can fill comes first below: an open adamant order waiting on 4 of 8 bars held the lead's steel back for 4 min
     if let Some(lead) = xp_lead(s).and_then(|l| anvils.iter().copied().find(|m| m.name == l)) {
         let made = bar_counts(s);
-        for x in short_of(crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0), &crate::toll::reserve), &[lead]) {
+        // (the lead keeps LEAD_BUF ahead: a run that started at under 20 bars left Cora Miller 14 of 31 min with none, 2026-12-14)
+        let ahead: Vec<(u16, u32)> = crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0), &crate::toll::reserve).into_iter().map(|(b, per)| (b, per.max(LEAD_BUF))).collect();
+        for x in short_of(ahead, &[lead]) {
             if !short.iter().any(|(b, _)| *b == x.0) { short.push(x); }
         }
     }
@@ -2274,10 +2276,16 @@ pub fn holds_bars_to_smith(w: &World) -> bool {
 }
 /// an anvil Smith wants the courier's `bar` now: fewer than ANVIL_BUF of that bar in the pack (unnoted or noted) and the bank
 /// (any type counted against a steel run kept the Smiths "full" of iron while the book waited for steel)
-pub fn anvil_wants_bars(w: &World, bar: u16) -> bool {
+pub fn anvil_wants_bars(w: &World, bar: u16) -> bool { anvil_wants_bars_buf(w, bar, ANVIL_BUF) }
+/// `anvil_wants_bars` with the Smith's own buffer (`anvil_buf`)
+pub fn anvil_wants_bars_buf(w: &World, bar: u16, buf: u32) -> bool {
     smiths_bar(w.stats.get(&STAT_SMITHING).map(|x| x.1), bar)
-        && w.inv.count(bar) + w.inv.count(bar_cert(bar)) + if w.bank_seen { w.bank.count(bar) } else { ANVIL_BUF } < ANVIL_BUF
+        && w.inv.count(bar) + w.inv.count(bar_cert(bar)) + if w.bank_seen { w.bank.count(bar) } else { buf } < buf
 }
+/// the bars this anvil Smith keeps ahead: LEAD_BUF for the xp lead (it smiths every bar it gets), ANVIL_BUF for the rest
+pub fn anvil_buf(s: &Shared, name: &str) -> u32 { if xp_lead(s).as_deref() == Some(name) { LEAD_BUF } else { ANVIL_BUF } }
+/// what the xp lead keeps ahead (pack + bank): two courier loads (supply.rs BAR_GIVE)
+pub const LEAD_BUF: u32 = 120;
 /// An anvil Smith of this Smithing level (None: not known yet) can use `bar`: it reaches the stock's lowest piece of it (adamant: the
 /// med helm, 73). Bars handed to one under it sat in its bank for good, and the bar runs went on for it (slice 4: three 67-68 anvils)
 pub fn smiths_bar(level: Option<u8>, bar: u16) -> bool { level.is_none_or(|l| l >= crate::stock::bar_level(bar)) }
@@ -2296,7 +2304,7 @@ pub fn station_wants_bars(s: &Shared, has: &dyn Fn(u16) -> bool) -> bool {
         // (a full pack takes no note: anvil_bar_load gives it nothing. Nia Fisher's 28 slots kept the adamant-note courier the desk owner for good while
         // the xp lead waited for the mithril another courier held, 2026-12-12)
         if s.live.get(&m.name).is_some_and(|l| l.inv.iter().filter(|(_, n)| *n > 0).count() >= 28) { return false; }
-        BARS.iter().any(|b| has(*b) && smiths_bar(smith_level(s, &m.name), *b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < ANVIL_BUF)
+        BARS.iter().any(|b| has(*b) && smiths_bar(smith_level(s, &m.name), *b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < anvil_buf(s, &m.name))
     })
 }
 /// the bars an anvil Smith keeps ahead (pack + bank): the ferry takes 2.5 min a way, and a Smith that waited for the courier at 0 bars
@@ -3541,7 +3549,8 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         // (bars in the pack the plan has no piece to smith from do not count as "smiths on": the xp lead held 7 adamant bars with adamant under
         // XP_RESERVE, smithed nothing and never queued for the mithril the couriers held; 40k xp/h fell to 4k per 2 h, 2026-12-12)
         let smiths_on = holds_bars_to_smith(w) && (crate::stock::making(name).is_some() || crate::supply::making(name).is_some());
-        crate::supply::station_courier(&s).filter(|c| !smiths_on && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars(w, b))))
+        let buf = anvil_buf(&s, name);
+        crate::supply::station_courier(&s).filter(|c| !smiths_on && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars_buf(w, b, buf))))
             || (window_recent && crate::desk::in_line_locked(&s, &abar_spec, name)))
     } else { None };
     if abar.is_some() && !exec.busy() { at_desk = true; }
@@ -4131,9 +4140,13 @@ mod bar_desk_tests {
         // the furnace Smith banks 30k steel
         s.fleet.bar_bank.insert("Cy Chandl".into(), [(STEEL_BAR, 30_000)].into_iter().collect());
         assert_eq!(anvil_short(&s), Some((STEEL_BAR, 30_000)), "the lead has none: a bar run");
-        // the lead holds a pack-full: no run; the other anvil Smith holding none does not ask for xp bars
+        // the lead holds a pack-full, under LEAD_BUF: the run starts before it is out
         s.live.get_mut("Zed Cooper").unwrap().inv = vec![(STEEL_BAR, 27)];
+        assert_eq!(anvil_short(&s), Some((STEEL_BAR, 30_000)));
+        // LEAD_BUF held and banked: no run; the other anvil Smith holding none does not ask for xp bars
+        s.fleet.bar_bank.insert("Zed Cooper".into(), [(STEEL_BAR, LEAD_BUF)].into_iter().collect());
         assert_eq!(anvil_short(&s), None);
+        s.fleet.bar_bank.remove("Zed Cooper");
         // the reserve: the steel the Smiths hold is under it, so none goes to xp
         s.live.get_mut("Zed Cooper").unwrap().inv.clear();
         s.fleet.bar_bank.insert("Cy Chandl".into(), [(STEEL_BAR, 3_000)].into_iter().collect());

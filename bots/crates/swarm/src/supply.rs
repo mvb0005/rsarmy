@@ -753,7 +753,7 @@ pub fn anvil_bar_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
     let lvl = crate::fleet::smith_level(s, partner);
     let (obj, have) = objs.map(|o| (o, count(&c.inv, o))).filter(|(o, n)| *n > 0 && crate::fleet::bar_type(*o).is_some_and(|b| crate::fleet::smiths_bar(lvl, b)
         // (only a bar it wants: Zed Cooper queued for adamant and was handed 60 steel notes, the 88s' banks hold 5.6k steel while the xp lead waited, 2026-12-13)
-        && crate::fleet::bars_all_of(s, partner, b) < crate::fleet::ANVIL_BUF))
+        && crate::fleet::bars_all_of(s, partner, b) < crate::fleet::anvil_buf(s, partner)))
         .max_by_key(|(o, n)| (crate::fleet::bar_type(*o) != Some(*o), *n))?;
     let noted = crate::fleet::bar_type(obj) != Some(obj);
     let room = if noted { if used < 28 || count(&p.inv, obj) > 0 { u32::MAX } else { 0 } } else { 28usize.saturating_sub(used).saturating_sub(2) as u32 };
