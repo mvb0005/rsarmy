@@ -104,9 +104,10 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    holds 0-4 orders; three Smiths at 88 idle by design and only the xp lead smiths, on about 530 spare mithril bars, then
    steel. 11 anvil-side bots for one worker. Part of the economy overhaul: fewer Smiths, or real demand for their wares.
 
-44. **About 7,000 steel and 1,000 mithril bars sit in three level-88 Smiths' banks** (Zed Cooper, Zed Sawyer, Nia Fisher;
-   from before dc0e2cd9). The xp lead cannot draw them and makes about 15k xp per 30 min against 21k before. Have the
-   88s hand their surplus above ANVIL_BUF back (to a courier or the Quartermaster). Exit: the lead over 20k per 30 min.
+44. **The level-88 Smiths' banked bars** (Zed Sawyer 1,996 steel and 387 mithril, Nia Fisher 1,445 and 207, Zed Cooper unread,
+   2026-12-14) still have no way to the lead: a non-lead anvil Smith over ANVIL_BUF of a bar the lead wants would hand a
+   BAR_GIVE load to the station courier (ware_in). The rate exit is met without it: faa2d00b (the lead keeps LEAD_BUF 120
+   ahead) took Cora Miller from 18.2k to 26.8k xp per 30 min with no idle minute. Do this when the furnace side runs dry.
 45. **Ada Chert and Gwen Opalis have no Bot record** (504 records exist; the sync that makes them). And no clay is produced
    (Quartermaster clay 0): a new Crafting order would stall the potter again.
 46. **Why a partner asks for a trade its window never opens** (desk.rs timeout line: asked, owner heard, partner state).
