@@ -104,6 +104,14 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    holds 0-4 orders; three Smiths at 88 idle by design and only the xp lead smiths, on about 530 spare mithril bars, then
    steel. 11 anvil-side bots for one worker. Part of the economy overhaul: fewer Smiths, or real demand for their wares.
 
+44. **About 7,000 steel and 1,000 mithril bars sit in three level-88 Smiths' banks** (Zed Cooper, Zed Sawyer, Nia Fisher;
+   from before dc0e2cd9). The xp lead cannot draw them and makes about 15k xp per 30 min against 21k before. Have the
+   88s hand their surplus above ANVIL_BUF back (to a courier or the Quartermaster). Exit: the lead over 20k per 30 min.
+45. **Ada Chert and Gwen Opalis have no Bot record** (504 records exist; the sync that makes them). And no clay is produced
+   (Quartermaster clay 0): a new Crafting order would stall the potter again.
+46. **Why a partner asks for a trade its window never opens** (desk.rs timeout line: asked, owner heard, partner state).
+   Oli Forger 280 times, Lux Smith once with its exec in 'travel to'. Read the next few lines before fixing.
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
@@ -128,6 +136,18 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 - The first sail attempt on the Karamja and Brimhaven boats (3b0c2ea1 widened the budget): rule out several bots on one officer and a leftover dialog.
 
 ## Done
+- **Pantry blocked 100 min by one Cook** (2026-12-13; 85293263). A timed-out partner went straight back in line with no limit
+  (pantry_out is Requeue::Always) and pantry_out is tried before pantry_in on the owner's one turn: Oli Forger timed out 280
+  times and 21 Fishers waited. Three timeouts in a row now bench a partner 180 s on every desk (`note_timeout`). After:
+  23 in / 23 out per 30 min. Not found: why Oli's window never opened (the timeout line now logs the partner's side).
+- **Bars to Smiths that do not want them** (2026-12-13; dc0e2cd9). `anvil_bar_load` gave a queued Smith the courier's biggest
+  stack whether it wanted that bar or not: three level-88 Smiths banked about 7,000 steel and 1,000 mithril while the xp
+  lead held none. The load is now only bars the Smith wants. The lead: +14,950 xp in 30 min (about 2k per 20 min before).
+- **Coin desk: a far Thief's walk** (2026-12-13; dfbdfdce). The turn timeout adds 450 ms a tile beyond 4. Two hours after:
+  0 timeouts (70 before), Thieves' xp +3%, coins handed in 160k against 208k (not explained; the packs were not checked).
+- **Trainer with no Bot record** (2026-12-13; 2b6f7c6c, steward.py). A closed-loop wait: Ada Chert potted for a Crafting 46
+  order at 57 with no clay anywhere, because her level was never counted. Trainers without a record count for ninth-altar.
+- **Slayer pens get the door trip** (2026-12-12; 0933fabb, 60 s gap). Bo Steel stood an hour outside the Dark Warriors' Fortress.
 - **Smith chain stopped 2.5 h** (2026-12-12; 8d5250f6, fb708a91, 97674d97; found by the stalled-desk alarm). Three stacked causes.
   (1) Six pilots with shift windows 161-834 min off held all 17 kit orders; their wares filled the three couriers (room 0)
   and every anvil Smith stood "handover blocked": a pilot now orders only within an hour of its window (`KIT_AHEAD`).
