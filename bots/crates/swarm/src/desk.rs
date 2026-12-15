@@ -200,6 +200,11 @@ fn near(l: &Live, spec: &DeskSpec) -> bool {
     l.online && l.pos.is_some_and(|(x, z, lv)| lv == spec.level && (x - spec.at.0).abs().max((z - spec.at.1).abs()) <= spec.radius)
 }
 
+/// A queued pantry partner whose exec moved on (its live state is a bank, a travel, a walk: not "at the desk", which only a think that
+/// ran its desk code publishes) never asks: picking it cost the desk the 20 s timeout, ~10 per 30 min at pantry_in/pantry_out
+/// (BACKLOG 47, 2026-12-14). It leaves the line and re-queues itself when its desk code runs again. Pantry desks only.
+fn left_the_desk(spec: &DeskSpec, l: &Live) -> bool { spec.name.starts_with("pantry_") && l.state != "at the desk" }
+
 /// the partner being served at this desk
 pub fn current(sh: &Arc<Mutex<Shared>>, spec: &DeskSpec) -> Option<String> { sh.lock().desks.get(spec.name).and_then(|d| d.current.clone()) }
 /// anyone waiting or being served
@@ -343,6 +348,7 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
                 let Some(n) = state(&mut s, spec).queue.pop_front() else { break };
                 if state(&mut s, spec).benched.get(&n).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { continue; }
                 if !s.live.get(&n).is_some_and(|l| near(l, spec)) { continue; } // walked off: it requeues when back
+                if s.live.get(&n).is_some_and(|l| left_the_desk(spec, l)) { continue; } // its exec is elsewhere (bank, travel): it requeues itself
                 let Some(mut load) = load_for(&s, spec, &n) else { continue };
                 // a giver is picked only if its live inventory holds the load (coin_in thieves were picked empty-handed after a trade, a death or a stale queue entry, 2026-11-22)
                 if spec.flow == Flow::ToOwner && !s.live.get(&n).is_some_and(|l| d_holds(l, &load)) { continue; }
@@ -854,5 +860,15 @@ mod window_tests {
         assert!(owner_tick("Q", &[&sp], &w, &mut out, &sh, &mut ctl, &any));
         let s = sh.lock(); let d = &s.desks["test"];
         assert_eq!(d.current.as_deref(), Some("V")); assert!(d.queue.iter().any(|n| n == "P"));
+    }
+
+    #[test]
+    fn a_pantry_partner_off_the_desk_is_not_picked() {
+        let mk = |name: &'static str| DeskSpec { level: 0, name, flow: Flow::ToPartner, at: (3200, 3200), radius: 6, timeout: Duration::from_secs(12), requeue: Requeue::Always };
+        let live = |st: &str| Live { online: true, pos: Some((3201, 3200, 0)), state: st.into(), ..Default::default() };
+        assert!(left_the_desk(&mk("pantry_out"), &live("bank at booth 2213 (2585,3419)")));
+        assert!(left_the_desk(&mk("pantry_in"), &live("travel to 0,2616,3396~3")));
+        assert!(!left_the_desk(&mk("pantry_out"), &live("at the desk")));
+        assert!(!left_the_desk(&mk("coin_in"), &live("travel to 0,2616,3396~3")), "other desks unchanged");
     }
 }
