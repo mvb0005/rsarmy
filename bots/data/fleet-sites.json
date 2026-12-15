@@ -22956,8 +22956,8 @@
    ],
    "ore": 453,
    "cert": 454,
-   "flush": 15,
-   "haul": 30
+   "flush": 27,
+   "haul": 54
   },
   {
    "name": "coal_lumbridge_swamp",
@@ -23013,8 +23013,8 @@
    ],
    "ore": 453,
    "cert": 454,
-   "flush": 15,
-   "haul": 75
+   "flush": 27,
+   "haul": 135
   },
   {
    "name": "coal_barbarian_village",
@@ -23055,8 +23055,8 @@
    ],
    "ore": 453,
    "cert": 454,
-   "flush": 15,
-   "haul": 75
+   "flush": 27,
+   "haul": 135
   },
   {
    "name": "coal_dark_wizards_tower",
@@ -23087,8 +23087,8 @@
    ],
    "ore": 453,
    "cert": 454,
-   "flush": 15,
-   "haul": 30
+   "flush": 27,
+   "haul": 54
   },
   {
    "name": "mithril_falador_underground",
@@ -23134,8 +23134,8 @@
    ],
    "ore": 447,
    "cert": 448,
-   "flush": 5,
-   "haul": 10
+   "flush": 7,
+   "haul": 14
   },
   {
    "name": "mithril_lumbridge_swamp",
@@ -23181,8 +23181,8 @@
    ],
    "ore": 447,
    "cert": 448,
-   "flush": 5,
-   "haul": 25
+   "flush": 7,
+   "haul": 35
   },
   {
    "name": "mithril_pirates_hideout",
@@ -23223,8 +23223,8 @@
    ],
    "ore": 447,
    "cert": 448,
-   "flush": 5,
-   "haul": 10
+   "flush": 7,
+   "haul": 14
   },
   {
    "name": "adamantite_lumbridge_swamp",

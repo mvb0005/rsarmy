@@ -346,7 +346,8 @@ def ore_sites(ore, partial=False, wild=False, walk=False):
         b = FAL_W_BOOTH if wild_grp else min(IRON_BOOTHS, key=lambda b: max(abs(b[1] - above[0]), abs(b[2] - above[1])))
         if not wild_grp and max(abs(b[1] - above[0]), abs(b[2] - above[1])) > 120: continue
         assert not (under and any(DWARF_MINE[0] <= x <= DWARF_MINE[2] and DWARF_MINE[1] <= z <= DWARF_MINE[3] for x, z in grp)), f'{ore} rocks in the Dwarven Mine box: {grp}'
-        flush = max(5, min(28, round(1500 / t['respawn'])))
+        # (45 min of respawns, was 25: qm_in is one desk and a coal Digger spent 22% of an hour in its line at 15 notes a visit, 2026-12-15)
+        flush = max(5, min(28, round(2700 / t['respawn'])))
         # a bank within 100 tiles of the Quartermaster: notes every 2 loads (5 loads of coal at the guild is ~75 min a Digger)
         near_qm = max(abs(b[1] - QM_SPOT[0]), abs(b[2] - QM_SPOT[1])) <= 100
         # (an underground site is named after its bank above: the guild's centre is nearest Falador's park label)

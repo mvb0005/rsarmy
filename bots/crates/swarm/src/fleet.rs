@@ -4673,6 +4673,8 @@ mod ore_tests {
         assert_eq!(f(IRON).0, 28);
         assert!(f(COAL).0 < 28 && f(MITHRIL_ORE).0 < f(COAL).0, "{:?} {:?}", f(COAL), f(MITHRIL_ORE));
         assert!(f(MITHRIL_ORE).1 < f(COAL).1 && f(COAL).1 < f(IRON).1);
+        // qm_in is one desk: a coal Digger spent 22% of an hour in its line at 15 notes a visit, so a visit carries ~45 min of ore (2026-12-15)
+        assert!(f(COAL).0 >= 25 && f(MITHRIL_ORE).0 >= 7, "{:?} {:?}", f(COAL), f(MITHRIL_ORE));
     }
 
     /// slice 2: coal at the Mining Guild (gen-fleet-sites.py underground ore): Mining 60, banked on the surface, outside the
