@@ -943,8 +943,8 @@ impl Exec {
                 if until.eval(w, self.st.msg0) { Status::Done }
                 // a pickpocket mark we can't walk to ("I can't reach that!" three times): bar it for every job and fail now (Fen Beryl, BankFerry, 2026-11-26: the rc pod's failure path never barred it)
                 // (not while stunned: a failed pick stuns, the movecheck cancels our walk to the mark and the engine answers "I can't reach that!" for a mark beside us; five BankFerries barred both Yanille men that way, 2026-11-30)
-                else if *op == 3 && w.msg_since(self.st.msg0, "I can't reach that") && !w.msg_since(self.st.msg0, "stunned") && elapsed > Duration::from_secs(6) { crate::fleet::bar_mark(*nid); return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
-                else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { if *op == 3 { crate::fleet::bar_mark(*nid); } return self.fail(format!("op{op} npc #{nid}: gone or timed out")); }
+                else if *op == 3 && w.msg_since(self.st.msg0, "I can't reach that") && !w.msg_since(self.st.msg0, "stunned") && elapsed > Duration::from_secs(6) { crate::fleet::bar_mark(*nid); return self.fail(format!("op{op} npc #{nid}: gone or timed out{}", op3_diag(w, *nid, self.st.msg0, elapsed))); }
+                else if elapsed > Duration::from_secs(*timeout) || !w.npcs.list.iter().any(|n| n.nid == *nid) { if *op == 3 { crate::fleet::bar_mark(*nid); } return self.fail(format!("op{op} npc #{nid}: gone or timed out{}", if *op == 3 { op3_diag(w, *nid, self.st.msg0, elapsed) } else { String::new() })); }
                 else {
                     if since_send >= Duration::from_secs(3) { out.op_npc(*op, *nid); self.st.last_send = Some(now); }
                     Status::Running
@@ -1634,4 +1634,14 @@ mod tests {
         }
         assert!(!e.busy());
     }
+}
+
+/// Why a pickpocket click gave up, for the log: " [24s in_view=true dist=2 attempts=3 fails=0 stunned=0 combat=0 cant_reach=0]".
+/// 12,000 "op3 npc #N: gone or timed out" an hour from the Lumbridge Thieves (2026-12-15) could not be told apart as a mark that left view
+/// (cheap), 30 s of clicks that never landed, or stun/combat refusals.
+pub(crate) fn op3_diag(w: &World, nid: u16, msg0: u64, elapsed: Duration) -> String {
+    let n = |s: &str| w.recent.iter().filter(|(q, m)| *q > msg0 && m.contains(s)).count();
+    let npc = w.npcs.list.iter().find(|x| x.nid == nid);
+    format!(" [{}s in_view={} dist={} attempts={} fails={} stunned={} combat={} cant_reach={}]", elapsed.as_secs(), npc.is_some(),
+        npc.map(|x| w.dist(x.x, x.z)).unwrap_or(-1), n("You attempt to pick"), n("You fail to pick"), n("You've been stunned"), n("during combat"), n("I can't reach that"))
 }
