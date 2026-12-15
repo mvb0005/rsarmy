@@ -941,6 +941,9 @@ impl Exec {
             }
             Action::OpNpcId { op, nid, until, timeout } => {
                 if until.eval(w, self.st.msg0) { Status::Done }
+                // another thief found this mark out of reach after we began: end now (the planner deals the next unbarred mark)
+                // instead of clicking 8-13 s more for the same "I can't reach that!" (70 Lumbridge Thieves share one mark: 6,000 fails/h, 2026-12-15)
+                else if *op == 3 && self.st.started.is_some_and(|t| crate::fleet::barred_since(*nid, t)) { Status::Done }
                 // a pickpocket mark we can't walk to ("I can't reach that!" three times): bar it for every job and fail now (Fen Beryl, BankFerry, 2026-11-26: the rc pod's failure path never barred it)
                 // (not while stunned: a failed pick stuns, the movecheck cancels our walk to the mark and the engine answers "I can't reach that!" for a mark beside us; five BankFerries barred both Yanille men that way, 2026-11-30)
                 else if *op == 3 && w.msg_since(self.st.msg0, "I can't reach that") && !w.msg_since(self.st.msg0, "stunned") && elapsed > Duration::from_secs(6) { crate::fleet::bar_mark(*nid); return self.fail(format!("op{op} npc #{nid}: gone or timed out{}", op3_diag(w, *nid, self.st.msg0, elapsed))); }

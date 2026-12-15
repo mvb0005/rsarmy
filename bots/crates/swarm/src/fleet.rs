@@ -1112,6 +1112,9 @@ static BAD_TAKES: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
 static BAD_NPCS: Mutex<Vec<(u16, Instant)>> = Mutex::new(Vec::new());
 /// bar a pickpocket mark we couldn't reach (any job: the rc pod's bots fail outside the fleet's handler)
 pub(crate) fn bar_mark(nid: u16) { let mut b = BAD_NPCS.lock(); b.retain(|e| e.1.elapsed() < BAD_NPC_FOR); b.push((nid, Instant::now())); }
+/// was `nid` barred (BAD_NPCS) after `since`? A click already running on it ends early (exec OpNpcId)
+pub(crate) fn barred_since(nid: u16, since: Instant) -> bool { bars_after(&BAD_NPCS.lock(), nid, since) }
+fn bars_after(bars: &[(u16, Instant)], nid: u16, since: Instant) -> bool { bars.iter().any(|(n, t)| *n == nid && *t > since) }
 const BAD_NPC_FOR: Duration = Duration::from_secs(600); // 90 s retried an unreachable mark every 30 s till the 12th failure relogged (Fen Beryl, 2026-11-26)
 /// goal keys ("0,2596,3105~3") a Travel failed on with "no safe path": earn_fare skips them for 10 min instead of
 /// retrying until the 12th failure relogs (Wyn Dyer at Yanille, 2026-11-22)
@@ -3960,6 +3963,14 @@ mod bar_desk_tests {
         let lapsed = [(10, now), (11, now), (12, now - BAD_NPC_FOR - Duration::from_secs(1))];
         assert_eq!(thief_mark(&near, &lapsed), Some(12));
         assert_eq!(thief_mark(&[], &bars), None);
+    }
+    #[test]
+    fn a_running_click_ends_only_for_a_bar_made_after_it_began() {
+        let t0 = Instant::now();
+        let later = t0 + Duration::from_secs(5);
+        assert!(bars_after(&[(7, later)], 7, t0));
+        assert!(!bars_after(&[(7, t0 - Duration::from_secs(60))], 7, t0)); // barred before: the fallback mark is clicked
+        assert!(!bars_after(&[(8, later)], 7, t0));
     }
     use crate::army::Live;
 
