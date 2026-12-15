@@ -104,14 +104,15 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    holds 0-4 orders; three Smiths at 88 idle by design and only the xp lead smiths, on about 530 spare mithril bars, then
    steel. 11 anvil-side bots for one worker. Part of the economy overhaul: fewer Smiths, or real demand for their wares.
 
-44. **The level-88 Smiths' banked bars** (Zed Sawyer 1,996 steel and 387 mithril, Nia Fisher 1,445 and 207, Zed Cooper unread,
-   2026-12-14) still have no way to the lead: a non-lead anvil Smith over ANVIL_BUF of a bar the lead wants would hand a
-   BAR_GIVE load to the station courier (ware_in). The rate exit is met without it: faa2d00b (the lead keeps LEAD_BUF 120
-   ahead) took Cora Miller from 18.2k to 26.8k xp per 30 min with no idle minute. Do this when the furnace side runs dry.
+44. Done (2026-12-14/15): the lead keeps LEAD_BUF 120 ahead (faa2d00b), the level-88 Smiths hand banked bars back through
+   ware_in (267f7080), and a full pack no longer queues at bar_anvil (30737346; the lead stood 106 min with 27 steel bars).
+   Lead 18k -> 25-31k xp per 30 min. Open: why the lead had no making target with 27 steel bars (read `DIAG smith idle` next time).
 45. **Ada Chert and Gwen Opalis have no Bot record** (504 records exist; the sync that makes them). And no clay is produced
    (Quartermaster clay 0): a new Crafting order would stall the potter again.
-46. **Why a partner asks for a trade its window never opens** (desk.rs timeout line: asked, owner heard, partner state).
-   Oli Forger 280 times, Lux Smith once with its exec in 'travel to'. Read the next few lines before fixing.
+46. Done for coin_in (9fc918f0): the partner stood inside the Lumbridge church, its click-walk to the owner never got closer, so
+   it never asked. Now it travels after 6 s without progress. Other desks keep the click-walk; extend if they show it.
+47. **A partner that walks off stays in the pantry queue** (pantry_out/pantry_in timeouts with partner state 'travel to' or
+   'bank at booth', ~10 per 30 min, 20 s each). Drop it from the queue when it leaves the desk radius or its state leaves the desk.
 
 ## Later
 
