@@ -243,9 +243,16 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub log: Option<u16>, #[serde(default)] pub crew: Option<usize>,
     #[serde(default)] pub bank_load: bool, #[serde(default)] pub fletch: bool,
     /// a Mining training site (minetrain.rs, gen-fleet-sites.py TRAIN): one Digger works every rock, the ore dropped, under Mining 85
-    #[serde(default)] pub train: bool }
+    #[serde(default)] pub train: bool,
+    /// a thieving crew assigned by `thieve_squad` (the highest Thieving first), never dealt by best_site nor rebalanced: its size
+    /// (docs/BACKLOG.md 49). `pickers`: Thieves per shared mark (0 = one mark for the whole crew, Lumbridge's rule)
+    #[serde(default)] pub squad: Option<usize>, #[serde(default)] pub pickers: usize }
 
 impl Site {
+    /// the site's crew is assigned, not dealt (wood/casket crews and the thieving squad)
+    pub fn assigned(&self) -> bool { self.crew.is_some() || self.squad.is_some() }
+    /// marks the site's Thieves share: one per `pickers` of the crew (a site without `pickers` has one for all)
+    pub fn marks(&self) -> usize { if self.pickers == 0 { 1 } else { self.cap.div_ceil(self.pickers).max(1) } }
     /// raw fish the desk takes in
     pub fn raw_ids(&self) -> &[u16] { if self.raw.is_empty() { &RAW_FISH } else { &self.raw } }
     /// everything a Cook may hold besides raw fish: cooked and burnt
@@ -453,7 +460,7 @@ fn gate_mountain(w: &World, rt: &Routes, p: Vec<Action>) -> Vec<Action> {
 fn holds(s: &Shared, name: &str, obj: u16) -> bool { s.live.get(name).is_some_and(|l| l.online && l.inv.iter().any(|(o, n)| *o == obj && *n > 0)) }
 /// a site this bot may be dealt: level, reachable (and the fares), and the tier's tool in its pack
 fn can_deal(s: &Shared, name: &str, x: &Site, freed: bool) -> bool {
-    s.fleet.mode.deals(&x.kind) && x.crew.is_none() && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name) && (can_cross_to(s, name, x) || (freed && x.ore.is_some()))
+    s.fleet.mode.deals(&x.kind) && !x.assigned() && skill_level(s, name, &x.skill) >= x.min && !site_unreachable(&x.name) && !bot_skips(name, &x.name) && (can_cross_to(s, name, x) || (freed && x.ore.is_some()))
         && x.tool.is_none_or(|t| holds(s, name, t)) && crate::minetrain::deal_ok(s, name, x)
 }
 fn best_site(s: &Shared, name: &str) -> Option<Site> { best_site_with(s, name, &orders()) }
@@ -478,6 +485,36 @@ fn best_site_with(s: &Shared, name: &str, orders: &[Order]) -> Option<Site> {
             (std::cmp::Reverse(og), l >= x.cap && !og, std::cmp::Reverse(band), std::cmp::Reverse(d), l * 1000 / x.cap.max(1), x.name.clone())
         })
         .cloned()
+}
+
+/// The thieving squads (docs/BACKLOG.md 49): each squad site is filled to its size with the Thieves of the highest Thieving (name
+/// breaks ties: deterministic), one move per vacancy within the budget. A member is kept (no churn as levels move); over size, the
+/// lowest Thieving goes back to site work. Never an Unbanked oath-sworn, nor a Thief under the site's level.
+fn thieve_squad(s: &mut Shared, moves: &mut usize) {
+    let Some(all) = try_sites() else { return };
+    for site in all.sites.iter().filter(|x| x.kind == "thieve" && x.squad.is_some()) {
+      while *moves < 4 {
+        let size = site.squad.unwrap_or(0);
+        let on: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && m.site.as_deref() == Some(site.name.as_str())).map(|m| m.name.clone()).collect();
+        if on.len() > size {
+            let Some(n) = on.iter().min_by_key(|n| (skill_level(s, n, "thieve"), std::cmp::Reverse((*n).clone()))).cloned() else { continue };
+            s.event(format!("{n}: {} squad over size ({} of {size}) → site work", site.name, on.len()));
+            assign_job(s, &n); *moves += 1;
+            continue;
+        }
+        if on.len() == size { break; }
+        let Some(n) = squad_pick(s, site) else { break };
+        let (cur, lvl) = (s.roster.iter().find(|m| m.name == n).and_then(|m| m.site.clone()).unwrap_or_default(), skill_level(s, &n, "thieve"));
+        if let Some(m) = member_mut(s, &n) { m.site = Some(site.name.clone()); }
+        s.event(format!("{n}: {cur} → {} squad ({} of {size}; Thieving {lvl})", site.name, on.len() + 1));
+        s.save_roster(); *moves += 1;
+      }
+    }
+}
+/// the next Thief for a squad site: the highest Thieving (then the lowest name) of those not already in it
+fn squad_pick(s: &Shared, site: &Site) -> Option<String> {
+    s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && m.site.as_deref() != Some(site.name.as_str()) && !crate::oath::member(s, &m.name) && skill_level(s, &m.name, &site.skill) >= site.min)
+        .max_by_key(|m| (skill_level(s, &m.name, &site.skill), std::cmp::Reverse(m.name.clone()))).map(|m| m.name.clone())
 }
 
 /// A hub Digger (west of White Wolf Mountain) whose ore the stock holds plenty of (gap <= 0: iron, 142k notes, 2026-11-25):
@@ -602,7 +639,7 @@ fn order_moved(name: &str) { let mut m = ORDER_MOVED.lock(); m.retain(|e| e.1.el
 /// moved by an order within ORDER_DWELL. It spends rebalance's move budget like any other move.
 fn order_move(s: &Shared, name: &str, c: &Site, b: &Site) -> Option<&'static str> { order_move_with(s, name, c, b, &orders()) }
 fn order_move_with(s: &Shared, name: &str, c: &Site, b: &Site, orders: &[Order]) -> Option<&'static str> {
-    if c.name == b.name || c.crew.is_some() || order_dwelling(name) { return None; }
+    if c.name == b.name || c.assigned() || order_dwelling(name) { return None; }
     let gap = order_gaps_with(s, name, orders);
     if !gap.get(&b.name).is_some_and(|g| *g > 0) { return None; }
     if gap.get(&c.name).is_some_and(|g| *g > 0) { return None; }
@@ -772,6 +809,7 @@ fn rebalance(s: &mut Shared) {
         // the toll wood tiers (maples, yews, magic trees): crewed to their targets, never dealt (wood.rs)
         crate::wood::crews(s, &mut moves);
     }
+    if mode != FleetMode::Wood { thieve_squad(s, &mut moves); }
     assign_smith_roles(s);
     // everything else: carriers, smiths, cooks (never in the wood process: its roster file
     // still lists the other groups' accounts)
@@ -849,7 +887,7 @@ fn rebalance(s: &mut Shared) {
         if moves >= 4 { break; }
         let Some(c) = sites().site(&cur) else { continue };
         // a crew stays (wood.rs, casket.rs fill and shed their own: the level band moved the first casket Fisher back to the guild in a minute)
-        if c.crew.is_some() { continue; }
+        if c.assigned() { continue; }
         let Some(b) = best_site(s, &name) else { continue };
         if b.name == cur || (site_load(s, &b.name, &name) >= b.cap && pin_site_with(s, &name, &orders()).as_deref() != Some(b.name.as_str())) { continue; }
         let over = site_load(s, &cur, "") > c.cap;
@@ -1105,6 +1143,25 @@ fn thief_mark(near: &[(u16, i32)], bars: &[(u16, Instant)]) -> Option<u16> {
         .or_else(|| near.iter().max_by_key(|(n, _)| (age(*n), std::cmp::Reverse(*n))).map(|(n, _)| *n))
 }
 
+/// The mark of the Thief in crew slot `slot` at a site of `marks` marks: one mark (marks 1) is the whole crew's `thief_mark`; with
+/// more, the nearest `marks` unbarred ones are shared round-robin by slot (two farmers, two marks, ~8 pickers each). All barred:
+/// the oldest bar, as `thief_mark`. Bars are per npc, so each site's marks have their own.
+fn site_mark(near: &[(u16, i32)], bars: &[(u16, Instant)], slot: usize, marks: usize) -> Option<u16> {
+    if marks <= 1 { return thief_mark(near, bars); }
+    let barred = |nid: u16| bars.iter().any(|(n, t)| *n == nid && t.elapsed() < BAD_NPC_FOR);
+    let mut ok: Vec<(i32, u16)> = near.iter().filter(|(n, _)| !barred(*n)).map(|(n, d)| (*d, *n)).collect();
+    ok.sort();
+    ok.truncate(marks);
+    if ok.is_empty() { return thief_mark(near, bars); }
+    Some(ok[slot % ok.len()].1)
+}
+/// the Thief's place in its site's crew: its index among the site's members by name (stable while the crew is)
+fn crew_slot(s: &Shared, site: &str, name: &str) -> usize {
+    let mut v: Vec<&str> = s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired && m.job == Job::Thief).map(|m| m.name.as_str()).collect();
+    v.sort();
+    v.iter().position(|n| *n == name).unwrap_or(0)
+}
+
 /// ground coin stacks a thief failed to take: (x, z, when)
 static BAD_TAKES: Mutex<Vec<(i32, i32, Instant)>> = Mutex::new(Vec::new());
 /// npcs a thief timed out on (walked into a building with a shut door, out of reach): every thief skips them for
@@ -1282,6 +1339,11 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // west of White Wolf Mountain without the boat fares the site is out of reach (exposed 332 > 330): thieve the
             // western marks (earn_fare) until the fares are in the purse, then the walk crosses by boat (2026-11-22: Pip Delver)
             if west_without_fares(w) { if let Some(v) = earn_fare(w, rt) { return v; } }
+            // a far site's Thief with a batch walks to the Treasurer at the Lumbridge spot (an empty plan there: the coin desk runs);
+            // without the batch it walks back (after a death the respawn is at Lumbridge: the same walk)
+            if hand_in_trip(site, w.inv.count(COINS)) {
+                if let Some(t) = treasury_spot() { if let Some(v) = go(rt, w, t, &cands(LUMBRIDGE_SITE, &["spawn", "tower"]), 3) { return v; } }
+            }
             let Some(v) = go(rt, w, c, &cands(&site.name, &["spawn", "tower"]), 3) else { return lost(&site.name) };
             if !v.is_empty() && w.dist(c.0, c.1) > 25 { return v; }
             // one mark for the whole crew (user, 2026-11-17: preferred): the person nearest the site center, minus any
@@ -1291,7 +1353,8 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let bars: Vec<(u16, Instant)> = BAD_NPCS.lock().clone();
             let near: Vec<(u16, i32)> = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25)
                 .map(|n| (n.nid, (n.x - c.0).abs().max((n.z - c.1).abs()))).collect();
-            let mark = thief_mark(&near, &bars);
+            let slot = if site.marks() > 1 { crew_slot(&sh.lock(), &site.name, &m.name) } else { 0 };
+            let mark = site_mark(&near, &bars, slot, site.marks());
             // Done only on a pick (or a dead mark). A fail stuns for 8 ticks, during which the server drops op3
             // without a word (pickpocket.rs2: `%stunned > map_clock` → return); the action re-clicks every 3 s and
             // gets through once the stun is over. 2026-11-17: ending on "You fail" made the next click land in the
@@ -1812,7 +1875,7 @@ const WEST_MARKS: [(i32, i32); 2] = [(2596, 3105), (2567, 3083)];
 const EARN_MIN_HP: u8 = 6;
 const EARN_RESUME_HP: u8 = 9;
 pub(crate) fn earn_fare(w: &World, rt: &Routes) -> Option<Vec<Action>> {
-    let site = sites().sites.iter().find(|x| x.kind == "thieve")?;
+    let site = lumbridge_site()?;
     // Lumbridge when we can get there; past White Wolf Mountain without the two boat fares we can't (the mountain's
     // exposure is over MAX_RISK), so the nearest reachable men and women west of it (Yanille). Rhea Hewer, 14 coins at
     // (the mountain box's own x 2850..2870 counts as west, like army::mountain_fragile: Wyn Steel at 2855,3439 had no mark, held 28 min, 2026-11-26)
@@ -2186,7 +2249,13 @@ pub fn fletch_swaps_for_test(s: &mut Shared, moves: &mut usize) { fletch_swaps(s
 /// a thief hands in its coins once it holds this many (deaths drop the stack where it fell: don't carry a fortune)
 const THEFT_BATCH: u32 = 2000;
 /// the treasury stands at the thieving spot (thieves never walk to it)
-pub fn treasury_spot() -> Option<(i32, i32)> { sites().sites.iter().find(|x| x.kind == "thieve").map(|x| (x.center[0], x.center[1])) }
+pub fn treasury_spot() -> Option<(i32, i32)> { lumbridge_site().map(|x| (x.center[0], x.center[1])) }
+/// the Lumbridge thieving site: the treasury, the coin desks, earn_fare and the Unbanked's fallback stand on it (never "the first thieve site")
+pub const LUMBRIDGE_SITE: &str = "thieve_lumbridge";
+pub fn lumbridge_site() -> Option<&'static Site> { try_sites().and_then(|s| s.site(LUMBRIDGE_SITE)) }
+/// A Thief of a far site (a squad's farm) holding a batch walks to the Treasurer at the Lumbridge spot to hand in: its coins are
+/// worth a trip once it holds THEFT_BATCH, and Lumbridge's own Thieves are already at the desk (they never walk to it).
+fn hand_in_trip(site: &Site, coins: u32) -> bool { site.name != LUMBRIDGE_SITE && coins >= THEFT_BATCH }
 pub fn coin_in_desk() -> crate::desk::DeskSpec {
     // radius 25: thieves pickpocket marks up to 25 tiles from the spot (at 10, a thief at its mark fell out of its own
     // trade and the owner ended the turn mid-trade: 28 confirm screens left to the 20 s watchdog, 2026-11-17)
@@ -3276,7 +3345,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         let mut s = sh.lock();
         // the Unbanked are never dealt a site by the fleet: a siteless one thieves (oath.rs)
         if crate::oath::member(&s, name) {
-            let t = sites().sites.iter().find(|x| x.kind == "thieve").map(|x| x.name.clone());
+            let t = lumbridge_site().map(|x| x.name.clone());
             if let Some(mm) = member_mut(&mut s, name) { mm.job = Job::Thief; mm.site = t.clone(); }
             s.event(format!("{name}: Unbanked, site {:?} → {t:?} (thieving)", m.site)); s.save_roster();
             drop(s); exec.set(vec![]); return None;
@@ -5086,7 +5155,7 @@ mod fish_tier_tests {
     #[test]
     fn sworn_thief_drops_instead_of_banking() {
         load();
-        let site = sites().sites.iter().find(|x| x.kind == "thieve").expect("a thieving site").clone();
+        let site = lumbridge_site().expect("the Lumbridge thieving site").clone();
         let sh = Arc::new(Mutex::new(Shared::default()));
         let m = mem("Hob Cutpurse", Job::Thief, &site.name);
         let mut w = World::default();
@@ -5102,6 +5171,93 @@ mod fish_tier_tests {
         assert!(!v.iter().any(|a| matches!(a, Action::BankOps { .. } | Action::Bank { .. })), "{v:?}");
         assert!(matches!(v.first(), Some(Action::Drop { keep }) if keep == &vec![COINS]), "{v:?}");
         assert_eq!(site_load(&sh.lock(), &site.name, ""), before - 1);
+    }
+
+    fn thieves(s: &mut Shared, n: usize, site: &str, lvl: impl Fn(usize) -> u8) {
+        for i in 0..n {
+            let name = format!("T{i:02}");
+            s.roster.push(mem(&name, Job::Thief, site));
+            s.fleet.stats.insert(name.clone(), ([1, 1, 1, 1, lvl(i), 1], [0; 6]));
+            s.live.insert(name, Live { online: true, ..Default::default() });
+        }
+    }
+
+    /// the farm site is a squad: the 10 highest Thieving (names break ties), never dealt, and Lumbridge keeps the treasury
+    #[test]
+    fn the_farm_squad_is_the_ten_best_thieves() {
+        load();
+        let farm = sites().site("thieve_farms").expect("farm site").clone();
+        assert_eq!((farm.kind.as_str(), farm.cap, farm.min, farm.squad, farm.pickers, farm.npcs.clone()), ("thieve", 10, 10, Some(10), 8, vec![7]));
+        assert_eq!(farm.marks(), 2);
+        assert_eq!(sites().site(LUMBRIDGE_SITE).unwrap().marks(), 1, "Lumbridge: one mark for the crew");
+        assert_eq!(treasury_spot(), Some((3226, 3222)));
+        let mut s = Shared::default();
+        // levels 1..=30 by index: the top ten are T20..T29
+        thieves(&mut s, 30, LUMBRIDGE_SITE, |i| (i + 1) as u8);
+        for _ in 0..3 { let mut moves = 0; thieve_squad(&mut s, &mut moves); }
+        let mut on: Vec<String> = s.roster.iter().filter(|m| m.site.as_deref() == Some("thieve_farms")).map(|m| m.name.clone()).collect();
+        on.sort();
+        assert_eq!(on, (20..30).map(|i| format!("T{i:02}")).collect::<Vec<_>>());
+        assert_eq!(s.roster.iter().filter(|m| m.site.as_deref() == Some(LUMBRIDGE_SITE)).count(), 20);
+        // nobody is dealt the farm; a squad member is not rebalanced away
+        assert_ne!(best_site(&s, "T00").map(|x| x.name), Some("thieve_farms".into()));
+        // a full squad stays as it is when levels move; a vacancy goes to the best of the rest
+        s.fleet.stats.insert("T00".into(), ([1, 1, 1, 1, 99, 1], [0; 6]));
+        let mut moves = 0; thieve_squad(&mut s, &mut moves); assert_eq!(moves, 0);
+        member_mut(&mut s, "T25").unwrap().site = None;
+        thieve_squad(&mut s, &mut moves);
+        assert_eq!(s.roster.iter().find(|m| m.name == "T00").unwrap().site.as_deref(), Some("thieve_farms"));
+        // only 4 moves per pass; under level 10 never picked
+        let mut s2 = Shared::default();
+        thieves(&mut s2, 12, LUMBRIDGE_SITE, |i| if i < 6 { 5 } else { 20 });
+        for _ in 0..4 { let mut m = 0; thieve_squad(&mut s2, &mut m); }
+        assert_eq!(s2.roster.iter().filter(|m| m.site.as_deref() == Some("thieve_farms")).count(), 6, "only the six at level 20");
+        let mut s3 = Shared::default();
+        thieves(&mut s3, 12, LUMBRIDGE_SITE, |_| 20);
+        let mut m = 0; thieve_squad(&mut s3, &mut m); assert_eq!(m, 4, "four moves a pass");
+    }
+
+    /// each site has its own marks: Lumbridge one for all; the farm shares two marks by crew slot, bars are per npc
+    #[test]
+    fn site_marks_are_per_site() {
+        let now = Instant::now();
+        let near = [(10u16, 5), (11, 9), (12, 20)];
+        for slot in 0..16 { assert_eq!(site_mark(&near, &[], slot, 1), Some(10), "one mark for all"); }
+        let got: Vec<Option<u16>> = (0..16).map(|i| site_mark(&near, &[], i, 2)).collect();
+        assert_eq!(got.iter().filter(|g| **g == Some(10)).count(), 8);
+        assert_eq!(got.iter().filter(|g| **g == Some(11)).count(), 8);
+        assert!(!got.contains(&Some(12)), "two farmers, two marks");
+        // 10 barred: the next two nearest take over; all barred: the oldest bar; one visible: everyone on it
+        assert_eq!(site_mark(&near, &[(10, now)], 0, 2), Some(11));
+        assert_eq!(site_mark(&near, &[(10, now)], 1, 2), Some(12));
+        assert_eq!(site_mark(&[(10, 5)], &[], 1, 2), Some(10));
+        assert_eq!(site_mark(&near, &[(10, now), (11, now), (12, now)], 1, 2), thief_mark(&near, &[(10, now), (11, now), (12, now)]));
+        assert_eq!(site_mark(&[], &[], 0, 2), None);
+    }
+
+    /// a farm Thief with a batch walks to the Treasurer; Lumbridge's Thieves are already there; after a death it walks to the farm
+    #[test]
+    fn a_farm_thief_hands_in_at_the_treasury_then_returns() {
+        load();
+        let (farm, lum) = (sites().site("thieve_farms").unwrap(), sites().site(LUMBRIDGE_SITE).unwrap());
+        assert!(hand_in_trip(farm, THEFT_BATCH) && hand_in_trip(farm, 5000));
+        assert!(!hand_in_trip(farm, THEFT_BATCH - 1));
+        assert!(!hand_in_trip(lum, 5000), "Lumbridge Thieves never walk to the desk");
+        let sh = Arc::new(Mutex::new(Shared::default()));
+        let m = mem("Far Thief", Job::Thief, "thieve_farms");
+        sh.lock().roster.push(m.clone());
+        let mut w = World::default();
+        w.me.pos = Some((farm.center[0], farm.center[1], 0));
+        w.inv.slots = vec![Some((COINS, THEFT_BATCH))];
+        let goal = |v: &[Action]| v.iter().find_map(|a| if let Action::Travel(g) = a { Some(g.center()) } else { None });
+        let v = plan(&m, &w, &Routes::default(), &mut Rot::default(), &sh);
+        if let Some(c) = goal(&v) { assert_eq!((c.1, c.2), (3226, 3222), "to the treasury: {v:?}"); }
+        else { assert!(!v.iter().any(|a| matches!(a, Action::OpNpcId { .. })), "no pick with a batch: {v:?}"); }
+        // handed in, respawned at Lumbridge: back to the farm
+        w.inv.slots = vec![Some((COINS, 1))];
+        w.me.pos = Some((3222, 3218, 0));
+        let v = plan(&m, &w, &Routes::default(), &mut Rot::default(), &sh);
+        if let Some(c) = goal(&v) { assert!((c.1 - 3230).abs() <= 3 && (c.2 - 3299).abs() <= 3, "to the farm: {v:?}"); }
     }
 
     /// a coinless guild Cook east of the mountain earns the boat fares instead of failing "no route toward the fish desk"

@@ -23842,6 +23842,22 @@
    "cap": 60,
    "skill": "thieve",
    "min": 1
+  },
+  {
+   "name": "thieve_farms",
+   "kind": "thieve",
+   "center": [
+    3230,
+    3299
+   ],
+   "npcs": [
+    7
+   ],
+   "cap": 10,
+   "skill": "thieve",
+   "min": 10,
+   "squad": 10,
+   "pickers": 8
   }
  ],
  "trades": [

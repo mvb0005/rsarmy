@@ -503,8 +503,19 @@ near = [(x, z) for i in people for x, z in npcs.get(i, []) if math.dist((x, z), 
 if near:
     sites.append({'name': 'thieve_lumbridge', 'kind': 'thieve', 'center': [round(sum(p[0] for p in near) / len(near)), round(sum(p[1] for p in near) / len(near))],
                   'npcs': people, 'cap': 60, 'skill': 'thieve', 'min': 1})
+# The farm crew (docs/BACKLOG.md 49, slice 1): Farmers (npc 7, pickpocket level 10: 14.5 xp, 9 coins) north of Lumbridge. A crew of
+# Thieves assigned by fleet.rs thieve_squad (never dealt by best_site: `squad`), one mark per `pickers` Thieves (two farmers, two
+# marks). Centre: the two spawns nearest the Lumbridge respawn (3227,3290 and 3233,3308: web walk ETA 54 ticks, risk 0), plus any
+# other spawn within the 25-tile mark radius of that centre.
+FARMER = ids['npc']['farmer1']
+farm_pts = sorted(npcs.get(FARMER, []), key=lambda p: math.dist(p, SPAWN))[:2]
+if len(farm_pts) == 2:
+    fc = (round(sum(p[0] for p in farm_pts) / 2), round(sum(p[1] for p in farm_pts) / 2))
+    farm_pts = [p for p in npcs[FARMER] if max(abs(p[0] - fc[0]), abs(p[1] - fc[1])) <= 25]
+    sites.append({'name': 'thieve_farms', 'kind': 'thieve', 'center': [round(sum(p[0] for p in farm_pts) / len(farm_pts)), round(sum(p[1] for p in farm_pts) / len(farm_pts))],
+                  'npcs': [FARMER], 'cap': 10, 'skill': 'thieve', 'min': 10, 'squad': 10, 'pickers': 8})
 # the Quartermaster's ore site
-rim = [p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]
+rim =[p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]
 rim_at = {p: ids['loc'][n] for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])}
 gather = {'name': 'rim_mine', 'kind': 'gather', 'center': list(RIM_MINE),
           'locs': [[rim_at[p], p[0], p[1]] for p in rim if math.dist(p, RIM_MINE) <= 14]}

@@ -116,6 +116,23 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
 48. **The Quartermaster intake (qm_in) is one desk with 20-25 gatherers queued** (2026-12-15: 73 trades per 30 min, so 8-10 min
    in line each; 7 declines per 30 min from crossed requests). Measure the gatherers' time in line against their gather time,
    then try a second intake owner or a bigger load per visit. Exit: median wait under 3 min at the same trades per hour.
+49. **Thieves graduate to marks worth their level** (2026-12-15). 73 Thieves click ONE shared mark at Lumbridge (fleet.rs `thief_mark`,
+   "one mark for the whole crew", user 2026-11-17) and only ~8 can stand next to it: live median ~2.07k Thieving xp/h per
+   Thief against a 14.6k ideal. Slice 1 (a trial crew): site `thieve_farms` (gen-fleet-sites.py; centre 3230,3299 between the
+   Farmers at 3227,3290 and 3233,3308; npc 7, pickpocket level 10, 14.5 xp, 9 coins, 1 damage per fail, web walk 54 ticks,
+   risk 0): `squad` 10 Thieves (the highest Thieving first, `thieve_squad`, never dealt or rebalanced), `pickers` 8 per mark
+   (two Farmers, two marks, `site_mark`), own bars per npc. A farm Thief holding THEFT_BATCH walks to the Treasurer at
+   Lumbridge (`hand_in_trip`, Travel) and back; after a death the respawn walks back. `treasury_spot()`, the coin desks,
+   earn_fare and the Unbanked fallback are now explicitly `thieve_lumbridge` (`lumbridge_site()`).
+   Slice 2: level-banded sites for every Thief (Farmer 10, Warrior/Al Kharid 25, Rogue/Master Farmer/Guard/Knight by level) with
+   a damage rule: a site is dealt only while `dmg x fails/h <= 400` (hp 10, no food, the death is the heal), dealt by band like
+   the other skills. Slice 3: coins flow back from far sites (hand-in trips cost xp time; a second coin_in desk or a Treasurer
+   at the far site's bank, batch size by distance).
+   Exit (slice 1): farm Thieves' median Thieving xp/h >= 1.5x the Lumbridge median, deaths under 2 per bot-hour, hand-ins
+   >= 1,500 coins per bot-hour, Lumbridge xp/h and coin_in coins/h not below baseline.
+   Open owner decisions: (a) break the one-mark rule at Lumbridge (several marks there would lift all 63); (b) Ardougne fares
+   (marks of the western hub need the boat fares, 2 x 30 coins, and the Ardougne guards hit hard); (c) food for Thieves (a thief's
+   death is its heal today; food would allow riskier marks but costs a bank trip and a supply).
 
 ## Later
 

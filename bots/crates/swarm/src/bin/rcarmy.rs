@@ -1160,7 +1160,7 @@ fn read_control(path: &str, sh: &Arc<Mutex<Shared>>, default_runners: usize) {
     {
         // (`valid` is `fit` without `online`: a trainer whose session is down a minute, a relog or a deploy, keeps its place)
         let fit_off = |m: &swarm::army::Member| m.job == Job::Woodcutter && !m.retired && swarm::fleet::house_of(&s, &m.name) == Some(swarm::ranger::HOUSE)
-            && !m.site.as_deref().and_then(|n| swarm::fleet::sites().site(n)).is_some_and(|x| x.crew.is_some() || swarm::fleet::west_side(x.center[0]))
+            && !m.site.as_deref().and_then(|n| swarm::fleet::sites().site(n)).is_some_and(|x| x.assigned() || swarm::fleet::west_side(x.center[0]))
             && !swarm::toll::is_steward(&m.name) && !swarm::oath::member(&s, &m.name) && swarm::wood::bowyer(&s).as_deref() != Some(m.name.as_str());
         let fit = |m: &swarm::army::Member| fit_off(m) && s.live.get(&m.name).is_some_and(|l| l.online);
         let cands: Vec<String> = { let mut c: Vec<String> = s.roster.iter().filter(|m| fit(m) && !swarm::handover::pending(&m.name)).map(|m| m.name.clone()).collect(); c.sort(); c };
