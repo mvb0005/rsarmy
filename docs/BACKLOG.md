@@ -111,8 +111,11 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    (Quartermaster clay 0): a new Crafting order would stall the potter again.
 46. Done for coin_in (9fc918f0): the partner stood inside the Lumbridge church, its click-walk to the owner never got closer, so
    it never asked. Now it travels after 6 s without progress. Other desks keep the click-walk; extend if they show it.
-47. **A partner that walks off stays in the pantry queue** (pantry_out/pantry_in timeouts with partner state 'travel to' or
-   'bank at booth', ~10 per 30 min, 20 s each). Drop it from the queue when it leaves the desk radius or its state leaves the desk.
+47. Done (82be6514): the pantry owner skips a queued partner whose exec moved on. Effect unproven (no walk-offs in the hour
+   before). Left: pantry_out timeouts with the partner 'at the desk' and no window (~3 per 30 min); read the timeout lines first.
+48. **The Quartermaster intake (qm_in) is one desk with 20-25 gatherers queued** (2026-12-15: 73 trades per 30 min, so 8-10 min
+   in line each; 7 declines per 30 min from crossed requests). Measure the gatherers' time in line against their gather time,
+   then try a second intake owner or a bigger load per visit. Exit: median wait under 3 min at the same trades per hour.
 
 ## Later
 
