@@ -294,6 +294,28 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    (Per-Digger ore moves with the Digger count while the site is rock-limited, and with the pickaxe mix: see 53's 2026-12-16 analysis. Read
    ore per rock, not per Digger.) Look at ore per Digger-h first: a site well under the guild's 45-48 (rocks respawning slower than the owner's clicks) has Diggers to spare.
 
+55. **Idle top-level Smiths smelt iron** (2026-12-16, branch smith-idle; ADR 2026-12-16 "Idle 88s to the furnace"). Step 1 numbers (snapshot rows, 6 h to 17:20Z;
+   Smithing xp/h by index 5): xp lead Bo Smith (78) 48.7k, Hal Weaver (73, `iron_second`) 32.0k, six furnace Smiths (78-82) 4.3-4.6k each = 27k, the four 88s
+   (Cora Miller, Nia Fisher, Zed Cooper, Zed Sawyer) 0 (a stray 209): total ~108k/h, flat for 11 h (hourly totals 99-117k). Time shares: 88s 72-79% "thinking",
+   9-12% bank (the hand-back), 6-13% walking; Bo 31% walk / 17% wait / 16% smith / 10% desk; Hal 31% / 12% / 13% / 14%; furnace Smiths 33% walk / 25-31% smelt /
+   13-17% bank / 8-10% thinking / 3-5% desk. 88 = `stock::top_level()`, the level of the stock's top piece (adamant platebody): `xp_lead` and `iron_second` skip a Smith
+   there as "nothing more to gain", which is true of stock pieces, not of xp (iron smithing pays 25 xp a bar at any level). Bars: bar_anvil carried 1,255 (Bo) and 1,278
+   (Hal) bars/h at ~23 ticks a trade (10% of an hour at the desk); anvil work is 1 bar a tick (5 ticks a platebody), so an anvil Smith's ceiling is the walk, ~75 ticks a
+   trip of ~22 bars (about 1,700 bars/h), not the anvil. No slot limit: 5 furnace Smiths and 2 anvil Smiths were seen smithing in the same snapshot row. The iron-bar
+   STOCK is the short thing: fleet iron bars 14.5k (03:50Z) -> 17k -> 1.0k (13:30Z) -> 0.5k now, flat for 4 h while Hal burns 1,278/h, so Hal now eats what the six furnace
+   Smiths smelt (about 1,150/h); steel is held at XP_RESERVE (4,000) so the lead eats what is made over it. Smelting iron costs 4 ticks a try with 50% failing
+   (`smelting.rs2` `randominc(1)`), so 8 furnace ticks a bar (12.5 xp) against 4 ticks for a steel bar (17.5 xp, 2 coal): iron is the coal-free smelt but 2x the furnace time.
+   Options, xp/h added and what limits it:
+   | option | adds | limit |
+   | a1. 88s smith iron at the anvil | 0 | iron bars (Hal already takes every bar made); no anvil limit |
+   | a2. 88s smelt iron at the Falador furnace (no coal) | +380 bars/h each = 14k xp/h each (12.5 smelt + 25 anvil) while an anvil has room: Bo and Hal have ~860 bars/h of headroom, so 2 fit (+28k), a 3rd adds the smelt xp (+4.8k) and a buffer | furnace ticks (8 a bar, walk 38 ticks a leg, ~50% smelting duty), anvil headroom, iron ore (125k = ~25 h at +2.3k/h) |
+   | b. a 2nd/3rd `iron_second` | 0 | same iron bars as a1 |
+   | c. 88s to another job | 0 Smithing; coal, mithril, adamantite rocks are all owned (54), fishing 6-12k xp/h of a skill nobody is short of | rocks |
+   Chosen: a2, 3 of the 4 88s (`flip_idle_tops`, `TOPS_TO_FURNACE` 3, one 88 stays at the anvils for the bar runs' level and the hand-backs). **Expected (written before
+   shipping):** total Smithing xp/h 108k -> 125-145k (+15-35%), the three 88s ~10-14k each, Hal and Bo unchanged (+-5%), iron bar stock rising from 0.5k (the buffer that
+   keeps Hal fed), coal use unchanged (they take coal packs first like the six; coal is all consumed already), qm_iron desk +50 trades/h of ~26 ticks (about 35% of an hour).
+   GO at total >= +10% with the lead within 5%; else revert (set `TOPS_TO_FURNACE` 0 and redeploy; the three 88s stay at the furnace: a flip is not walked back).
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
