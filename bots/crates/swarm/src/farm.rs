@@ -185,6 +185,9 @@ pub fn refresh(s: &Shared) {
     if s.duel.stats.is_empty() && ASSIGN.lock().is_empty() { return; }
     let mut names: Vec<&str> = s.roster.iter().filter(|m| m.job == Job::Duelist && !m.retired).map(|m| m.name.as_str()).collect();
     names.sort();
+    // a Slayer Steel on a task works the task's pen (pen_of asks slayer::pen first): it holds no slot in the deal. Dealt, Ada and Bo (rogues,
+    // demons) kept two of the giants' 8 on paper while 5 Steels farmed goblins and warriors at 1.7-4.8k xp/h against 9-11k there (2026-12-15)
+    let (names, tasked) = split_tasked(names, &|n| crate::slayer::pen(n).is_some());
     // ...and until every online Steel has: the first poll after one Steel published dealt the rest open pens (gated pens fill in
     // name order), and their long trips there outlived the corrected deal 2 s later (Mae, Rex and Ned Steel left the giants
     // pen for the goblins/warriors after each reload, 2026-11-25)
@@ -215,7 +218,15 @@ pub fn refresh(s: &Shared) {
     let farming: HashMap<String, &'static Pen> = a.iter().filter(|(n, _)| stats(n).is_some() && !crate::quest::role::active(n)).map(|(n, p)| (n.clone(), *p)).collect();
     let dealt = assign_shift(&names, &PENS, &farming, &|n| old.get(n).map(|p| p.name), &lvl);
     a.extend(dealt);
+    // (a tasked Steel keeps its last deal as the pen to fall back to when the task ends, until the next refresh deals it for real)
+    for n in &tasked { if let Some(p) = old.get(*n) { a.entry(n.to_string()).or_insert(p); } }
+    let mut load: Vec<(&str, usize)> = vec![]; for p in a.values() { match load.iter_mut().find(|e| e.0 == p.name) { Some(e) => e.1 += 1, None => load.push((p.name, 1)) } }
+    load.sort();
+    let sig = format!("{load:?}");
+    { static LAST: Mutex<String> = Mutex::new(String::new()); let mut l = LAST.lock(); if *l != sig { eprintln!("[rcarmy] FARM deal: {sig} (Steels on a Slayer task hold no slot: {})", tasked.len()); *l = sig; } }
 }
+/// the Steels the deal counts (`names` less those on a Slayer task, `tasked(name)`), and the ones it leaves out
+pub fn split_tasked<'a>(names: Vec<&'a str>, tasked: &dyn Fn(&str) -> bool) -> (Vec<&'a str>, Vec<&'a str>) { names.into_iter().partition(|n| !tasked(n)) }
 /// the first deal after a reload (nothing assigned yet) waits while an online Steel has no levels published
 pub fn deal_waits(s: &Shared, names: &[&str], assigned: bool) -> bool {
     !assigned && names.iter().any(|n| s.live.get(*n).is_some_and(|l| l.online) && !s.duel.stats.contains_key(*n))
@@ -1854,6 +1865,27 @@ mod tests {
         assert!(altar_plan("Kit3", &w, &GIANTS).is_none());
     }
 
+    /// Steels on a Slayer task hold no pen slot in the deal: with Ada and Bo (alphabetically first, old giants holders) out, the giants'
+    /// 8 are the next eight Steels instead of six plus two empty slots on paper
+    #[test]
+    fn slayer_steels_hold_no_giants_slot() {
+        let all: Vec<String> = ["Ada", "Bo", "Cy", "Eli", "Fen", "Gus", "Ivo", "Kit", "Lux", "Mae", "Ned", "Ora", "Pip", "Rex", "Sol", "Tam", "Ula", "Vic", "Wyn", "Zed"].iter().map(|n| format!("{n} Steel")).collect();
+        let names: Vec<&str> = all.iter().map(|s| s.as_str()).collect();
+        let tasked = |n: &str| n == "Ada Steel" || n == "Bo Steel";
+        let (dealt, out) = split_tasked(names.clone(), &tasked);
+        assert_eq!((dealt.len(), out), (18, vec!["Ada Steel", "Bo Steel"]));
+        let ok = |_: &str, p: &Pen| p.min_hp == 0 || p.name == GIANTS.name;
+        let pens: [&'static Pen; 3] = [&GIANTS, &GOBLINS, &WARRIORS];
+        let giants = |m: &HashMap<String, &'static Pen>| m.values().filter(|p| p.name == GIANTS.name).count();
+        let with = assign_sticky(&names, &pens, &ok, &|_| 2, &|p| p.cap, &|_| None);
+        let without = assign_sticky(&dealt, &pens, &ok, &|_| 2, &|p| p.cap, &|_| None);
+        assert!(with.get("Ada Steel").is_some_and(|p| p.name == GIANTS.name), "dealt, the tasked Steel takes a slot");
+        assert_eq!((giants(&with), giants(&without)), (8, 8));
+        assert!(!without.contains_key("Ada Steel") && !without.contains_key("Bo Steel"));
+        assert!(with.get("Ivo Steel").is_some_and(|p| p.name == GIANTS.name) && with.get("Lux Steel").is_some_and(|p| p.name == GOBLINS.name || p.name == WARRIORS.name), "paper deal: Lux is out");
+        assert!(without.get("Lux Steel").is_some_and(|p| p.name == GIANTS.name) && without.get("Mae Steel").is_some_and(|p| p.name == GIANTS.name), "without them, Lux and Mae take the freed slots");
+        assert_eq!(split_tasked(names, &|_| false).1.len(), 0);
+    }
     use super::*;
     use crate::army::{Live, Member};
     /// the loot runner book (courier::loot::BOOK), ASSIGN, STATS, the kill books: process-wide state that the pen tests read
