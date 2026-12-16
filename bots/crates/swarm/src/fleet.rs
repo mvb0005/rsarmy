@@ -2975,6 +2975,15 @@ fn bar_counts(s: &Shared) -> HashMap<u16, u32> {
     for b in BARS { *v.entry(b).or_default() += crate::tollpile::held(s, b); }
     v
 }
+/// `bar_counts` plus the bars (and notes of them) the couriers carry: a steel stack riding to the anvils is still ahead of the lead (the cap
+/// of `STEEL_AHEAD` read 6.2k at the Smiths while 2.2k more sat in the couriers' packs, and the first deploy never held back a pack, 2026-12-16)
+fn bar_counts_with_couriers(s: &Shared) -> HashMap<u16, u32> {
+    let mut v = bar_counts(s);
+    for c in crate::supply::couriers(s) {
+        for (o, n) in s.live.get(&c).map(|l| l.inv.as_slice()).unwrap_or_default() { if let Some(b) = bar_type(*o) { *v.entry(b).or_default() += *n; } }
+    }
+    v
+}
 /// bars the furnace Smiths hold and bank (armour_flow `smelted`: bars a Carrier brought an anvil Smith are not smelted again)
 fn furnace_bars(s: &Shared) -> u64 {
     s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil != Some(true)).map(|m| bars_all(s, &m.name) as u64).sum()
@@ -2984,7 +2993,7 @@ fn bars_by_name(s: &Shared) -> HashMap<String, u32> { let c = bar_counts(s); sit
 /// What the Quartermaster gives a smelter of this Smithing level: notes for up to SMELT_PACKS packs of the recipe its stock
 /// allows (iron-ore notes only for plain iron, from a load's worth: 28)
 fn qm_smelt_load(s: &Shared, lvl: u8, iron_banked: u32) -> Option<crate::desk::Load> {
-    let made = bar_counts(s);
+    let made = bar_counts_with_couriers(s);
     let stock = |o: u16| cert_of(o).map_or(0, |c| s.fleet.stock_of(c));
     // (ore the house owes the Architect stays in the stock: the toll reserve, toll.rs, audit F3; never on a smelter's own ore)
     let stock = |o: u16| crate::toll::spendable(stock(o), crate::toll::reserve(o));
@@ -3238,7 +3247,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     }
     // bank: everything in, then the next recipe's load out (the Quartermaster's notes un-note on deposit): iron by the
     // pack-full, steel and mithril the exact ore and coal counts of a full pack
-    let next = { let s = sh.lock(); let made = bar_counts(&s);
+    let next = { let s = sh.lock(); let made = bar_counts_with_couriers(&s);
         let lvl = w.level(STAT_SMITHING);
         // the book's bar first (the order being made needs steel or mithril bars), else the mix
         let wanted = make.and_then(|mk| mk.gear.smith.as_ref()).and_then(|sm| sm.bar).filter(|b| w.inv.count(*b) + if w.bank_seen { w.bank.count(*b) } else { 0 } < per)
@@ -4287,7 +4296,7 @@ mod bar_desk_tests {
             s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil });
             s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, 64], [0; 6]));
         }
-        s.roster.push(Member { name: "Wren Chandl".into(), job: Job::Carrier, stage: 0, retired: false, site: None, anvil: None });
+        for n in ["Aaa Shipper", "Bbb Shipper", "Ccc Shipper", "Wren Chandl"] { s.roster.push(Member { name: n.into(), job: Job::Carrier, stage: 0, retired: false, site: None, anvil: None }); }
         s.live.insert("Wren Chandl".into(), Live { online: true, pos: Some((2945, 3372, 0)), ..Default::default() });
         s.fleet.bar_bank.insert("Rhea Mason".into(), [(STEEL_BAR, 200)].into_iter().collect());
         s.fleet.bar_bank.insert("Cy Chandl".into(), [(STEEL_BAR, 30)].into_iter().collect());
@@ -4399,6 +4408,17 @@ mod bar_desk_tests {
         assert_eq!(bar_demand(&s), 0);
     }
 
+    /// BACKLOG 56: the steel cap counts the steel notes a courier carries to the anvils
+    #[test]
+    fn courier_bars_count_ahead_of_the_lead() {
+        let mut s = Shared::default();
+        for n in ["Aaa Shipper", "Bbb Shipper", "Ccc Shipper", "Wren Chandl"] { s.roster.push(Member { name: n.into(), job: Job::Carrier, stage: 0, retired: false, site: None, anvil: None }); }
+        for n in ["Aaa Shipper", "Bbb Shipper", "Ccc Shipper"] { s.live.insert(n.into(), Live { online: true, ..Default::default() }); }
+        s.live.insert("Wren Chandl".into(), Live { online: true, inv: vec![(bar_cert(STEEL_BAR), 2_000), (IRON_BAR, 5), (COINS, 9)], ..Default::default() });
+        let v = bar_counts_with_couriers(&s);
+        assert_eq!((v[&STEEL_BAR], v[&IRON_BAR]), (2_000, 5), "notes and bars, not coins");
+        assert_eq!(bar_counts(&s)[&STEEL_BAR], 0);
+    }
     /// BACKLOG 56: the bar-flow DIAG line shows per-hour rates, per-bar trades and ticks, and where the bars sit
     #[test]
     fn bar_flow_line_reads_rates_and_holdings() {

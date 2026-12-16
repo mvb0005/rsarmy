@@ -350,6 +350,8 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    **Chosen: (d).** It needs no owner decision (the mix, the reserve and the roles stay), no coal. **Expected (before shipping):** from the 19:00-19:30 state (total ~76-80k, Hal 0-3k), total Smithing xp/h 76-80k -> 100-110k in the
    hour after a 10 min settle, Hal 0-3k -> 20-32k, the lead 48-53k within 5%, steel smelted 1,344 -> ~0/h, iron smelted 100 -> 800-1,400/h, steel stock flat or falling (not +1.2k/h), QM coal rising (+1-2k/h),
    QM iron ore -2 to -3k/h (limit 3k/h), no bar stock falling faster. The pause ends when the stock is within 3,000 of the lead's reserve: then iron falls to ~300-500/h (see ADR).
+   **First deploy (081354f4, 19:30Z) did nothing:** the cap read `bar_counts` (the Smiths' packs and banks) = ~6.2k while 2.2k more steel rode in the couriers' packs, so it was under keep+3,000 and steel stayed at 966-1,206/h
+   (windows 19:40-19:50). Fix: `bar_counts_with_couriers` (bars and notes in the couriers' packs count). Measured from the second deploy.
    GO: total up >= 10% with the lead within 5% and no bar stock draining faster; else set `STEEL_AHEAD` to `u32::MAX` (counters stay).
 
 ## Later
