@@ -370,6 +370,29 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Not verified: the steady state (needs a window after steel resumes; ask for the DIAG lines from ~23:00Z), a 24 h run, whether a 2nd bar-run slot is needed once iron is 1,000+/h (the mithril-run dip above), the stack share of Hal's cap (his bar_anvil trades are 60 bars; ceiling ~1,500/h).
    **Next lever (owner/agent, not done):** more smelter time (the four idle 88s flip, ADR 2026-12-16 "Idle 88s to the furnace" + this ADR), now that extra smelters would go to iron, not excess steel; and a second concurrent bar-run slot.
 
+**55/56 retest: the idle 88s smelt again, with steel capped (2026-12-16/17; bffdd596 flip, deployed 21:29:23Z; reverted b4a7c944 at 23:56Z): NO-GO under the rule set before shipping.**
+Baseline (60 min before the deploy, 20:29-21:29Z; steel was capped: steel smelted 22/h): total Smithing xp/h 89.6k (Bo Smith 49.2k, Hal Weaver 21.1k, six furnace Smiths 18.7k, the four 88s 0.6k). Bars smelted per hour 1,217 (iron 1,012, steel 22, mithril 170, adamant 13); to the anvils
+1,969/h (iron 751, steel 864, mithril 354); QM bars iron 339 -> 403, steel 6,722 -> 6,680, mithril 970 -> 764, adamant 240 -> 252; QM coal 960 -> 2,699 (rising); iron ore 119.9k -> 117.9k (-2.0k/h).
+**Expected, written by the brief (not recorded here before shipping):** +3 smelters = +750 bars/h, total +15-20k, Hal ~30k, lead within 5%. Corrected from the counters before deploying (6 smelters made ~200 bars/h each, not 250): about +550 bars/h, total +10-19k.
+| per hour | baseline 20:29-21:29 | after 1: 21:49-22:49 | after 2: 22:50-23:50 |
+|---|---|---|---|
+| total Smithing xp/h | 89.6k | 101.6k (+13%) | 104.2k (+16%) |
+| lead Bo Smith | 49.2k | 44.2k (-10%; one 27.5k bucket at 21:49-21:59, the steel run, then 43-55k) | 49.4k (+0.4%) |
+| Hal Weaver | 21.1k | 20.6k | 19.0k (buckets 2-32k) |
+| six furnace Smiths | 18.7k | 24.0k | 21.4k |
+| the three flipped 88s | 0.5k | 12.2k (4.1k each) | 11.2k |
+| bars smelted/h (iron / steel / mithril / adamant) | 1,217 (1,012 / 22 / 170 / 13) | 2,215 (977 / 1,078 / 139 / 21) | 2,060 (1,169 / 695 / 184 / 12) |
+| bars to the anvils/h (`bar_anvil`) | 1,969 | 2,089 (iron 825, steel 1,264) | 1,893 (iron 724, steel 715, mithril 365, adamant 89) |
+| QM coal (stock) | 960 -> 2,699, min 960 | 2,066 -> 791, min 258 | 490 -> 20, **min 6** |
+| QM bars iron / steel / mithril / adamant, start -> end | 339>403 / 6.7k>6.7k / 970>764 / 240>252 | 384>406 / 6.2k>6.3k / 846>953 / 253>264 | 432>917 / 6.3k>6.9k / 972>1,003 / 248>**181** |
+| iron ore | -2.0k/h | -2.7k/h | -3.0k/h |
+What happened: the smelters did what was asked (9 smelters, 4,000-4,400 xp/h each, the three 88s smelted from the first window) and the six-smelter limit moved: smelted bars 1,217 -> 2,060-2,215/h (the nine smelters are full: ~2,200 bars x ~24 ticks = 53k of 54k ticks). But the cap released at about 21:39 (steel fell back under keep + 3,000 as the lead
+burned it), so the extra smelter time went to steel (22 -> 1,078/h, then ~700 as coal ran out), not to iron: iron smelted stayed ~1,000-1,170/h and iron to the anvils stayed 724-825/h (baseline 751). **All of the gain is smelting xp** (+17k from smelters at the furnace); the anvil Smiths' xp (Bo + Hal) went 70.3k -> 64.8k and 68.5k. Hal did not come back (19-21k vs 31k before the flip trial) and
+**that is not an iron-supply limit now**: iron bars piled up (QM iron 432 -> 917 in hour 2, 1,920 iron/h smelted in the 23:29 window with 12 bars delivered), Hal smithed exactly what was delivered while holding ~250 iron on the anvil side, and his log is "SUPPLY handover blocked: 1 wares held, owner ... has room 0" / "waited 315 s at the desk with 1 wares, no trade". Likely suspect (not proven): his hand-over of wares to the couriers, not bars or smelter time. Coal is the second limit: with steel on, QM coal drained to ~0 (steel needs 2 coal a bar), and the Smiths fell back to iron.
+Counters for the two questions in the brief (full log from 21:29Z, 107 "carry keeper" lines): keeper duty is spread: Zed Cooper 19, Cora Miller 15, Una Wright 13, Vera Hewer 12, Nia Fisher 12, Cy Chandl 11, Rhea Mason 9, Una Tanner 8, Tia Glazer 8 (the three 88s 43%, 33% by share); per-Smith smelted/h of the three (114-312) equals the six (144-324): keeper duty cost no visible smelt time, and there is no case for preferring the original six.
+The single bar-run slot: 46 "bar run waits: another courier is on a bar run" in 2.5 h (13 "no anvil Smith is short"); the iron delivered matched the iron smelted until the 23:29 window (12 bars delivered, 1,920/h smelted, one mithril/adamant run in the slot), so the slot costs bursts, not the average; not built (a second slot needs a second bar_note desk).
+Go/no-go (set before shipping: total >= +10%, lead within 5%, bars to the anvils not lower, no mithril/adamant stock draining faster, QM coal not at 0): hour 1 fails the lead (-10%, a steel hand-off transient but still outside 5%); hour 2 (an extra read I added, so not a clean test) passes total and lead but fails bars to the anvils (-4%), adamant (248 -> 181, baseline +12) and coal (6). Neither hour passes: reverted. Not decided by me: whether smelting xp alone is a win (see ADR).
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
