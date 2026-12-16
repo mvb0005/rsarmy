@@ -1985,7 +1985,9 @@ pub fn iron_in_surplus(qm_iron_notes: u32) -> bool { qm_iron_notes > IRON_SURPLU
 /// none of the others (`xp_bars_iron`). Shared by the bar run (`anvil_short`) and the 88s' hand-back (`handback_bar`)
 fn lead_xp_bars(s: &Shared, lead: &str, lvl: u8, made: &HashMap<u16, u32>) -> Vec<(u16, u32)> {
     let v = crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0), &crate::toll::reserve);
-    let other: u32 = [STEEL_BAR, MITHRIL_BAR, ADAMANT_BAR].iter().filter(|b| smiths_bar(Some(lvl), **b)).map(|b| bars_all_of(s, lead, *b)).sum();
+    // (only bars the lead may smith for xp: steel it holds under the reserve is no work, 159 of it kept Bo Smith idle on 2026-12-16)
+    let other: u32 = [STEEL_BAR, MITHRIL_BAR, ADAMANT_BAR].iter().filter(|b| smiths_bar(Some(lvl), **b) && crate::stock::xp_room(**b, made.get(b).copied().unwrap_or(0), crate::toll::reserve(**b)))
+        .map(|b| bars_all_of(s, lead, *b)).sum();
     crate::stock::xp_bars_iron(v, lvl, iron_in_surplus(s.fleet.stock_of(CERT_IRON)), other)
 }
 
@@ -4834,7 +4836,7 @@ mod ore_tests {
         s.fleet.bar_bank.insert("Zed Cooper".into(), [(STEEL_BAR, LEAD_BUF)].into_iter().collect());
         assert_eq!(anvil_short(&s), None, "steel in hand and on its way: iron waits");
         s.fleet.bar_bank.insert("Cy Chandl".into(), [(IRON_BAR, 14_480), (STEEL_BAR, 3_000)].into_iter().collect());
-        assert_eq!(anvil_short(&s), None, "the lead's own steel (under the reserve) is still steel to smith");
+        assert_eq!(anvil_short(&s), Some((IRON_BAR, 14_480)), "the lead's own steel under the reserve is no xp work: iron fills the gap");
         // out of steel again, and the lead already holds LEAD_BUF iron: no run
         s.fleet.bar_bank.insert("Zed Cooper".into(), [(IRON_BAR, LEAD_BUF)].into_iter().collect());
         assert_eq!(anvil_short(&s), None);
