@@ -224,11 +224,34 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    mithril_pirates_hideout 1.0k / 0.9k, and two Fishers: Max Forger fish_guild_harpoon 10.5k, Ned Delver fish_rimmington 4.6k. Cap back to 35
    (the 35 rocks). Not measured: cap 36+; the per-Digger loss is not crowding (43.5 at 27 vs 47.7 at 35, so there is no crowding to relieve).
 
+   **Why the control Diggers made +40% (analysis 2026-12-16, snapshot rows; no code shipped, sha none).** Not a loop change: for a Digger
+   outside the rounds the trial diff is the same single OpLoc (`timeout 30`, `resend 3`, no WalkNear since `avail.len() == 1`), and its
+   time split is the plain hour's (mining 75.1% / walking 13.9% / thinking 6.8% / desk 1.7% control vs 74.8 / 12.0 / 7.5 / 1.4 at
+   07-08Z). The site is rock-limited at ~48-50 ore per rock-h: 07-08Z 1,687 over 35 rocks (48.2), trial 1,740 over 35 rocks (49.7, +3%),
+   so per Digger 48.2 -> 64.4 is 35 -> 27 Diggers sharing the same coal. The 12 rounds rocks stood mostly idle (the 4 rounds Diggers
+   made 223 ore/h from them), and the controls worked them: 136 of 669 control mining snapshots (20%) were beside a set rock, which is
+   no control Digger's home. So "18.8 ore/rock-h" above is the rounds Diggers' ore only and understates those rocks. The 27-Digger plain
+   hour (1,175) lost because roaming Diggers (`home_dead`) are sent to the unowned rocks (8) and never to an owner's rock.
+   One-rock ceiling (content: respawn `100*(4000-players)/4000` = 93 ticks at 274 online, ~88 at ~480; first roll `rate` ticks after
+   the click, then every `rate+1`; p = stat_random(16,100) ~0.32 at level 78; click latency after respawn ~3.5 ticks = a resend every
+   3 s (5 ticks, `still` 1.2 s) + 1 tick read): bronze (rate 7) 24 ticks to mine, cycle 113-121, ceiling 50-53/h; rune (rate 2) 8
+   ticks, cycle 97-105, ceiling 57-62/h. Measured plain 07-08Z: bronze holders 48.7 (25 Diggers), rune 58.7 (7): 94-98% and ~100%
+   of the ceiling. The control Diggers made 62.0 (bronze) and 70.2 (rune), 120% of it, which one rock cannot give: they mined other
+   rocks too. Click latency is worth at most 2.5 ticks of ~115 (2%); a perfectly scheduled site is ~+7% (35 x ~52 = 1,820-1,860).
+   Not a +15% lever by any change of the click/resend/walk loop; no baseline/after run was made. The one per-rock lever is the pickaxe:
+   27 of the guild's 42 Diggers still carried bronze at 12Z (7 -> 14 rune holders since 07Z, orders in flight, ledger 09a451e7;
+   Nurmof restocks 1 rune per 700 ticks), all-rune is ~58/rock-h (+12-20%). A before/after on any guild change must allow for that
+   drift. Not verified: per-rock ore (snapshots every ~95 s cannot attribute ore to a rock; pair-wise only 17-39% of time shows a
+   Digger on one rock at both ends), the `home rock timed out 3x` rate per window (logs gone), the world player count in each hour.
+   Open finding, not touched: `OpLoc` timeout 30 s (50 ticks) against a 93-tick respawn makes every cycle 1-2 timeouts, and a bronze
+   Digger with a long mining time (~8% of cycles over 90 s) trips `HOME_FAILS` and roams for 10 min.
+
 54. **Step the other ore sites the same way?** The guild result says a site's ore tracks its Diggers while each owns a rock, so check, one
    at a time with a 70 min window per step (measure: Mining xp/50 per site from .tui/metrics/snap-*.jsonl, plus qm_in hand-ins): coal at
    the swamp (7), Barbarian Village (4), Dark Wizards' Tower (2) and the iron sites (iron_zoo 11, iron_fight_arena 9, iron_rimmington 5):
    iron is 133k in stock, so iron Diggers are the likely surplus (each earns ~1-9k Mining xp/h at an iron rock and could fish at 6-12k).
-   Look at ore per Digger-h first: a site well under the guild's 45-48 (rocks respawning slower than the owner's clicks) has Diggers to spare.
+   (Per-Digger ore moves with the Digger count while the site is rock-limited, and with the pickaxe mix: see 53's 2026-12-16 analysis. Read
+   ore per rock, not per Digger.) Look at ore per Digger-h first: a site well under the guild's 45-48 (rocks respawning slower than the owner's clicks) has Diggers to spare.
 
 ## Later
 
