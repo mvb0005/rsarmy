@@ -1155,6 +1155,14 @@ fn site_mark(near: &[(u16, i32)], bars: &[(u16, Instant)], slot: usize, marks: u
     if ok.is_empty() { return thief_mark(near, bars); }
     Some(ok[slot % ok.len()].1)
 }
+/// Can this bot walk onto the pile's tile (doors as booted)? A death pile behind a fence timed out 80 takes in 30 min at the farm
+/// (2026-12-16: 3244,3244 from 3244,3243); without map data: yes.
+fn pile_walkable(w: &World, x: i32, z: i32) -> bool {
+    match (w.pos(), crate::webwalk::service::Service::get()) {
+        (Some(p), Some(svc)) if p.2 == 0 => crate::webwalk::pathfinder::tile_reachable(&svc.graph().map, 0, (p.0, p.1), (x, z)),
+        _ => true,
+    }
+}
 /// A squad site's Thieves keep to marks within this many tiles of the site's centre: a mark further out (a third Farmer 36 tiles away)
 /// pulled the Thief past the 25-tile leash and the plan walked it back to the centre (2026-12-16: 6% of the crew's snapshots).
 const FARM_LEASH: i32 = 22;
@@ -1344,7 +1352,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // a stack we failed to take (behind a wall, someone else's) is skipped for 10 minutes
             let skip = |x: i32, z: i32| BAD_TAKES.lock().iter().any(|(bx, bz, t)| *bx == x && *bz == z && t.elapsed() < Duration::from_secs(600));
             if let Some((x, z, o, _)) = w.objs.iter().flat_map(|((x, z), v)| v.iter().filter(|(o, _)| *o == COINS).map(move |(o, n)| (*x, *z, *o, *n)))
-                .filter(|(x, z, _, _)| w.dist(*x, *z) <= 30 && !skip(*x, *z)).min_by_key(|(x, z, _, _)| w.dist(*x, *z)) {
+                .filter(|(x, z, _, _)| w.dist(*x, *z) <= 30 && !skip(*x, *z) && pile_walkable(w, *x, *z)).min_by_key(|(x, z, _, _)| w.dist(*x, *z)) {
                 return vec![Action::TakeObj { x, z, obj: o, timeout: 20 }];
             }
             // nothing but coins on a thief (user, 2026-11-17): bank everything else first. Tools stay in the bank for a
@@ -5301,6 +5309,18 @@ mod fish_tier_tests {
         assert!(!reach(&g.map, 0, c, (3227, 3290)), "the coop's Farmer, shut in");
         assert!(reach(&g.map, 0, (3239, 3300), (3233, 3308)), "from the lane east of the fence");
         assert!(!reach(&g.map, 0, (3230, 3299), (3233, 3308)), "from the old centre, a yard behind a gate");
+    }
+
+    /// the pile test on the real map: the farm's centre walks to a tile of its own field, not to a pile behind a wall
+    #[test]
+    fn a_pile_behind_a_wall_is_not_walkable() {
+        load();
+        let Some(g) = crate::webwalk::graph() else { eprintln!("SKIPPED: no webwalk collision.bin"); return };
+        use crate::webwalk::pathfinder::tile_reachable as walk;
+        let c = sites().site("thieve_farms").unwrap().center;
+        assert!(walk(&g.map, 0, (c[0], c[1]), (c[0] + 2, c[1])), "own field");
+        assert!(walk(&g.map, 0, (c[0], c[1]), (c[0], c[1])), "own tile");
+        assert!(!walk(&g.map, 0, (c[0], c[1]), (3230, 3299)), "the yard behind the gate");
     }
 
     /// a farm Thief with a batch walks to the Treasurer; Lumbridge's Thieves are already there; after a death it walks to the farm

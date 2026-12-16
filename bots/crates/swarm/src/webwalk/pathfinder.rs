@@ -291,6 +291,14 @@ pub fn entity_reachable<M: Flags + ?Sized>(m: &M, y: u8, from: (i32, i32), to: (
     PF.with(|pf| !pf.borrow_mut().find_path(m, y, from, t, false, 25).is_empty())
 }
 
+/// Can a player at `from` walk (doors as booted) onto the tile `to`? A pile behind a fence is "I can't reach that" however near it lies.
+pub fn tile_reachable<M: Flags + ?Sized>(m: &M, y: u8, from: (i32, i32), to: (i32, i32)) -> bool {
+    thread_local! { static PF: std::cell::RefCell<PathFinder> = std::cell::RefCell::new(PathFinder::new()); }
+    if from == to { return true; }
+    if (from.0 - to.0).abs().max((from.1 - to.1).abs()) >= HALF { return false; }
+    PF.with(|pf| !pf.borrow_mut().find_path(m, y, from, Target::tile(to.0, to.1), false, 25).is_empty())
+}
+
 /// The tiles a player walks along waypoints, the way `PathingEntity.takeStep` does (one tile per step towards the
 /// current waypoint, diagonal while both axes differ). Starts after `from`.
 pub fn walk_tiles(from: (i32, i32), waypoints: &[(i32, i32)]) -> Vec<(i32, i32)> {
