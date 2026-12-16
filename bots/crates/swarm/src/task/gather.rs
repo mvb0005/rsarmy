@@ -61,8 +61,10 @@ pub enum Source {
 }
 
 /// this bot is worker `rank` of `count` on the source: it owns `locs[rank % len]`, and locs from `count` on are nobody's
-#[derive(Clone, Copy, Debug)]
-pub struct Home { pub rank: usize, pub count: usize }
+/// `rounds`: the site's sets of adjacent rocks (loc indices, minetrain.rs): the first Diggers each own one set and work whichever of its
+/// rocks is up
+#[derive(Clone, Debug)]
+pub struct Home { pub rank: usize, pub count: usize, pub rounds: Vec<Vec<usize>> }
 
 pub enum Full {
     /// run `process` first if given (fletch the logs), then drop everything but `keep`
@@ -89,6 +91,8 @@ pub struct State {
     started: Option<(u16, u64, usize)>,
     /// the loc of the last op sent (a refusal of it is ours), and the spec's metrics name
     last: Option<Key>, task: &'static str,
+    /// the tick each rock last gave this bot ore: a rounds Digger's rock worked longest ago is the one that respawns first
+    worked: Vec<(Key, u64)>,
 }
 
 impl State {
@@ -138,22 +142,31 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
                 locs.retain(|l| !crate::routes::loc_blocked((p.0, p.1), (l.1, l.2)));
                 if locs.is_empty() { return vec![]; }
             }
-            let home_loc = home.map(|h| (all[h.rank % all.len()], h.count));
+            // (the rocks this bot owns, and every rock any worker owns: those are nobody's spare)
+            let (mine, owned): (Vec<Key>, Vec<Key>) = home.as_ref().map(|h| {
+                let (m, o) = crate::minetrain::rock_split(all.len(), &h.rounds, h.rank, h.count);
+                (m.iter().map(|i| all[*i]).collect(), o.iter().map(|i| all[*i]).collect())
+            }).unwrap_or_default();
             let dead = st.dead_home();
-            st.home = home_loc.map(|(k, _)| k).filter(|k| dead != Some(*k) && locs.contains(k));
+            let avail: Vec<Key> = mine.iter().filter(|k| dead != Some(**k) && locs.contains(k)).copied().collect();
             let free = w.free_slots();
-            if let Some((id, x, z)) = st.home {
+            if !avail.is_empty() {
+                let standing = |l: &Key| w.loc_changed(l.1, l.2).is_none_or(|id| id == l.0);
+                let c: Vec<(bool, i32, u64)> = avail.iter().map(|k| (standing(k), w.dist(k.1, k.2), st.worked.iter().find(|e| e.0 == *k).map_or(0, |e| e.1))).collect();
+                let i = crate::minetrain::next_rock(&c).unwrap_or(0);
+                let (id, x, z) = avail[i];
+                st.home = Some(avail[i]);
+                // a rounds Digger's next rock is empty and not beside it: the server ignores a click on an empty rock, so walk there and wait
+                if avail.len() > 1 && !c[i].0 && c[i].1 > 1 { return vec![Action::WalkNear(x, z, 1)]; }
                 st.started = Some((id, w.frames, free)); st.last = st.home;
                 return vec![Action::OpLoc { op: 1, id, x, z, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 30, resend: 3 }];
             }
-            let pool: Vec<Key> = match home_loc {
-                Some((mine, n)) => {
-                    let others: Vec<Key> = locs.iter().filter(|l| **l != mine).copied().collect();
-                    let spare: Vec<Key> = others.iter().filter(|l| all.iter().position(|x| x == *l).is_some_and(|j| j >= n)).copied().collect();
-                    if !spare.is_empty() { spare } else if !others.is_empty() { others } else { locs }
-                }
-                None => locs,
-            };
+            st.home = None;
+            let pool: Vec<Key> = if home.is_some() {
+                let others: Vec<Key> = locs.iter().filter(|l| !mine.contains(l)).copied().collect();
+                let spare: Vec<Key> = others.iter().filter(|l| !owned.contains(l)).copied().collect();
+                if !spare.is_empty() { spare } else if !others.is_empty() { others } else { locs }
+            } else { locs };
             pick_and_op(who, w, &pool, *per, wary, st, claims)
         }
     }
@@ -241,6 +254,7 @@ pub fn on_done(w: &World, st: &mut State) {
         let items = free0.saturating_sub(w.free_slots()) as u32;
         let ticks = w.frames.saturating_sub(f0);
         if ticks > 0 && ticks < 3000 { super::yields::record(st.task, src, items, ticks); }
+        if let (true, Some(k)) = (items > 0, st.last) { st.worked.retain(|e| e.0 != k); st.worked.push((k, w.frames)); }
     }
     for l in super::yields::take_due() { eprintln!("[rcarmy] {l}"); }
 }
@@ -343,13 +357,40 @@ mod tests {
     #[test]
     fn home_rock_then_spare() {
         let rocks: Vec<Key> = (0..4).map(|i| (2092, 3000 + i, 3000)).collect();
-        let g = Gather { task: "mine", source: Source::Locs { locs: rocks.clone(), per: 1, home: Some(Home { rank: 1, count: 2 }) }, full: Full::Caller };
+        let g = Gather { task: "mine", source: Source::Locs { locs: rocks.clone(), per: 1, home: Some(Home { rank: 1, count: 2, rounds: vec![] }) }, full: Full::Caller };
         let (mut st, mut c) = (State::default(), Claims::default());
         let w = bot((3001, 3001), 10);
         assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(rocks[1]));
         st.home_dead = Some((rocks[1], Instant::now()));
         let got = op_at(&step(&g, "Ada", &w, &mut st, &mut c)).unwrap();
         assert!(got == rocks[2] || got == rocks[3], "a spare rock, not another Digger's: {got:?}");
+    }
+
+    /// a rounds Digger works whichever rock of its set is up (the nearest), and with none up walks to the one that respawns first
+    /// and waits there; another Digger's rock is never taken
+    #[test]
+    fn rounds_digger_cycles_its_rocks() {
+        let rocks: Vec<Key> = [(3000, 3000), (3003, 3000), (3006, 3000), (3020, 3000)].iter().map(|p| (2096, p.0, p.1)).collect();
+        let g = Gather { task: "mine", source: Source::Locs { locs: rocks.clone(), per: 1, home: Some(Home { rank: 0, count: 2, rounds: vec![vec![0, 1, 2]] }) }, full: Full::Caller };
+        let (mut st, mut c) = (State::default(), Claims::default());
+        let mut w = bot((3001, 3001), 10);
+        let empty = |w: &mut World, k: Key| { w.locs.insert((k.1, k.2), vec![(10, 2097)]); };
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(rocks[0]), "all up: the nearest");
+        empty(&mut w, rocks[0]);
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(rocks[1]), "its rock is empty: the next one that is up");
+        // the first rock gave ore at tick 100, the second at 50: with all three empty the second respawns first
+        st.worked = vec![(rocks[0], 100), (rocks[1], 50), (rocks[2], 70)];
+        empty(&mut w, rocks[1]); empty(&mut w, rocks[2]);
+        w.me.pos = Some((3001, 3002, 0));
+        let v = step(&g, "Ada", &w, &mut st, &mut c);
+        assert!(matches!(v.as_slice(), [Action::WalkNear(3003, 3000, 1)]), "{v:?}");
+        w.me.pos = Some((3002, 3001, 0));
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(rocks[1]), "beside it: wait on it");
+        assert_eq!(st.home, Some(rocks[1]));
+        // a rock given up for a while is skipped, the others of the set are still worked
+        st.home_dead = Some((rocks[1], Instant::now()));
+        assert_ne!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(rocks[1]));
+        assert!(st.home.is_some_and(|h| h != rocks[3]), "the fourth rock is the single Digger's, not this one's");
     }
 
     /// a claimed tree out of sight: web-walk beside it first
