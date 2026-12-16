@@ -141,6 +141,23 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Open owner decisions: (a) break the one-mark rule at Lumbridge (several marks there would lift all 63); (b) Ardougne fares
    (marks of the western hub need the boat fares, 2 x 30 coins, and the Ardougne guards hit hard); (c) food for Thieves (a thief's
    death is its heal today; food would allow riskier marks but costs a bank trip and a supply).
+50. **Digger rate: affordable pickaxes, Rimmington iron dropped, swamp bank pins** (2026-12-16, 09a451e7 / 5f3d6982 / 1afe100f, deployed
+   as 1afe100f at 2026-12-16 03:07Z). A: `supply::tool_buy_within` + `fleet::want_tool` order a Digger the best pickaxe its purse pays
+   (own coins + treasury coins above a 5,000 reserve; below ground the pack's coins only) rune -> adamant -> mithril, never the tier
+   it holds; a holder of adamant+ asks for the next tier only at 2x the price (rune: 73.6k + reserve). A sold-out tier stays the
+   order (shop stock sets the pace: ~2 adamant per 5 min). B: `iron_surplus_drops`: iron_rimmington drops its full pack instead of
+   the bank trip while the Quartermaster holds > 30,000 iron notes (`IRON_SURPLUS`). C: coal/mithril_lumbridge_swamp bank at
+   Draynor (3091,3242: 88 ticks; Al Kharid 347, Falador west 248; Draynor -> QM 113), notes reach the QM as 135 / 35 batches;
+   fleet-sites.json / fleet-routes-def.json hand-patched by the PINNED rule (a full regeneration pulled in unrelated drift).
+   Measured (60 min before vs 60 min from +10 min after the deploy): Rimmington median 5.07k -> 6.72k xp/h, travel 38% -> 10%,
+   ore 656 -> 1,028/h. Swamp coal travel 34% -> 25%, ore 331 -> 323/h (flat), mithril swamp travel 46% -> 31%. Bronze holders 68 -> 57
+   (adamant 6, rune 25 -> 29) after 70 min; treasury never under 5k (median 29k -> 34k), coin_out trades kept going. A's effect on
+   iron xp/h is not visible yet (bronze 5.1k vs rune 6.2k, adamant 6.4k; small n). Not verified: coal delivered per hour at qm_in
+   by ore type (desk-trades has no type; swamp coal mined/h flat, 8 swamp Diggers seen walking to the QM with 156-161 notes), a 24 h
+   bronze count, Zoo/Arena (xp/h moved with noise, untouched).
+   Finding: coal gates the Smiths (QM coal notes 30-98 against ~2.3k ore in the bank, Smiths ~45% idle): more coal beats more iron.
+   Open owner decisions: (a) drop iron at Zoo and Fight Arena too (they feed the Ardougne hub); (b) stop ordering rune (36.8k for
+   1 swing tick; rock-limited iron gains little); (c) the 14 free copper/tin rocks at the exam centre.
 
 ## Later
 
