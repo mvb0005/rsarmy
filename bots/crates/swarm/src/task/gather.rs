@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 /// home-loc timeouts in a row (30 s each; iron is back in ~12 s and the op resends every 3 s) that mean "unusable for
 /// now": gone, contested, or refused without a word
 pub const HOME_FAILS: u32 = 3;
+/// timeouts in a row of home clicks sent while the rock was empty before the rock is given up on (a rock that never respawns)
+pub const WAIT_FAILS: u32 = 6;
 pub const HOME_SKIP: Duration = Duration::from_secs(600);
 /// a claimed loc farther than this is out of sight: web-walk beside it first
 const SIGHT: i32 = 14;
@@ -85,6 +87,9 @@ pub struct State {
     pub i: usize, pub seed: usize,
     /// the home loc while working it, its timeouts in a row, and the home loc given up on and when
     pub home: Option<Key>, pub home_fails: u32, pub home_dead: Option<(Key, Instant)>,
+    /// the last home click went out while the rock was empty (awaiting its ~93-tick respawn): its timeout is expected, so it
+    /// counts toward `home_waits` (a far higher bar) and not `home_fails` (BACKLOG 53)
+    home_empty: bool, pub home_waits: u32,
     /// the last op sent: its source, the frame it started on and our free slots then (for the yield)
     started: Option<(u16, u64, usize)>,
     /// the loc of the last op sent (a refusal of it is ours), and the spec's metrics name
@@ -157,6 +162,7 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
                     }
                 }
                 claims.claim(who, (id, x, z));
+                st.home_empty = !standing(&(id, x, z));
                 st.started = Some((id, w.frames, free)); st.last = st.home;
                 return vec![Action::OpLoc { op: 1, id, x, z, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 30, resend: 3 }];
             }
@@ -226,9 +232,15 @@ pub fn on_fail(who: &str, f: &Fail, st: &mut State) -> Option<String> {
     st.started = None;
     let (Some(h), Some(loc)) = (st.home, f.loc()) else { return None };
     if loc != h || f.kind != FailKind::Timeout { return None; }
-    st.home_fails += 1;
-    if st.home_fails < HOME_FAILS { return None; }
-    st.home_fails = 0;
+    if st.home_empty {
+        // clicked while the rock was empty: the 30 s timeout is shorter than its respawn, so this is no evidence the rock is bad
+        st.home_waits += 1;
+        if st.home_waits < WAIT_FAILS { return None; }
+    } else {
+        st.home_fails += 1;
+        if st.home_fails < HOME_FAILS { return None; }
+    }
+    st.home_fails = 0; st.home_waits = 0;
     st.home_dead = Some((h, Instant::now()));
     Some(format!("{who}: home rock {h:?} timed out {HOME_FAILS}× in a row; working other rocks for {} min", HOME_SKIP.as_secs() / 60))
 }
@@ -265,7 +277,7 @@ pub fn on_danger(who: &str, at: (i32, i32), pool: &[Key], st: &mut State, claims
 
 /// The executor finished an action. If it was our op, record the yield.
 pub fn on_done(w: &World, st: &mut State) {
-    st.home_fails = 0;
+    st.home_fails = 0; st.home_waits = 0;
     if let Some((src, f0, free0)) = st.started.take() {
         let items = free0.saturating_sub(w.free_slots()) as u32;
         let ticks = w.frames.saturating_sub(f0);
@@ -401,6 +413,35 @@ mod tests {
         assert_eq!(op_at(&step(&g, "Ada", &w, &mut a, &mut c)), Some(H));
         assert_eq!(c.taken(H, "Bo"), 1, "and holds it");
         assert_eq!(c.taken(R1, "Bo"), 0, "R1 is free again");
+    }
+
+    /// timeouts of the home rock count toward the 10 min roam only when the rock stood at the click; a click on an empty rock
+    /// (respawn longer than the 30 s timeout) needs WAIT_FAILS; a pool rock's timeout never counts
+    #[test]
+    fn empty_home_timeouts_barely_count() {
+        const H: Key = (2092, 3000, 100);
+        const R: Key = (2092, 3040, 100); // far: no pool pick, so the empty home is clicked
+        let g = Gather { task: "mine", source: Source::Locs { locs: vec![H, R], per: 1, home: Some(Home { rank: 0, count: 1 }) }, full: Full::Caller };
+        let fail = |k: Key| Fail::new("op_loc timed out".into(), Some(Action::OpLoc { op: 1, id: k.0, x: k.1, z: k.2, until: Cond::FreeAtMost(0), timeout: 30, resend: 3 }));
+        let mut w = bot((3001, 101), 10);
+        w.locs.insert((H.1, H.2), vec![(10, 9999)]);
+        let (mut st, mut c) = (State::default(), Claims::default());
+        for i in 1..WAIT_FAILS {
+            assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(H));
+            assert!(on_fail("Ada", &fail(H), &mut st).is_none(), "empty-home timeout {i} is silent");
+        }
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(H));
+        assert!(on_fail("Ada", &fail(H), &mut st).is_some(), "WAIT_FAILS empty timeouts: roam");
+        // a standing home: HOME_FAILS timeouts roam; a pool rock's never count
+        let (mut st, mut c) = (State::default(), Claims::default());
+        w.locs.clear();
+        for i in 1..=HOME_FAILS {
+            assert_eq!(op_at(&step(&g, "Ada", &w, &mut st, &mut c)), Some(H));
+            assert_eq!(on_fail("Ada", &fail(H), &mut st).is_some(), i == HOME_FAILS);
+        }
+        let mut st = State { home: Some(H), ..State::default() };
+        for _ in 0..10 { assert!(on_fail("Ada", &fail(R), &mut st).is_none()); }
+        assert_eq!(st.home_fails + st.home_waits, 0);
     }
 
     #[test]
