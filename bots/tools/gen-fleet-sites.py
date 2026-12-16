@@ -543,7 +543,8 @@ PINNED = {
     'iron_rimmington': {'haul_bank': list(FAL_W_BOOTH)},
     # the Mining Guild's nearest booth is that same Falador east one: bank at the Quartermaster's instead, every load goes
     # straight to it (fleet.rs iron_bank_trip qm_bank; 75 tiles from the guild ladder, risk 0)
-    'coal_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
+    # cap = Diggers: its 35 rocks give ~1,700 coal/h whatever the crew (step-down trial 2026-12-16, BACKLOG 53)
+    'coal_falador_underground': {'haul_bank': list(FAL_W_BOOTH), 'cap': 27},
     'mithril_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
     # Lumbridge swamp's 2 adamantite rocks: the nearest booth is Al Kharid's (26 tiles, but a 503-tile walk round the fence).
     # Every load goes straight to the Quartermaster's bank instead (152 s), so no 25-note haul holds the ore back for hours
