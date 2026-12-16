@@ -294,7 +294,7 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    (Per-Digger ore moves with the Digger count while the site is rock-limited, and with the pickaxe mix: see 53's 2026-12-16 analysis. Read
    ore per rock, not per Digger.) Look at ore per Digger-h first: a site well under the guild's 45-48 (rocks respawning slower than the owner's clicks) has Diggers to spare.
 
-55. **Idle top-level Smiths smelt iron** (2026-12-16, branch smith-idle; ADR 2026-12-16 "Idle 88s to the furnace"). Step 1 numbers (snapshot rows, 6 h to 17:20Z;
+55. **Idle top-level Smiths smelt iron: NO-GO, reverted** (2026-12-16, 82200e86; revert below; ADR 2026-12-16 "Idle 88s to the furnace"). Step 1 numbers (snapshot rows, 6 h to 17:20Z;
    Smithing xp/h by index 5): xp lead Bo Smith (78) 48.7k, Hal Weaver (73, `iron_second`) 32.0k, six furnace Smiths (78-82) 4.3-4.6k each = 27k, the four 88s
    (Cora Miller, Nia Fisher, Zed Cooper, Zed Sawyer) 0 (a stray 209): total ~108k/h, flat for 11 h (hourly totals 99-117k). Time shares: 88s 72-79% "thinking",
    9-12% bank (the hand-back), 6-13% walking; Bo 31% walk / 17% wait / 16% smith / 10% desk; Hal 31% / 12% / 13% / 14%; furnace Smiths 33% walk / 25-31% smelt /
@@ -315,6 +315,18 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    shipping):** total Smithing xp/h 108k -> 125-145k (+15-35%), the three 88s ~10-14k each, Hal and Bo unchanged (+-5%), iron bar stock rising from 0.5k (the buffer that
    keeps Hal fed), coal use unchanged (they take coal packs first like the six; coal is all consumed already), qm_iron desk +50 trades/h of ~26 ticks (about 35% of an hour).
    GO at total >= +10% with the lead within 5%; else revert (set `TOPS_TO_FURNACE` 0 and redeploy; the three 88s stay at the furnace: a flip is not walked back).
+   **Result (82200e86, deployed 17:29Z; 60 min before 16:29-17:29Z vs 60 min from +10 min, 17:39-18:39Z): NO-GO.** The three 88s did smelt (Cora 4.6k, Nia 4.0k, Zed
+   Cooper 2.9k xp/h, 38-45% "use ore on furnace", qm_iron desk 1,668 -> 3,317 notes/h) but total Smithing xp/h fell 102.9k -> 100.9k (-2.0%): Hal Weaver 31.4k -> 14.6k
+   (10-min buckets: 36.5k, then 11.3, 12.0, 5.7, 7.8, 15.6 from ~20 min after the flip), Bo Smith 43.0k -> 46.0k (+7%), six furnace Smiths 27.1k -> 28.1k. bar_anvil moved
+   2,530 -> 1,807 bars/h; "bar run waits: no anvil Smith is short" 49 -> 1 (the anvils were short of bars after, not before). Iron bar stock (fleet count) 744 -> 538, then
+   375 -> 273, steel 3.4k -> 4.4k then 4.6k -> 6.2k (rising: the lead is held at XP_RESERVE), mithril 944 -> 1,001, adamant 293 -> 288 (flat); QM coal avg 196 -> 122 (min 8 -> 0);
+   QM iron ore 126.1k -> 124.9k, then 124.4k -> 122.6k (-1.2k -> -1.8k/h); bar_anvil timeouts 0 -> 4 and declines 0 -> 2 in the hour. Cause not proven; what the log shows:
+   the new furnace Smiths became the iron (and steel) bar keepers (`bar_keeper_for` picks the furnace Smith holding the most; 253 "carry keeper" lines today, Cora, Nia and
+   Zed carrying 99-179 bars an hour in runs of 15-16) and a keeper's carry is a walk to the courier's spot away from the furnace, so the bars the 88s smelted reached the
+   anvils in small runs while 7 of 9 furnace Smiths showed `bar_dry`. Also confounded: the iron buffer (14.5k) was gone before the flip, so Hal's drop may be partly the end
+   of the stock (before-hour bar flow: ~1,050 bars/h smelted + a few hundred stock, unproven); no control hour. Lesson: the limit on iron bars to the anvils may be the keeper's
+   carry (bar_note, one keeper per bar type, 15-60 bars a run), not smelting; measure bars smelted per hour per Smith (no counter exists: add one) and the keeper's carry
+   time before adding smelters. Reverted: `restore_flipped_tops` puts a furnace Smith at the top level back on the anvils (only the three were ever there).
 
 ## Later
 

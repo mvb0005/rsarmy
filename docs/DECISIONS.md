@@ -695,3 +695,23 @@ steel/mithril/adamant bars and 11 of 12 Smiths were 15-100% idle.
   not available. The bank slot stacks them (one slot).
 **Not done / owner:** all-steel `BAR_MIX` (+24% xp per coal; stalls mithril and adamant gear), the scorpion-side guild rocks,
 more accounts to shorten rock respawn. **Reverse:** `iron_in_surplus` -> false (or raise `IRON_SURPLUS`); the code is otherwise dormant.
+
+## 2026-12-16: Idle 88s to the furnace (a Smith's role flips once; BACKLOG 55)
+**Decision (agent, within the owner's brief "a use for idle Smiths"):** three of the four level-88 anvil Smiths become furnace Smiths and smelt
+iron (`fleet::flip_idle_tops`, `TOPS_TO_FURNACE` 3, one 88 stays at the anvils, only while `iron_in_surplus`). Why: the 88s earn 0 xp (`xp_lead` and
+`iron_second` skip the stock's top level, `stock::top_level()`, "nothing more to gain": true of stock pieces, not of xp) and sit 72-79% "thinking", while the
+short input to Smithing xp is iron bars (stock 14.5k -> 0.5k, flat for 4 h while Hal eats about 1,280 bars/h), not anvil time and not ore (125k notes).
+A bar costs 8 furnace ticks (smelting.rs2: 4 ticks a try, `randominc(1)` fails half) and the furnace Smiths already smelt ~42% of their time, so only more smelters add bars,
+with no coal. Rejected (numbers in BACKLOG 55): the 88s smithing iron or a 3rd `iron_second` (+0: same bars), another job (coal, mithril and adamantite rocks all owned; fishing is a skill
+nobody is short of).
+**Reverses nothing the owner said.** The owner's rule (2026-11-22) is "a smith should either be a furnace or anvil variant, never both": a Smith still has one role at a
+time. "A set role is never flipped (a flip is a 240-tile walk)" in `assign_smith_roles` is the agent's own rationale from e11c9702, not a quote; the flip is a deliberate,
+one-time exception for Smiths that have nothing left at the anvil, and it does not reverse the iron-for-xp ADR (2026-12-16): the surplus gate is the same one, and a lower
+ore stock turns the flipped Smiths back to coal work only (they take coal packs first like the six).
+**Not done / owner:** all-steel `BAR_MIX` (+24% xp per coal), the scorpion-side guild rocks, a second furnace nearer a bank (Falador bank-furnace is 38 ticks a leg of a ~220-tick
+iron round trip; Edgeville or Al Kharid would save ~20%, new routes, untested). **Reverse:** `TOPS_TO_FURNACE` = 0 stops new flips; the three flipped Smiths keep their furnace role
+in `rcarmy-roster.json` (set `anvil` back to true there by hand, or let them be: they are cheap smelters).
+**Outcome (2026-12-16 18:40Z): NO-GO, reverted.** The flip (82200e86) did not raise total Smithing xp/h (102.9k -> 100.9k, -2.0%; the lead +7%, Hal 31.4k -> 14.6k, bars
+reaching the anvils -29%), so by the go/no-go set before shipping (>= +10%) it goes back: `restore_flipped_tops` returns the three to the anvils; `flip_idle_tops` is deleted. The
+step-1 reasoning (iron bars, not anvil time, are the short input) stands, but "more smelters make more bars at the anvils" did not hold: the bar keeper (one furnace Smith a bar
+type, `bar_keeper_for`) and the small runs it carries are the likelier limit. BACKLOG 55 has the numbers. No owner decision is overridden by either the flip or the revert.

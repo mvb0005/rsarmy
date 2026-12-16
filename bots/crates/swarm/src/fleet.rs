@@ -778,33 +778,18 @@ fn assign_smith_roles(s: &mut Shared) {
     s.save_roster();
 }
 
-/// How many Smiths at the stock's top level (88) work the Falador furnace (BACKLOG 55). They are anvil Smiths with nothing to gain at the anvil
-/// (xp_lead skips them), 72-79% idle all day, while iron bars are the short thing: the iron plates (Hal, 32k xp/h) eat everything the furnace
-/// Smiths smelt (about 1,280 bars/h), a bar costs 8 furnace ticks (4 a try, half fail) and the six furnace Smiths already smelt 42% of their time.
-/// A top-level Smith smelting iron adds about 380 bars/h (12.5 xp at the furnace, 25 at an anvil that has the room): no coal.
-pub const TOPS_TO_FURNACE: usize = 3;
-/// A top-level Smith keeps the anvils: the bar runs ask the best anvil Smith's level (`anvil_short`) and the hand-backs need one
-pub const TOPS_AT_ANVIL: usize = 1;
-/// Turn idle top-level anvil Smiths into furnace Smiths (once each: the role is still never flipped back, and a flip is a 240-tile walk). Only in
-/// an iron surplus (`iron_in_surplus`): that is the ore they smelt. Keeps `TOPS_AT_ANVIL` of them at the anvils, and only Smiths online with a
-/// known level. Returns the names turned. "A Smith is a furnace or an anvil Smith, never both" (user, 2026-11-22) stays true: a Smith has one role at a time.
-pub fn flip_idle_tops(s: &mut Shared) -> Vec<String> {
-    if !iron_in_surplus(s.fleet.stock_of(CERT_IRON)) { return vec![]; }
+/// BACKLOG 55 (NO-GO, 2026-12-16): three level-88 anvil Smiths were turned furnace Smiths (82200e86) and total Smithing xp/h fell 2% (Hal's iron plates
+/// 31k -> 15k). Before that no furnace Smith was at the stock's top level, so a furnace Smith at it is one of those three: give it back to the anvils.
+/// Every control poll, idempotent; the flip itself is gone.
+pub fn restore_flipped_tops(s: &mut Shared) -> Vec<String> {
     let top = crate::stock::top_level();
-    let is_top = |s: &Shared, n: &str| smith_level(s, n).is_some_and(|l| l >= top);
-    let smiths = |s: &Shared, anvil: bool| -> Vec<String> {
-        let mut v: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(anvil) && is_top(s, &m.name)).map(|m| m.name.clone()).collect();
-        v.sort(); v
-    };
-    let (at_furnace, at_anvil) = (smiths(s, false).len(), smiths(s, true));
-    let n = TOPS_TO_FURNACE.saturating_sub(at_furnace).min(at_anvil.len().saturating_sub(TOPS_AT_ANVIL));
-    let turn: Vec<String> = at_anvil.into_iter().filter(|x| s.live.get(x).is_some_and(|l| l.online)).take(n).collect();
-    for x in &turn {
-        if let Some(m) = member_mut(s, x) { m.anvil = Some(false); }
-        s.event(format!("{x}: Smith role anvil -> furnace (Smithing {}: nothing more to gain at the anvil; iron bars are the short thing, backlog 55)", smith_level(s, x).unwrap_or(0)));
+    let back: Vec<String> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(false) && smith_level(s, &m.name).is_some_and(|l| l >= top)).map(|m| m.name.clone()).collect();
+    for x in &back {
+        if let Some(m) = member_mut(s, x) { m.anvil = Some(true); }
+        s.event(format!("{x}: Smith role furnace -> anvil (backlog 55 reverted: the 88s' iron smelting did not raise Smithing xp/h)"));
     }
-    if !turn.is_empty() { s.save_roster(); }
-    turn
+    if !back.is_empty() { s.save_roster(); }
+    back
 }
 
 /// a Smith of `level` in `house` meets an open furnace order (job Smith, site_key "furnace"): its skill level is at the order's
@@ -844,7 +829,7 @@ fn rebalance(s: &mut Shared) {
     }
     if mode != FleetMode::Wood { thieve_squad(s, &mut moves); }
     assign_smith_roles(s);
-    if mode != FleetMode::Wood { flip_idle_tops(s); }
+    if mode != FleetMode::Wood { restore_flipped_tops(s); }
     // everything else: carriers, smiths, cooks (never in the wood process: its roster file
     // still lists the other groups' accounts)
     if mode != FleetMode::Wood {
@@ -5161,35 +5146,19 @@ mod ore_tests {
         assert_eq!(before, ["A", "B", "C", "D", "E"].iter().map(|n| role(&s, n)).collect::<Vec<_>>());
     }
 
-    /// backlog 55: idle top-level anvil Smiths turn furnace Smiths, 3 of them, never the last top anvil, only in an iron surplus and only once
+    /// backlog 55 (reverted): a furnace Smith at the stock's top level goes back to the anvils; the ones under it, and the anvil Smiths, stay
     #[test]
-    fn idle_tops_turn_furnace_smiths() {
+    fn flipped_tops_go_back_to_the_anvils() {
         let mut s = iron_two(0, 0);
-        for n in ["Cora Miller", "Nia Fisher", "Zed Sawyer"] {
-            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) });
-            s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, 88], [0, 0, 0, 0, 0, 5_000_000]));
-            s.live.insert(n.into(), crate::army::Live { online: true, ..Default::default() });
+        for (n, anvil, lvl) in [("Nia Fisher", false, 88u8), ("Zed Sawyer", false, 88), ("Cora Miller", true, 88), ("Una Wright", false, 82)] {
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(anvil) });
+            s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, lvl], [0; 6]));
         }
-        // (Zed Cooper from iron_two is the fourth 88)
         let role = |s: &Shared, n: &str| s.roster.iter().find(|m| m.name == n).unwrap().anvil;
-        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS);
-        assert!(flip_idle_tops(&mut s).is_empty(), "no surplus: no flip");
-        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS + 1);
-        s.live.get_mut("Cora Miller").unwrap().online = false;
-        let turned = flip_idle_tops(&mut s);
-        assert_eq!(turned, ["Nia Fisher", "Zed Cooper", "Zed Sawyer"], "three online 88s, by name; the offline one waits");
-        assert!(turned.iter().all(|n| role(&s, n) == Some(false)));
-        assert_eq!(role(&s, "Cora Miller"), Some(true), "the fourth 88 keeps the anvils");
-        assert_eq!((role(&s, "Bo Smith"), role(&s, "Hal Weaver")), (Some(true), Some(true)), "the anvil Smiths under 88 are not touched");
-        s.live.get_mut("Cora Miller").unwrap().online = true;
-        assert!(flip_idle_tops(&mut s).is_empty(), "three furnace 88s already: nothing more, and the last 88 anvil stays");
-        // a lost furnace 88 is replaced from the anvils only while one 88 would stay
-        s.roster.iter_mut().find(|m| m.name == "Zed Sawyer").unwrap().retired = true;
-        assert!(flip_idle_tops(&mut s).is_empty(), "the last 88 at the anvils stays");
-        // the stock's top piece sets "top": an 87 is not idle
-        let mut t = iron_two(0, 0);
-        t.fleet.stats.insert("Zed Cooper".into(), ([1, 1, 1, 1, 1, 87], [0; 6]));
-        assert!(flip_idle_tops(&mut t).is_empty());
+        assert_eq!(restore_flipped_tops(&mut s), ["Nia Fisher", "Zed Sawyer"]);
+        assert_eq!((role(&s, "Nia Fisher"), role(&s, "Zed Sawyer"), role(&s, "Cora Miller")), (Some(true), Some(true), Some(true)));
+        assert_eq!((role(&s, "Una Wright"), role(&s, "Cy Chandl")), (Some(false), Some(false)), "furnace Smiths under 88 stay");
+        assert!(restore_flipped_tops(&mut s).is_empty(), "idempotent");
     }
 
     /// a site this bot found no safe path to is skipped for that bot only, and assign_job deals another
