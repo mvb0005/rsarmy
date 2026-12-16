@@ -265,11 +265,32 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    through to the home click on the *empty* rock, whose 30 s timeout is shorter than the ~56 s respawn, so each wait counts. Fix (task/gather.rs): the home
    click records whether the rock was empty (`home_empty`); such a timeout counts toward `home_waits` (roam at WAIT_FAILS 6, a rock that never respawns)
    and not `home_fails` (3). POOL_TIMEOUT stays 12 s: it bounds how late the owner is back at a respawned rock and does not touch `home_fails`.
+   **Result (13d97fd0, hot-reloaded 16:06Z; measured 16:16-17:16Z after a 10 min settle, cap 35, pooling on): kept.** Guild "home rock timed out 3x": **0/h**
+   (111 baseline, 70 A; other sites 28/h, so the log is alive). Guild coal 1,887/h (A 1,728, baseline 1,706; +9%), all coal sites 2,631/h (A 2,391); mining 69.5% /
+   walking 10.4% of Digger time. The gain is the pickaxe mix, not the change: per tier bronze 47.8 (A 48.0), rune 58.3 (A 58.7) ore/Digger-h, rune holders 12 -> 19 of 35
+   (bronze 21 -> 14). Pickaxe tiers (guild Diggers at window end, bronze/rune/adamant): baseline 21/12/2, A 21/12/2, B 14/11/2, post 14/19/1; all Diggers (88-ish)
+   43/34/11, 40/36/12, 35/39/11. Not verified: the roam's own effect on coal (ore per tier is flat, so it is ~0 at cap 35), POOL_TIMEOUT (pool timeouts are not logged).
 
 54. **Step the other ore sites the same way?** The guild result says a site's ore tracks its Diggers while each owns a rock, so check, one
    at a time with a 70 min window per step (measure: Mining xp/50 per site from .tui/metrics/snap-*.jsonl, plus qm_in hand-ins): coal at
    the swamp (7), Barbarian Village (4), Dark Wizards' Tower (2) and the iron sites (iron_zoo 11, iron_fight_arena 9, iron_rimmington 5):
    iron is 133k in stock, so iron Diggers are the likely surplus (each earns ~1-9k Mining xp/h at an iron rock and could fish at 6-12k).
+   **Where 8 spare Diggers would add most (2026-12-16, snapshot rows 12:05-17:16Z; design only).** Per site, ore/h (rocks / Diggers / ore per Digger-h):
+   coal guild 1,741-1,887 (35/35/50-53), swamp 341-395 (7/7/48-56), Barbarian 214-238 (4/4/53-59), DWT 85-112 (2/2/42-55); mithril falador 72-79 (5/4-5/15-18),
+   swamp 40-73 (5/4-5/10-18), pirates 28-55 (4/3-4/9-20); adamantite swamp 15-17 (2/2/7-8), pirates 4-7 (1/1); iron fight_arena 1,475-1,622 (9/8-9/160-180), zoo 1,447-1,762
+   (13/10-11/143-160), rimmington 607-1,547 (6/4-6/150-257). All coal/mithril/adamantite rocks have an owner; the only unowned rocks are 2-3 iron ones. QM stock (15:50-17:16Z):
+   iron ore 125k (surplus), coal 5-240, mithril ore 0-3, adamantite ore 1-3, bars steel 4.2-6.7k, mithril ~930-990, adamant ~290: the short ores are coal, mithril, adamantite, and their
+   bar stocks are flat or rising, so the chain is anvil-bound, not ore-bound: Smith xp is ~113k/h, of which the lead 53k, Hal's iron plates 32k, six furnace Smiths ~27k, the four 88s 0. Extra
+   ore therefore adds bars, little xp, unless BAR_MIX moves (owner decision, see 52). Candidates (rock-limited rate ~50 coal, ~15 mithril, ~8 adamantite per rock-h):
+   | rank | option (8 Diggers) | ore/h gained | useful? | blocker |
+   | 1 | scorpion-side Mining Guild rocks: 3 adamantite (3035,9764 / 3042,9772 / 3042,9774), 2 mithril (3035,9771 / 3037,9773), ~8 coal (3037-3052, 9753-9777) | +24 adamantite (x2.2 of 20), +30 mithril (+20%), +400 coal (+15%) | all three short ores | king scorpions 2-3 tiles from the 5 best rocks (risk 135-161): 10-hp Diggers flee/die; owner decision (b) |
+   | 2 | 2 mithril rocks (2628,3147 / 2629,3147), no hostile spawn within 6, 3 tiles from iron_fight_arena (+2 singles at 2641,3152 / 2652,3170) | +28 mithril (+19%), 2-4 Diggers | mithril | not a site (generator clusters of < 4); bank route for the arena is the iron haul, not checked |
+   | 3 | stay at iron / fish | +1,100-1,400 iron (surplus), or 6-12k fishing xp/h | none for ore | none |
+   | 4 | Al Kharid / hobgoblin / Karamja mines (mithril 7, adamantite 2-6) | up to +100 mithril | yes | scorpions/24 hobgoblins/no bank in reach: rejected 2026-11-25 |
+   Recommend option 2 (small, no new risk class: a 2-rock site plus one Digger each, ~+28 mithril/h, +2-4 Diggers), and option 1 only if the owner accepts Digger deaths. The other 4-6 Diggers
+   have no ore use now. Go/no-go for a cap-27 retest (guild 35 -> 27, 60 min after a 10 min settle, same pickaxe-tier mix noted): total useful ore = guild coal + other coal sites + mithril + adamantite
+   (iron excluded) per hour. GO to keep 27 if total useful ore >= 98% of the 35-cap hour just before it AND no QM coal-stock drain below 50 AND Smith xp/h >= 97%; the cap-27 hour 14:47 gave 1,789 guild
+   / 2,482 all coal (+6.8%) and Smith xp 113k, so it passes on the guild alone; the 8 freed go to option 2 sites, never back to iron. NO-GO otherwise; rerun with pickaxe tiers matched (rune-holder count within 2).
    (Per-Digger ore moves with the Digger count while the site is rock-limited, and with the pickaxe mix: see 53's 2026-12-16 analysis. Read
    ore per rock, not per Digger.) Look at ore per Digger-h first: a site well under the guild's 45-48 (rocks respawning slower than the owner's clicks) has Diggers to spare.
 
