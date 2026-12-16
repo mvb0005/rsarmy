@@ -172,6 +172,20 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    of 2,000 was ever reached by a Smith, and a 24 h run. Open owner decisions: (a) all-steel `BAR_MIX` (+24% xp per coal; stalls
    mithril and adamant gear); (b) the 12 scorpion-side Mining Guild rocks; (c) logging in more accounts to shorten rock respawn;
    (d) the lead is level 75 of 88: the four 88s sit idle (nothing more to gain), so more xp needs more anvil Smiths below 88.
+   **Slice 2 (2026-12-16, 1d3fb207): a second iron Smith.** Hal Weaver (68) was 97% idle because only the xp lead gets an xp piece, and
+   his 63 iron bars were over ANVIL_BUF (20), so no courier load either. `iron_second`: an online anvil Smith under the top level, not the
+   lead, in a surplus, smiths iron platebodies; it keeps LEAD_BUF iron ahead and ANVIL_BUF of every other bar (`anvil_buf_for`: never handed
+   steel/mithril/adamant); the lead keeps one BAR_GIVE load of the courier's iron while it holds under LEAD_BUF (`iron_share`); `anvil_short`
+   adds iron for it last. Measured (60 min before the deploy vs 60 min from +10 min): total Smithing xp/h 76.8k -> 109.7k (+43%), Hal
+   0 -> 33.7k, Bo (lead) 52.7k -> 48.0k, furnace six 23.6k -> 28.1k (noise-level; no furnace change shipped), iron ore notes -1.0k/h ->
+   -1.7k/h. Desk capacity: bar_anvil ran 32 trades/h of about 22 ticks before (7 min of the hour), so two Smiths fit; the couriers held
+   2,468 iron notes, bar runs were 6 in 70 min ("no anvil Smith is short"). **Furnace side (no change):** over the last hour a furnace Smith
+   spends about 25% smelting, 28% walking (the bank (2947,3368) to the furnace (2975,3368) walk is 38 ticks a leg), 19% banking, 14% at the
+   desk and 14% thinking; 37 of 40 qm_iron loads were coal packs (steel 9 bars a pack, mithril 5 ore + 20 coal), only 3 were iron-only
+   (56 ore). So the limit is pack size and the bank-furnace walk plus coal arriving (47 coal notes in stock), not the iron cap: an iron-only
+   pack (28 ore, 14 bars, 175 xp) pays the same as a steel pack (157 xp) per 75-tick round trip. A DIAG line `DIAG furnace iron bank N bars`
+   (every 10 min per Smith, only at 400+ bars) now shows whether a Smith is at the 2,000 cap. Not verified: the cap (no DIAG line seen yet),
+   steel net fell 1.3k/h in the after hour (not traced; Hal is not handed steel), 24 h run, bank slot growth of the iron pieces in two banks.
 
 ## Later
 
