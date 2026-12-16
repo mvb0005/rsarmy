@@ -36,6 +36,7 @@ C = NPCDATA.C
 SPAWN = (3222, 3222)
 QM_SPOT = (2946, 3370)        # Falador west bank, in front of the booths (2945-2949, 3367)
 FAL_W_BOOTH = (2213, 2947, 3367)
+DRAYNOR_BOOTH = (2213, 3091, 3242)  # the bank booth west of the Draynor square (clay_rimmington already banks at it)
 DORIC = (2951, 3450)          # inside Doric's house (doors 1530 at 2949,3450 west and 2952,3453 north); npc 284 at (2952,3451)
 RIM_MINE = (2979, 3240)       # Rimmington: copper x5, iron x6, tin x2, clay x2
 # route planning keeps out of these boxes (copied from gen-routes.mts AVOID; the generator applies them)
@@ -547,6 +548,11 @@ PINNED = {
     # Lumbridge swamp's 2 adamantite rocks: the nearest booth is Al Kharid's (26 tiles, but a 503-tile walk round the fence).
     # Every load goes straight to the Quartermaster's bank instead (152 s), so no 25-note haul holds the ore back for hours
     'adamantite_lumbridge_swamp': {'haul_bank': list(FAL_W_BOOTH)},
+    # Lumbridge swamp's coal and mithril: Al Kharid's booth is 347 ticks away by the fence detour (webwalk ETA), Falador west 248,
+    # Draynor 88 (and 113 on from Draynor to the Quartermaster). Banked at Draynor, the notes go to the Quartermaster as a
+    # `haul` batch (fleet.rs iron_bank_trip), so the long trip is made once per 135 coal / 35 mithril, not once per load.
+    'coal_lumbridge_swamp': {'haul_bank': list(DRAYNOR_BOOTH)},
+    'mithril_lumbridge_swamp': {'haul_bank': list(DRAYNOR_BOOTH)},
 }
 for s in sites:
     pin = PINNED.get(s['name'])
