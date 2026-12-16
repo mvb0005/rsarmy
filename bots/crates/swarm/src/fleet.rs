@@ -1184,6 +1184,10 @@ fn farm_mark(cands: &[(u16, i32, bool)], bars: &[(u16, Instant)], slot: usize, m
     let ok: Vec<(u16, i32)> = cands.iter().filter(|(_, d, walk)| *walk && *d <= FARM_LEASH).map(|(n, d, _)| (*n, *d)).collect();
     site_mark(&ok, bars, slot, marks)
 }
+/// The nearest mark within the leash that is NOT walkable from here (behind a door): the Thief web walks to it
+fn farm_follow(cands: &[(u16, i32, bool)]) -> Option<u16> {
+    cands.iter().filter(|(_, d, walk)| !*walk && *d <= FARM_LEASH).min_by_key(|(n, d, _)| (*d, *n)).map(|(n, _, _)| *n)
+}
 /// the Thief's place in its site's crew: its index among the site's members by name (stable while the crew is)
 fn crew_slot(s: &Shared, site: &str, name: &str) -> usize {
     let mut v: Vec<&str> = s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired && m.job == Job::Thief).map(|m| m.name.as_str()).collect();
@@ -1389,8 +1393,13 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 let cands = farm_cands(w, &near);
                 return match farm_mark(&cands, &bars, slot, site.marks()) {
                     Some(nid) => vec![Action::OpNpcId { op: 3, nid, timeout: 30, until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }],
-                    None if !v.is_empty() => v,
-                    None => vec![Action::WalkNear(c.0, c.1, 3)],
+                    // a mark within the leash behind a door or gate (the Farmer wandered into the yard through the gate): web walk to it,
+                    // which opens the door; once beside it the walk check passes (2026-12-16: the crew stood "thinking" at the centre)
+                    None => match farm_follow(&cands).and_then(|nid| w.npcs.list.iter().find(|n| n.nid == nid)).map(|n| Goal::near(0, n.x, n.z, 1)) {
+                        Some(goal) if refused(w, &goal).is_none() => vec![Action::Travel(goal)],
+                        _ if !v.is_empty() => v,
+                        _ => vec![Action::WalkNear(c.0, c.1, 3)],
+                    },
                 };
             }
             let mark = site_mark(&near, &bars, slot, site.marks());
@@ -5288,6 +5297,8 @@ mod fish_tier_tests {
         for slot in 0..10 { assert_eq!(farm_mark(&c, &[], slot, 2), Some(10), "the penned one and the far one never"); }
         assert_eq!(farm_mark(&c, &[(10, now)], 0, 2), Some(10), "all of the reachable barred: the oldest bar, not the penned mark");
         assert_eq!(farm_mark(&[(11, 3, false), (12, 40, true)], &[], 0, 2), None, "none to pick: back to the centre");
+        assert_eq!(farm_follow(&[(11, 3, false), (12, 40, true)]), Some(11), "the shut-in mark in the leash: follow it through the door");
+        assert_eq!(farm_follow(&[(10, 8, true), (12, 40, false)]), None, "none behind a door in the leash");
         // two reachable Farmers share the crew by slot, as site_mark does
         let two = [(10u16, 8, true), (11, 9, true)];
         let got: Vec<_> = (0..4).map(|i| farm_mark(&two, &[], i, 2)).collect();
