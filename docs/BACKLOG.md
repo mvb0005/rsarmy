@@ -353,6 +353,22 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    **First deploy (081354f4, 19:30Z) did nothing:** the cap read `bar_counts` (the Smiths' packs and banks) = ~6.2k while 2.2k more steel rode in the couriers' packs, so it was under keep+3,000 and steel stayed at 966-1,206/h
    (windows 19:40-19:50). Fix: `bar_counts_with_couriers` (bars and notes in the couriers' packs count). Measured from the second deploy.
    GO: total up >= 10% with the lead within 5% and no bar stock draining faster; else set `STEEL_AHEAD` to `u32::MAX` (counters stay).
+   **Result (7a91d915, deployed 19:58:53Z; 60 min before 18:58-19:58 vs 60 min from +10 min 20:09-21:09; pre-trial 16:29-17:29 for reference): GO.** Smithing xp/h (index 5):
+   | | before 18:58-19:58 | after 20:09-21:09 | pre-trial 16:29-17:29 |
+   |---|---|---|---|
+   | total | 74.4k | **93.3k (+25%)** | 102.8k |
+   | lead Bo Smith | 42.5k | 49.7k (+17%) | 42.4k |
+   | Hal Weaver | 3.2k | 23.8k | 31.7k |
+   | six furnace Smiths | 25.8k | 18.7k (steel xp gone) | 27.3k |
+   Counters (per hour, 10-min windows after the settle): iron smelted 590-1,270 (mean ~1,000; before 108-216), steel 0-54 (before 966-1,344), mithril 84-360, adamant 0-54; `bar_note` iron 40-299 per 10 min (mean ~150, runs of 17-21, 5-8 runs per 10 min), `bar_anvil` iron 40-227 per 10 min (mean ~150 = ~900/h; before ~0-34), steel to the lead 120-240 per 10 min
+   (~1,100/h, from the couriers' packs: carry 1,833 -> 676); furnace side iron 20-293 (rising to 293 in the last window: one mithril run of 449 notes held the single bar-run slot and iron deliveries fell to 40 for 10 min).
+   Desks, 60 min before -> after: bar_anvil 41 trades 1,656 bars (3 not ok) -> 62 trades 2,157 bars (3 not ok); bar_note 18 trades 1,827 notes (2 not ok) -> 40 trades 1,000 (0); qm_in 92 -> 105 trades (2 -> 0 not ok); qm_iron 14 trades 1,208 notes -> 26 trades 1,694 (0 -> 2 not ok);
+   ticks a trade 20-30 throughout. Bar stocks (Smiths' packs and banks, 20:15 -> 21:00): iron 339 -> 453 (+), steel 6,722 -> 6,690 (flat; before 6,830 -> 6,670), mithril 970 -> 883 (before 999 -> 860), adamant 240 -> 252 (before 291 -> 243): none drains faster. QM coal 12 -> 2,316 (the unspent steel coal piles up),
+   QM iron ore 120.2k -> 118.1k (-1.4k/h, limit 3k/h).
+   **Read it as a transient plus a lower steady state.** The hour is the burn-down of the ~2k steel in the couriers' packs and the 8k stock: steel smelting is paused until the fleet's steel (with the couriers) is back under keep + 3,000; then the six smelters make steel at the lead's use
+   (~1,100/h, ~24 ticks a bar) and iron falls to ~300-500/h (Hal ~10-14k, total ~85-90k). The 16:29-17:29 hour (102.8k) is out of reach with coal this plentiful: smelter time, not coal, is what limits (6 Smiths x 6,000 ticks = ~1,500 bars/h at 21-24 ticks a bar).
+   Not verified: the steady state (needs a window after steel resumes; ask for the DIAG lines from ~23:00Z), a 24 h run, whether a 2nd bar-run slot is needed once iron is 1,000+/h (the mithril-run dip above), the stack share of Hal's cap (his bar_anvil trades are 60 bars; ceiling ~1,500/h).
+   **Next lever (owner/agent, not done):** more smelter time (the four idle 88s flip, ADR 2026-12-16 "Idle 88s to the furnace" + this ADR), now that extra smelters would go to iron, not excess steel; and a second concurrent bar-run slot.
 
 ## Later
 
