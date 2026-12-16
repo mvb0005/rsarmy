@@ -1507,9 +1507,18 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             // (the guild has no `hub` key but sits west too: 29 coinless Fishers held at Lumbridge, "no route toward the guild bank", 2026-11-30)
             if (site.hub.is_some() || west_side(c.0)) && w.pos().is_some_and(|p| p.0 >= 2970 && p.1 < 6400) && w.inv.count(COINS) < 2 * BOAT_FARE + 10 {
                 // (earn_fare None = no mark we can reach: hold, never fall through to the gather trip over the mountain)
-                if crate::pantry::fishing(&m.name) { if let Some(v) = want_coins(m, w, rt, sh, 2 * BOAT_FARE + 10) { return v; } return vec![]; } // a Cook waits for the treasury
-                sh.lock().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
-                return earn_fare(w, rt).unwrap_or_default();
+                // the treasury first (a Fisher back from its combat shift with ~12 coins pickpocketed 12-39 in 4 h among 40 Thieves:
+                // 9 of 43 stood at Lumbridge with no Fishing xp, 2026-12-15); only a treasury that can't pay sends it to earn_fare
+                let cook = crate::pantry::fishing(&m.name);
+                let ask = want_coins(m, w, rt, sh, fare_ask(cook));
+                match fare_way(cook, ask.is_some()) {
+                    FareWay::Treasury => return ask.unwrap_or_default(),
+                    FareWay::Hold => return vec![], // a Cook waits for the treasury
+                    FareWay::Earn => {
+                        sh.lock().live.entry(m.name.clone()).or_default().state = "earning the boat fare".into();
+                        return earn_fare(w, rt).unwrap_or_default();
+                    }
+                }
             }
             // and back: a western bot dealt an eastern site (a level reassignment) without the fares can't cross White
             // Wolf Mountain safely, so web walking refuses the trip; earn them at Yanille first. (Not gated on reachable():
@@ -1922,6 +1931,15 @@ const HAUL_BATCH: u32 = 150;
 /// both boat fares (nav.rs FARE)
 pub(crate) const BOAT_FARE: u32 = 30;
 
+/// Coins a Fisher asks the treasury for when short of the two boat fares: one shift's two fares (60) plus the two back (70), so the next
+/// round trip is covered. A pantry Cook asks for the fares alone.
+pub(crate) const FISHER_FARE_ASK: u32 = 2 * BOAT_FARE + (2 * BOAT_FARE + 10);
+pub(crate) fn fare_ask(cook: bool) -> u32 { if cook { 2 * BOAT_FARE + 10 } else { FISHER_FARE_ASK } }
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(crate) enum FareWay { Treasury, Earn, Hold }
+/// How a bot short of the boat fares gets them: the treasury when it pays (`treasury_pays`: want_coins gave a plan); else a Cook holds
+/// (waits for it) and anyone else pickpockets (earn_fare).
+pub(crate) fn fare_way(cook: bool, treasury_pays: bool) -> FareWay { if treasury_pays { FareWay::Treasury } else if cook { FareWay::Hold } else { FareWay::Earn } }
 /// Pickpocket men/women at the Lumbridge thieving site until we can pay the boats (thief plan's mark, one pick per action)
 /// men and women west of White Wolf Mountain (map spawns of npc types 1-4): Yanille's east and west streets
 const WEST_MARKS: [(i32, i32); 2] = [(2596, 3105), (2567, 3083)];
@@ -5907,5 +5925,23 @@ mod live_state_tests {
         assert_eq!(live_state(Some("op3 npc 312".into()), None, "x", true), "op3 npc 312");
         assert_eq!(live_state(None, Some("at the desk"), "x", true), "at the desk");
         assert_eq!(live_state(None, None, "lost: no path", true), "lost: no path");
+    }
+}
+
+#[cfg(test)]
+mod fare_way_tests {
+    use super::*;
+    #[test]
+    fn a_short_fisher_asks_the_treasury_before_it_pickpockets() {
+        assert_eq!(fare_way(false, true), FareWay::Treasury);
+        assert_eq!(fare_way(false, false), FareWay::Earn, "a treasury that can't pay (empty, offline, gave up): earn_fare");
+        assert_eq!(fare_way(true, true), FareWay::Treasury);
+        assert_eq!(fare_way(true, false), FareWay::Hold, "a Cook still waits");
+    }
+    #[test]
+    fn a_fisher_is_topped_up_for_a_whole_round_trip() {
+        assert_eq!(fare_ask(false), 130);
+        assert!(fare_ask(false) >= 2 * BOAT_FARE + (2 * BOAT_FARE + 10), "this shift's two fares, then the two back");
+        assert_eq!(fare_ask(true), 2 * BOAT_FARE + 10);
     }
 }
