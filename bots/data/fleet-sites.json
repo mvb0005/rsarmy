@@ -23858,6 +23858,54 @@
    "min": 10,
    "squad": 10,
    "pickers": 8
+  },
+  {
+   "name": "thieve_farms_2",
+   "kind": "thieve",
+   "center": [
+    3263,
+    3323
+   ],
+   "npcs": [
+    7
+   ],
+   "cap": 8,
+   "skill": "thieve",
+   "min": 10,
+   "squad": 8,
+   "pickers": 8
+  },
+  {
+   "name": "thieve_farms_3",
+   "kind": "thieve",
+   "center": [
+    3166,
+    3322
+   ],
+   "npcs": [
+    7
+   ],
+   "cap": 8,
+   "skill": "thieve",
+   "min": 10,
+   "squad": 8,
+   "pickers": 8
+  },
+  {
+   "name": "thieve_farms_4",
+   "kind": "thieve",
+   "center": [
+    3154,
+    3294
+   ],
+   "npcs": [
+    7
+   ],
+   "cap": 8,
+   "skill": "thieve",
+   "min": 10,
+   "squad": 8,
+   "pickers": 8
   }
  ],
  "trades": [

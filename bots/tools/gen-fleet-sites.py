@@ -509,11 +509,13 @@ if near:
 # centre between the field's Farmer (3233,3308) and the one penned in the coop (3227,3290): (3230,3299), a yard behind a gate, so the
 # crew was walked into the yard and clicked marks it could not reach (25% of its time on the penned one, 2026-12-16).
 FARMER = ids['npc']['farmer1']
-FARM_FIELDS = [(3233, 3308)]
-for k, spawn in enumerate(FARM_FIELDS):
+# (Farmer spawn, centre): each centre is a tile in the walkable ground beside its spawn (webwalk route 0 doors / entity_reachable, risk 0 from
+# Lumbridge, no hostile spawn within 30 tiles in danger.json). (3240,3345) has no path from Lumbridge and is left out.
+FARM_SPOTS = [((3233, 3308), (3234, 3306)), ((3262, 3325), (3263, 3323)), ((3165, 3324), (3166, 3322)), ((3154, 3293), (3154, 3294))]
+for k, (spawn, centre) in enumerate(FARM_SPOTS):
     if spawn in npcs.get(FARMER, []):
-        sites.append({'name': 'thieve_farms' if k == 0 else f'thieve_farms_{k + 1}', 'kind': 'thieve', 'center': [spawn[0] + 1, spawn[1] - 2],
-                      'npcs': [FARMER], 'cap': 10, 'skill': 'thieve', 'min': 10, 'squad': 10, 'pickers': 8})
+        sites.append({'name': 'thieve_farms' if k == 0 else f'thieve_farms_{k + 1}', 'kind': 'thieve', 'center': list(centre),
+                      'npcs': [FARMER], 'cap': 10 if k == 0 else 8, 'skill': 'thieve', 'min': 10, 'squad': 10 if k == 0 else 8, 'pickers': 8})
 # the Quartermaster's ore site
 rim =[p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]
 rim_at = {p: ids['loc'][n] for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])}

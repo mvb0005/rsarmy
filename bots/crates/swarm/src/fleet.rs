@@ -490,6 +490,8 @@ fn best_site_with(s: &Shared, name: &str, orders: &[Order]) -> Option<Site> {
 /// The thieving squads (docs/BACKLOG.md 49): each squad site is filled to its size with the Thieves of the highest Thieving (name
 /// breaks ties: deterministic), one move per vacancy within the budget. A member is kept (no churn as levels move); over size, the
 /// lowest Thieving goes back to site work. Never an Unbanked oath-sworn, nor a Thief under the site's level.
+/// Thieves the squads leave at Lumbridge (user: keep at least 20; it has ~63)
+const LUMBRIDGE_FLOOR: usize = 20;
 fn thieve_squad(s: &mut Shared, moves: &mut usize) {
     let Some(all) = try_sites() else { return };
     for site in all.sites.iter().filter(|x| x.kind == "thieve" && x.squad.is_some()) {
@@ -505,15 +507,17 @@ fn thieve_squad(s: &mut Shared, moves: &mut usize) {
         if on.len() == size { break; }
         let Some(n) = squad_pick(s, site) else { break };
         let (cur, lvl) = (s.roster.iter().find(|m| m.name == n).and_then(|m| m.site.clone()).unwrap_or_default(), skill_level(s, &n, "thieve"));
+        // Lumbridge keeps its treasury crew (the coins the desk pays out): the squads never take it below the floor
+        if cur == LUMBRIDGE_SITE && s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && m.site.as_deref() == Some(LUMBRIDGE_SITE)).count() <= LUMBRIDGE_FLOOR { break; }
         if let Some(m) = member_mut(s, &n) { m.site = Some(site.name.clone()); }
         s.event(format!("{n}: {cur} → {} squad ({} of {size}; Thieving {lvl})", site.name, on.len() + 1));
         s.save_roster(); *moves += 1;
       }
     }
 }
-/// the next Thief for a squad site: the highest Thieving (then the lowest name) of those not already in it
+/// the next Thief for a squad site: the highest Thieving (then the lowest name) of those in no squad (a squad member stays where it is)
 fn squad_pick(s: &Shared, site: &Site) -> Option<String> {
-    s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && m.site.as_deref() != Some(site.name.as_str()) && !crate::oath::member(s, &m.name) && skill_level(s, &m.name, &site.skill) >= site.min)
+    s.roster.iter().filter(|m| m.job == Job::Thief && !m.retired && m.site.as_deref().and_then(|n| sites().site(n)).is_none_or(|x| x.squad.is_none()) && !crate::oath::member(s, &m.name) && skill_level(s, &m.name, &site.skill) >= site.min)
         .max_by_key(|m| (skill_level(s, &m.name, &site.skill), std::cmp::Reverse(m.name.clone()))).map(|m| m.name.clone())
 }
 
@@ -5245,29 +5249,35 @@ mod fish_tier_tests {
         assert_eq!(sites().site(LUMBRIDGE_SITE).unwrap().marks(), 1, "Lumbridge: one mark for the crew");
         assert_eq!(treasury_spot(), Some((3226, 3222)));
         let mut s = Shared::default();
-        // levels 1..=30 by index: the top ten are T20..T29
-        thieves(&mut s, 30, LUMBRIDGE_SITE, |i| (i + 1) as u8);
-        for _ in 0..3 { let mut moves = 0; thieve_squad(&mut s, &mut moves); }
+        // levels 1..=60 by index: the top ten are T50..T59; the other squads take the next 24, 26 stay
+        thieves(&mut s, 60, LUMBRIDGE_SITE, |i| (i + 1) as u8);
+        for _ in 0..9 { let mut moves = 0; thieve_squad(&mut s, &mut moves); }
         let mut on: Vec<String> = s.roster.iter().filter(|m| m.site.as_deref() == Some("thieve_farms")).map(|m| m.name.clone()).collect();
         on.sort();
-        assert_eq!(on, (20..30).map(|i| format!("T{i:02}")).collect::<Vec<_>>());
-        assert_eq!(s.roster.iter().filter(|m| m.site.as_deref() == Some(LUMBRIDGE_SITE)).count(), 20);
+        assert_eq!(on, (50..60).map(|i| format!("T{i:02}")).collect::<Vec<_>>());
+        assert_eq!(s.roster.iter().filter(|m| m.site.as_deref() == Some(LUMBRIDGE_SITE)).count(), 26);
+        for k in 2..=4 { assert_eq!(s.roster.iter().filter(|m| m.site.as_deref() == Some(format!("thieve_farms_{k}").as_str())).count(), 8, "farm squad {k}"); }
         // nobody is dealt the farm; a squad member is not rebalanced away
         assert_ne!(best_site(&s, "T00").map(|x| x.name), Some("thieve_farms".into()));
         // a full squad stays as it is when levels move; a vacancy goes to the best of the rest
         s.fleet.stats.insert("T00".into(), ([1, 1, 1, 1, 99, 1], [0; 6]));
         let mut moves = 0; thieve_squad(&mut s, &mut moves); assert_eq!(moves, 0);
-        member_mut(&mut s, "T25").unwrap().site = None;
+        member_mut(&mut s, "T55").unwrap().site = None;
         thieve_squad(&mut s, &mut moves);
         assert_eq!(s.roster.iter().find(|m| m.name == "T00").unwrap().site.as_deref(), Some("thieve_farms"));
         // only 4 moves per pass; under level 10 never picked
         let mut s2 = Shared::default();
-        thieves(&mut s2, 12, LUMBRIDGE_SITE, |i| if i < 6 { 5 } else { 20 });
+        thieves(&mut s2, 12, "elsewhere", |i| if i < 6 { 5 } else { 20 });
         for _ in 0..4 { let mut m = 0; thieve_squad(&mut s2, &mut m); }
         assert_eq!(s2.roster.iter().filter(|m| m.site.as_deref() == Some("thieve_farms")).count(), 6, "only the six at level 20");
         let mut s3 = Shared::default();
-        thieves(&mut s3, 12, LUMBRIDGE_SITE, |_| 20);
+        thieves(&mut s3, 12, "elsewhere", |_| 20);
         let mut m = 0; thieve_squad(&mut s3, &mut m); assert_eq!(m, 4, "four moves a pass");
+        // the Lumbridge floor: 24 Thieves there, the squads take four and stop
+        let mut s4 = Shared::default();
+        thieves(&mut s4, LUMBRIDGE_FLOOR + 4, LUMBRIDGE_SITE, |_| 20);
+        for _ in 0..4 { let mut m = 0; thieve_squad(&mut s4, &mut m); }
+        assert_eq!(s4.roster.iter().filter(|m| m.site.as_deref() == Some(LUMBRIDGE_SITE)).count(), LUMBRIDGE_FLOOR);
     }
 
     /// each site has its own marks: Lumbridge one for all; the farm shares two marks by crew slot, bars are per npc
@@ -5320,6 +5330,12 @@ mod fish_tier_tests {
         assert!(!reach(&g.map, 0, c, (3227, 3290)), "the coop's Farmer, shut in");
         assert!(reach(&g.map, 0, (3239, 3300), (3233, 3308)), "from the lane east of the fence");
         assert!(!reach(&g.map, 0, (3230, 3299), (3233, 3308)), "from the old centre, a yard behind a gate");
+        // each squad site's centre is a tile beside its Farmer's spawn that walks to it, and a Thief walks there from Lumbridge
+        for (name, spawn) in [("thieve_farms", (3233, 3308)), ("thieve_farms_2", (3262, 3325)), ("thieve_farms_3", (3165, 3324)), ("thieve_farms_4", (3154, 3293))] {
+            let site = sites().site(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(reach(&g.map, 0, (site.center[0], site.center[1]), spawn), "{name}: the centre walks to its Farmer");
+            assert_eq!((site.cap, site.squad, site.pickers), if name == "thieve_farms" { (10, Some(10), 8) } else { (8, Some(8), 8) });
+        }
     }
 
     /// the pile test on the real map: the farm's centre walks to a tile of its own field, not to a pile behind a wall
