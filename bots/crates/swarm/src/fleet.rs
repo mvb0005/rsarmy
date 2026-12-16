@@ -1570,7 +1570,9 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 }
             }
             // an iron Digger banks its own ore (user 2026-11-17)
-            if m.job == Job::Digger && site.haul_bank.is_some() {
+            // (Rimmington's ore is dropped, not banked, while the Quartermaster holds an iron surplus: iron_surplus_drops)
+            let surplus = { let s = sh.lock(); iron_surplus_drops(&site.name, s.fleet.stock_of(CERT_IRON)) };
+            if m.job == Job::Digger && site.haul_bank.is_some() && !surplus {
                 if let Some(v) = iron_bank_trip(&site, w, rt) { return v; }
             }
             // a full fisher takes its raw catch to the fish desk (a cook with a short line), else drops it
@@ -1968,6 +1970,13 @@ fn fare_room(w: &World) -> Option<Vec<u16>> {
     let drop = held.iter().copied().filter(|o| !KEEP.contains(o)).min_by_key(|o| (w.inv.slots.iter().flatten().filter(|(h, _)| h == o).count(), *o))?;
     Some(held.into_iter().filter(|o| *o != drop).collect())
 }
+
+/// Iron notes the Quartermaster holds above which Rimmington's Diggers drop their ore instead of banking it (about 20 h of Smith use;
+/// 142,774 notes were held on 2026-12-15 and a bank trip is 29-33% of a Digger's time). Only Rimmington: the Zoo's and Fight Arena's
+/// iron feeds the Ardougne hub (owner's call pending). The stock is the one the fleet tracks (fleet.stock, the Quartermaster's bank).
+pub const IRON_SURPLUS: u32 = 30_000;
+/// true when the iron site `site` drops its ore rather than banking it, the Quartermaster holding `qm_iron_notes` iron notes
+pub fn iron_surplus_drops(site: &str, qm_iron_notes: u32) -> bool { site == "iron_rimmington" && qm_iron_notes > IRON_SURPLUS }
 
 /// An iron site's banking: a full load (or ore left over by the bank) → note it at the site's bank; a 150-note batch
 /// (or every load, at the Quartermaster's own bank) → the Quartermaster, when there's a safe road and the site isn't a
@@ -4087,6 +4096,13 @@ fn publish_live(name: &str, m: &Member, w: &World, exec: &Exec, sh: &Arc<Mutex<S
 #[cfg(test)]
 mod bar_desk_tests {
     use super::*;
+    #[test]
+    fn rimmington_drops_its_iron_only_above_the_surplus() {
+        assert!(!iron_surplus_drops("iron_rimmington", IRON_SURPLUS), "30,000 is not over 30,000");
+        assert!(iron_surplus_drops("iron_rimmington", IRON_SURPLUS + 1));
+        assert!(!iron_surplus_drops("iron_rimmington", 0), "no stock seen yet: bank");
+        assert!(!iron_surplus_drops("iron_zoo", 142_774) && !iron_surplus_drops("iron_fight_arena", 142_774), "the hub's iron stays banked");
+    }
     #[test]
     fn thief_mark_is_nearest_unbarred_else_oldest_bar() {
         let now = Instant::now();
