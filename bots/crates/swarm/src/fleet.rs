@@ -475,10 +475,7 @@ fn best_site_with(s: &Shared, name: &str, orders: &[Order]) -> Option<Site> {
     // the stewards' open orders for this bot's house come first (order_gaps): a site with an open gap beats any band
     let ordered = order_gaps_with(s, name, orders);
     let pin = pin_site_with(s, name, orders);
-    // (a Digger leaving a rounds site, whose cap holds fewer Diggers than it has rocks, is dealt a mine, not the wide fish site that
-    // tied it on band and had the emptier ratio: 7 of the 8 Diggers the coal rounds trial freed became Fishers, 2026-12-16)
-    let from_rounds = digger && s.roster.iter().find(|m| m.name == name).and_then(|m| m.site.as_deref()).and_then(|n| sites().site(n)).is_some_and(|x| !x.rounds.is_empty());
-    sites().sites.iter().filter(|x| can_deal(s, name, x, freed) && (!from_rounds || x.kind == "mine") && (!x.order_only || ordered.get(&x.name).is_some_and(|g| *g > 0)))
+    sites().sites.iter().filter(|x| can_deal(s, name, x, freed) && (!x.order_only || ordered.get(&x.name).is_some_and(|g| *g > 0)))
         .min_by_key(|x| {
             let l = site_load(s, &x.name, name);
             let og = ordered.get(&x.name).is_some_and(|g| *g > 0) && (l < x.cap || pin.as_deref() == Some(x.name.as_str()));
@@ -5069,19 +5066,6 @@ mod ore_tests {
         assert!(!at_underground_site(&w));
     }
 
-    /// BACKLOG 53: a Digger over the guild's cap (27 Diggers on 35 rocks: 4 of them work 3 each) is dealt a mine, never a fish site
-    #[test]
-    fn a_digger_freed_by_the_rounds_stays_a_digger() {
-        load();
-        let mut s = Shared::default();
-        for i in 0..29 {
-            let n = format!("Dig {i}");
-            s.roster.push(Member { name: n.clone(), job: Job::Digger, stage: 0, retired: false, site: Some("coal_falador_underground".into()), anvil: None });
-            s.fleet.stats.insert(n, ([1, 70, 77, 1, 1, 1], [0; 6]));
-        }
-        let x = best_site(&s, "Dig 0").expect("a site");
-        assert_eq!(x.kind, "mine", "dealt {}", x.name);
-    }
     /// slice 2: a hub (Ardougne) iron Digger is dealt an eastern coal site once iron is in surplus, though it can't pay the
     /// boats yet (its plan earns the fares at Yanille); while iron is short it stays west
     #[test]
