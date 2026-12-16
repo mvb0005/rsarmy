@@ -2401,6 +2401,10 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
             if !short.iter().any(|(b, _)| *b == x.0) { short.push(x); }
         }
     }
+    // and last, the iron of the second iron Smiths (`iron_second`): the lead's bars, and its iron, come first
+    if !short.iter().any(|(b, _)| *b == IRON_BAR) && anvils.iter().any(|m| iron_second(s, &m.name) && bars_all_of(s, &m.name, IRON_BAR) < LEAD_BUF) {
+        short.push((IRON_BAR, bar_keeper_for(s, Some(IRON_BAR)).map_or(0, |k| bars_all_of(s, &k, IRON_BAR))));
+    }
     // (one the furnace side can fill first: a bar it lacks must not hold up the next)
     short.iter().find(|(_, have)| *have >= crate::courier::BAR_MIN).or(short.first()).copied()
 }
@@ -2434,6 +2438,26 @@ pub fn anvil_wants_bars_buf(w: &World, bar: u16, buf: u32) -> bool {
 pub fn pack_takes_bar(w: &World, bar: u16) -> bool { w.free_slots() > 0 || w.inv.count(bar_cert(bar)) > 0 }
 /// the bars this anvil Smith keeps ahead: LEAD_BUF for the xp lead (it smiths every bar it gets), ANVIL_BUF for the rest
 pub fn anvil_buf(s: &Shared, name: &str) -> u32 { if xp_lead(s).as_deref() == Some(name) { LEAD_BUF } else { ANVIL_BUF } }
+/// `anvil_buf` for one bar: a second iron Smith (`iron_second`) keeps LEAD_BUF of iron ahead and ANVIL_BUF of every other bar, so it is never
+/// handed steel, mithril or adamant (those are the lead's)
+pub fn anvil_buf_for(s: &Shared, name: &str, bar: u16) -> u32 { if bar == IRON_BAR && iron_second(s, name) { LEAD_BUF } else if xp_lead(s).as_deref() == Some(name) { LEAD_BUF } else { ANVIL_BUF } }
+/// A second iron Smith (backlog 51, slice 2): while iron is in surplus, an online anvil Smith under the stock's top level that is not the xp
+/// lead smiths iron platebodies for xp too. The "only the lead smiths for xp" rule was for bars that were short; iron is not (10k banked, 140k
+/// ore notes). Only iron: the steel, mithril and adamant over the reserve stay the lead's.
+pub fn iron_second(s: &Shared, name: &str) -> bool {
+    iron_in_surplus(s.fleet.stock_of(CERT_IRON))
+        && xp_lead(s).is_some_and(|l| l != name)
+        && s.roster.iter().any(|m| m.name == name && m.job == Job::Smith && !m.retired && m.anvil == Some(true))
+        && s.live.get(name).is_some_and(|l| l.online)
+        && smith_level(s, name).is_some_and(|l| l < crate::stock::top_level())
+}
+/// The iron notes of a courier load the lead keeps back from a second iron Smith: one BAR_GIVE load, while the lead holds under LEAD_BUF
+/// iron itself. `held` is what the courier carries of `bar`; what `partner` may be handed of it.
+pub fn iron_share(s: &Shared, partner: &str, bar: u16, held: u32) -> u32 {
+    if bar != IRON_BAR || !iron_second(s, partner) { return held; }
+    let lead_short = xp_lead(s).is_some_and(|l| bars_all_of(s, &l, IRON_BAR) < LEAD_BUF);
+    if lead_short { held.saturating_sub(crate::supply::BAR_GIVE) } else { held }
+}
 /// what the xp lead keeps ahead (pack + bank): two courier loads (supply.rs BAR_GIVE)
 pub const LEAD_BUF: u32 = 120;
 /// The bar a Smith at the top level (the lead's pick skips it: nothing more to gain) hands back to the xp lead: the first bar of the
@@ -2482,7 +2506,7 @@ pub fn station_wants_bars(s: &Shared, has: &dyn Fn(u16) -> bool) -> bool {
         // (a full pack takes no note: anvil_bar_load gives it nothing. Nia Fisher's 28 slots kept the adamant-note courier the desk owner for good while
         // the xp lead waited for the mithril another courier held, 2026-12-12)
         if s.live.get(&m.name).is_some_and(|l| l.inv.iter().filter(|(_, n)| *n > 0).count() >= 28) { return false; }
-        BARS.iter().any(|b| has(*b) && smiths_bar(smith_level(s, &m.name), *b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < anvil_buf(s, &m.name))
+        BARS.iter().any(|b| has(*b) && smiths_bar(smith_level(s, &m.name), *b) && bars_of(s, &m.name, *b) + bank.get(b).copied().unwrap_or(0) < anvil_buf_for(s, &m.name, *b))
     })
 }
 /// the bars an anvil Smith keeps ahead (pack + bank): the ferry takes 2.5 min a way, and a Smith that waited for the courier at 0 bars
@@ -2981,6 +3005,8 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     let stock = if anvil && make.is_none() && book.as_ref().is_none_or(|mk| mk.withdraw == 0) { let s = sh.lock();
         crate::stock::pick_iron(w.level(STAT_SMITHING), &bars_free, &|o| crate::stock::have(&s, o), xp_lead(&s).as_deref() == Some(m.name.as_str()),
             &|b| crate::stock::xp_room(b, made.get(&b).copied().unwrap_or(0), crate::toll::reserve(b)), iron_in_surplus(s.fleet.stock_of(CERT_IRON))) } else { None };
+    // a second iron Smith (iron_second) smiths iron for xp when it has no stock piece to make (only the lead takes the other bars)
+    let stock = stock.or_else(|| if anvil && make.is_none() && book.as_ref().is_none_or(|mk| mk.withdraw == 0) && iron_second(&sh.lock(), &m.name) { crate::stock::iron_piece(w.level(STAT_SMITHING), bars_free(IRON_BAR)) } else { None });
     if anvil { crate::stock::set_making(&m.name, stock.map(|g| g.obj)); }
     let target = make.map(|mk| mk.gear).or(stock);
     let (bar, per) = match target.and_then(|g| g.smith.as_ref()) {
@@ -2991,6 +3017,14 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     let (bars, notes) = (w.inv.count(bar), sites().trades.iter().map(|t| w.inv.count(t.cert)).sum::<u32>());
     if w.bank_seen { sh.lock().fleet.bar_bank.insert(m.name.clone(), BARS.iter().map(|b| (*b, w.bank.count(*b))).collect()); }
     let bank_bars = if w.bank_seen { w.bank.count(bar) } else { 0 };
+    // DIAG (2026-12-16, backlog 51): a furnace Smith at the surplus cap gets no iron load; once per 10 min, so the cap can be seen live
+    if !anvil && w.bank_seen && w.bank.count(IRON_BAR) >= FURNACE_IRON_CAP {
+        static CAPD: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+        let due = { let mut d = CAPD.lock(); let due = d.get(&m.name).is_none_or(|t| t.elapsed() > Duration::from_secs(600)); if due { d.insert(m.name.clone(), Instant::now()); } due };
+        if due { let mut s = sh.lock(); let (surplus, n) = (iron_in_surplus(s.fleet.stock_of(CERT_IRON)), w.bank.count(IRON_BAR));
+            s.event(format!("{}: DIAG furnace iron bank {n} bars (cap {}, surplus {surplus}): {}", m.name, if surplus { FURNACE_IRON_CAP_SURPLUS } else { FURNACE_IRON_CAP },
+                if n >= if surplus { FURNACE_IRON_CAP_SURPLUS } else { FURNACE_IRON_CAP } { "at the cap, no iron load" } else { "under the cap" })); }
+    }
     let smelt = loaded_recipe(w);
     // Packs carry only the work (user, 2026-11-20: "smith inventories only filled with ore"): a smelter carries iron
     // ore and nothing else (the furnace needs no hammer: smelting.rs2 never checks for one; a hammer, coins and up to
@@ -3761,8 +3795,7 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
         // (bars in the pack the plan has no piece to smith from do not count as "smiths on": the xp lead held 7 adamant bars with adamant under
         // XP_RESERVE, smithed nothing and never queued for the mithril the couriers held; 40k xp/h fell to 4k per 2 h, 2026-12-12)
         let smiths_on = holds_bars_to_smith(w) && (crate::stock::making(name).is_some() || crate::supply::making(name).is_some());
-        let buf = anvil_buf(&s, name);
-        crate::supply::station_courier(&s).filter(|c| !smiths_on && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars_buf(w, b, buf) && pack_takes_bar(w, b))))
+        crate::supply::station_courier(&s).filter(|c| !smiths_on && s.live.get(c).is_some_and(|l| l.inv.iter().any(|(o, n)| *n > 0 && bar_type(*o).is_some_and(|b| anvil_wants_bars_buf(w, b, anvil_buf_for(&s, name, b)) && pack_takes_bar(w, b))))
             || (window_recent && crate::desk::in_line_locked(&s, &abar_spec, name)))
     } else { None };
     if abar.is_some() && !exec.busy() { at_desk = true; }
@@ -4844,6 +4877,77 @@ mod ore_tests {
         s.fleet.bar_bank.remove("Zed Cooper");
         s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS);
         assert_eq!(anvil_short(&s), None);
+    }
+
+    fn iron_two(lead_iron: u32, hal_iron: u32) -> Shared {
+        let mut s = Shared::default();
+        for (n, lvl, xp) in [("Bo Smith", 75u8, 1_400_000u32), ("Hal Weaver", 68, 659_000), ("Zed Cooper", 88, 3_000_000)] {
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) });
+            s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, lvl], [0, 0, 0, 0, 0, xp]));
+            s.live.insert(n.into(), crate::army::Live { online: true, ..Default::default() });
+        }
+        s.roster.push(Member { name: "Cy Chandl".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(false) });
+        s.fleet.stats.insert("Cy Chandl".into(), ([1, 1, 1, 1, 1, 79], [0; 6]));
+        s.live.insert("Cy Chandl".into(), crate::army::Live { online: true, ..Default::default() });
+        s.fleet.stock_seen.insert("Cy Chandl".into(), crate::stock::STOCK.iter().map(|(o, _, t)| (*o, t * 3)).collect());
+        s.fleet.bar_bank.insert("Cy Chandl".into(), [(IRON_BAR, 14_480), (STEEL_BAR, 3_000)].into_iter().collect());
+        s.fleet.bar_bank.insert("Bo Smith".into(), [(IRON_BAR, lead_iron)].into_iter().collect());
+        s.fleet.bar_bank.insert("Hal Weaver".into(), [(IRON_BAR, hal_iron), (STEEL_BAR, 58)].into_iter().collect());
+        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS + 1);
+        s
+    }
+
+    /// backlog 51 slice 2: a second iron Smith is an online anvil Smith under the top level that is not the lead, only in an iron surplus
+    #[test]
+    fn second_iron_smith_is_not_the_lead_and_needs_a_surplus() {
+        let mut s = iron_two(0, 0);
+        assert_eq!(xp_lead(&s).as_deref(), Some("Bo Smith"));
+        assert!(iron_second(&s, "Hal Weaver"));
+        assert!(!iron_second(&s, "Bo Smith"), "the lead is not its own second");
+        assert!(!iron_second(&s, "Zed Cooper"), "an 88 has nothing to gain");
+        assert!(!iron_second(&s, "Cy Chandl"), "a furnace Smith is no anvil Smith");
+        s.live.get_mut("Hal Weaver").unwrap().online = false;
+        assert!(!iron_second(&s, "Hal Weaver"), "offline");
+        s.live.get_mut("Hal Weaver").unwrap().online = true;
+        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS);
+        assert!(!iron_second(&s, "Hal Weaver"), "no surplus");
+        // with the lead offline the 68 leads, and has no second
+        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS + 1);
+        s.live.get_mut("Bo Smith").unwrap().online = false;
+        assert_eq!(xp_lead(&s).as_deref(), Some("Hal Weaver"));
+        assert!(!iron_second(&s, "Hal Weaver"));
+    }
+
+    /// backlog 51 slice 2: the second iron Smith keeps LEAD_BUF of iron ahead and ANVIL_BUF of anything else (never steel, mithril, adamant), and
+    /// the bar run brings iron for it last, after the lead's own list
+    #[test]
+    fn second_iron_smith_wants_only_iron_and_the_run_follows() {
+        let s = iron_two(LEAD_BUF, 0);
+        assert_eq!(anvil_buf_for(&s, "Hal Weaver", IRON_BAR), LEAD_BUF);
+        assert_eq!(anvil_buf_for(&s, "Hal Weaver", STEEL_BAR), ANVIL_BUF);
+        assert_eq!(anvil_buf_for(&s, "Bo Smith", STEEL_BAR), LEAD_BUF);
+        // the lead holds LEAD_BUF iron, Hal none: the run is for Hal's iron
+        assert_eq!(anvil_short(&s), Some((IRON_BAR, 14_480)));
+        let s = iron_two(LEAD_BUF, 63);
+        assert_eq!(anvil_short(&s), Some((IRON_BAR, 14_480)), "63 iron in its bank is under LEAD_BUF");
+        let s = iron_two(LEAD_BUF, LEAD_BUF);
+        assert_eq!(anvil_short(&s), None, "both hold LEAD_BUF iron (Hal's 58 steel is over ANVIL_BUF)");
+        let mut s = iron_two(LEAD_BUF, 0);
+        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS);
+        assert_eq!(anvil_short(&s), None, "no surplus: no iron for either");
+    }
+
+    /// backlog 51 slice 2: the lead keeps one BAR_GIVE load of the courier's iron while it holds under LEAD_BUF itself
+    #[test]
+    fn the_lead_keeps_a_load_of_iron_from_the_second_smith() {
+        let s = iron_two(10, 0);
+        let g = crate::supply::BAR_GIVE;
+        assert_eq!(iron_share(&s, "Hal Weaver", IRON_BAR, 100), 100 - g);
+        assert_eq!(iron_share(&s, "Hal Weaver", IRON_BAR, g), 0, "one load only: it is the lead's");
+        assert_eq!(iron_share(&s, "Hal Weaver", STEEL_BAR, 100), 100, "other bars are not reserved here (they are not handed to it at all)");
+        assert_eq!(iron_share(&s, "Bo Smith", IRON_BAR, 100), 100);
+        let s = iron_two(LEAD_BUF, 0);
+        assert_eq!(iron_share(&s, "Hal Weaver", IRON_BAR, 100), 100, "the lead is stocked");
     }
 
     /// slice 4: the coal for the adamantite notes on hand is kept back from smelters under Smithing 70 (the 67s took every coal note as

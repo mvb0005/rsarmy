@@ -774,15 +774,16 @@ pub fn anvil_bar_load(s: &Shared, _: &DeskSpec, partner: &str) -> Option<Load> {
     let objs = crate::fleet::BARS.iter().flat_map(|b| [crate::fleet::bar_cert(*b), *b]);
     // (only bars the Smith's level can use: adamant bars handed to a 67 sat in its bank, slice 4)
     let lvl = crate::fleet::smith_level(s, partner);
-    let (obj, have) = objs.map(|o| (o, count(&c.inv, o))).filter(|(o, n)| *n > 0 && crate::fleet::bar_type(*o).is_some_and(|b| crate::fleet::smiths_bar(lvl, b)
+    let (obj, have) = objs.map(|o| (o, count(&c.inv, o))).map(|(o, n)| (o, crate::fleet::bar_type(o).map_or(n, |b| crate::fleet::iron_share(s, partner, b, n)))).filter(|(o, n)| *n > 0 && crate::fleet::bar_type(*o).is_some_and(|b| crate::fleet::smiths_bar(lvl, b)
         // (only a bar it wants: Zed Cooper queued for adamant and was handed 60 steel notes, the 88s' banks hold 5.6k steel while the xp lead waited, 2026-12-13)
-        && crate::fleet::bars_all_of(s, partner, b) < crate::fleet::anvil_buf(s, partner)))
+        && crate::fleet::bars_all_of(s, partner, b) < crate::fleet::anvil_buf_for(s, partner, b)))
         .max_by_key(|(o, n)| (crate::fleet::bar_type(*o) != Some(*o), *n))?;
     let noted = crate::fleet::bar_type(obj) != Some(obj);
     let room = if noted { if used < 28 || count(&p.inv, obj) > 0 { u32::MAX } else { 0 } } else { 28usize.saturating_sub(used).saturating_sub(2) as u32 };
     let n = have.min(room).min(if noted { BAR_GIVE } else { 20 });
     if n == 0 { return None; }
-    Some(vec![(obj, if n == have { 0 } else { n })])
+    // (0 offers all it holds: only when the share is all of it, not after the lead's reserve was taken off)
+    Some(vec![(obj, if n == count(&c.inv, obj) { 0 } else { n })])
 }
 
 // ---------------------------------------------------------------- Smith → courier handover
