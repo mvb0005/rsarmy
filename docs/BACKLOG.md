@@ -210,6 +210,25 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    cap to `fish_rimmington`/the Fishing Guild (7 of 8 became Fishers: 1.4k xp/h at Rimmington, 6-12k at the guild), not to
    mine_exam_centre; 92928750 fixed that for a rounds site but those 7 stay Fishers. (b) Before any retry, find why a click on an
    "up" rock of the set times out (set rocks 1-2 tiles apart; `home_dead` keeps one rock per bot).
+   **Cap step-down result (2026-12-16, ed4bdcc2, hot-reloaded 10:49Z; measured 11:00-12:00Z after a 10 min settle): NO-GO at 27, cap stays 35.**
+   The premise "the guild's coal is rock-limited, not Digger-limited" was wrong: the "27 Diggers, 1,727/h" hour ran the rounds code
+   (4 Diggers working 3 rocks each, so 35 rocks were still worked). With plain home rocks (fleet.rs `home_rank` 1631/1848, gather.rs 141-150:
+   the n-th Digger by name owns the n-th rock; rocks past the Digger count belong to nobody and are only a fallback when a home rock is
+   dead) ore is Diggers x ~45/h. Table (guild coal, Mining xp/50; qm_in = coal notes from guild-site Diggers, desk-trades):
+   | cap | Diggers | coal/h | ore/Digger-h | qm_in notes/h | QM coal stock | Smith xp/h |
+   | 35 (07-08Z) | 35 | 1,670 (24 h of hours: 1,625-1,754) | 47.7 | 1,818 | 90 -> 37 | 101k |
+   | 27 (11-12Z) | 27 | 1,175 (-31%; 5-min bins 984-1,500) | 43.5 | 1,264 | 62 -> 7 | 101k (steel 5.6k -> 5.1k, not yet down) |
+   The 21 and 16 steps were not run (the rule stops at the first step under 1,650). The 8 Diggers cut were the 8 that had been refilled
+   from iron/mithril when the revert deploy restarted the pod (10:42Z); each went back to mining, none to fishing: Oli Miller
+   iron_rimmington 9.1k xp/h, Tam Cooper / Lux Delver iron_zoo 6.4k / 6.0k, Mae Delver mithril_lumbridge_swamp 1.4k, Juno Brewer / Pip Slater
+   mithril_pirates_hideout 1.0k / 0.9k, and two Fishers: Max Forger fish_guild_harpoon 10.5k, Ned Delver fish_rimmington 4.6k. Cap back to 35
+   (the 35 rocks). Not measured: cap 36+; the per-Digger loss is not crowding (43.5 at 27 vs 47.7 at 35, so there is no crowding to relieve).
+
+54. **Step the other ore sites the same way?** The guild result says a site's ore tracks its Diggers while each owns a rock, so check, one
+   at a time with a 70 min window per step (measure: Mining xp/50 per site from .tui/metrics/snap-*.jsonl, plus qm_in hand-ins): coal at
+   the swamp (7), Barbarian Village (4), Dark Wizards' Tower (2) and the iron sites (iron_zoo 11, iron_fight_arena 9, iron_rimmington 5):
+   iron is 133k in stock, so iron Diggers are the likely surplus (each earns ~1-9k Mining xp/h at an iron rock and could fish at 6-12k).
+   Look at ore per Digger-h first: a site well under the guild's 45-48 (rocks respawning slower than the owner's clicks) has Diggers to spare.
 
 ## Later
 
