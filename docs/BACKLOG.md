@@ -201,6 +201,16 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    **Open owner question: bury bones?** `farm::buries` is unchanged. Study: bone/loot trips are 33-70% of Duelist time; burying would lift
    giants Steels from ~9.8k toward 15-18k combat xp/h. Decision needed before any change.
 
+53. **Coal rounds trial: NO-GO, reverted** (2026-12-16; code 2b3879a9 + 92928750, reverted 5ff806a8). One Digger owning 3 adjacent guild
+   coal rocks (cap 35 -> 27, 4 rounds Diggers, 8 freed). Measured 60 min (+10 settle) vs the hour before: trial rocks 18.8 ore/rock-h vs
+   control 66.7 (28%, bar 95%); rounds Diggers 56 ore/h (median 52) vs control 66.7 (x0.84, bar x2.5); guild coal 1,660 -> 1,758/h
+   (control rocks rose from 47.5 to 66.7 as the guild's crowding fell), qm_in coal notes from guild Diggers 1,735 -> 1,647/h. 258
+   "home rock timed out 3x" lines in 70 min (13 on one rounds Digger's rocks): the rounds Diggers' clicks mostly timed out. Cause not
+   proven (not the walk: they were away from rocks 9% of snapshots vs 18% for control). Lessons: (a) the dealer sends Diggers over a site's
+   cap to `fish_rimmington`/the Fishing Guild (7 of 8 became Fishers: 1.4k xp/h at Rimmington, 6-12k at the guild), not to
+   mine_exam_centre; 92928750 fixed that for a rounds site but those 7 stay Fishers. (b) Before any retry, find why a click on an
+   "up" rock of the set times out (set rocks 1-2 tiles apart; `home_dead` keeps one rock per bot).
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
