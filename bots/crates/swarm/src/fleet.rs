@@ -2600,6 +2600,23 @@ fn bar_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crat
     let need = t.saturating_sub(bars_of(s, partner, bar));
     (need > 0 && raw_bars_of(s, &bar_keeper_for(s, Some(bar))?, bar) >= need).then(|| vec![(bar, need)])
 }
+/// The bar chain's DIAG line (BACKLOG 56): per window, bars smelted per bar type (and per furnace Smith), the notes through `bar_note`
+/// and `bar_anvil` (and bars out to Steels) with the ticks a trade took, and where the bars sit now (furnace Smiths, anvil Smiths, couriers)
+pub fn bar_flow_line(s: &Shared, secs: u64, smelted: &std::collections::BTreeMap<(String, u16), u64>, desks: &std::collections::BTreeMap<(&'static str, u16), crate::barflow::Hop>) -> String {
+    let nm = |b: u16| match b { IRON_BAR => "iron", STEEL_BAR => "steel", MITHRIL_BAR => "mithril", ADAMANT_BAR => "adamant", _ => "?" };
+    let h = |n: u64| n * 3600 / secs.max(1);
+    let by_bar = |f: &dyn Fn(u16) -> u64| BARS.iter().map(|b| format!("{} {}", nm(*b), f(*b))).collect::<Vec<_>>().join(" ");
+    let tot = |b: u16| smelted.iter().filter(|((_, x), _)| *x == b).map(|(_, n)| *n).sum::<u64>();
+    let per_smith: std::collections::BTreeMap<&str, u64> = smelted.iter().fold(std::collections::BTreeMap::new(), |mut m, ((n, _), c)| { *m.entry(n.as_str()).or_default() += c; m });
+    let hop = |d: &'static str, b: u16| desks.get(&(d, b)).copied().unwrap_or_default();
+    let desk = |d: &'static str| BARS.iter().filter(|b| hop(d, **b).trades > 0).map(|b| { let x = hop(d, *b); format!("{} {} trades {} bars {:.1} ticks/trade {:.2} ticks/bar", nm(*b), x.trades, x.bars, x.ticks as f64 / x.trades as f64, x.ticks as f64 / x.bars.max(1) as f64) }).collect::<Vec<_>>().join(", ");
+    let side = |anvil: bool| by_bar(&|b| s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && (m.anvil == Some(true)) == anvil).map(|m| bars_all_of(s, &m.name, b) as u64).sum());
+    let couriers: u64 = crate::supply::couriers(s).iter().map(|c| s.live.get(c).map_or(0, |l| l.inv.iter().filter(|(o, _)| bar_type(*o).is_some()).map(|(_, n)| *n as u64).sum::<u64>())).sum();
+    let keepers = BARS.iter().map(|b| format!("{} {}", nm(*b), bar_keeper_for(s, Some(*b)).map_or("-".to_string(), |k| format!("{k} ({})", bars_all_of(s, &k, *b))))).collect::<Vec<_>>().join(", ");
+    format!("DIAG bar flow {secs}s: smelted/h [{}] per Smith [{}] · bar_note [{}] · bar_anvil [{}] · bar_out [{}] · held furnace side [{}] anvil side [{}] couriers carry {couriers} · keepers [{keepers}]",
+        by_bar(&|b| h(tot(b))), per_smith.iter().map(|(n, c)| format!("{} {}", n.split(' ').next().unwrap_or(n), h(*c))).collect::<Vec<_>>().join(" "),
+        desk("bar_note"), desk("bar_anvil"), desk("bar_out"), side(false), side(true))
+}
 /// The keeper's plan while Steels are owed bars: bars out of the bank (unnoted: Thurgo takes real ones), then stand at
 /// the spot (the desk runs in think). None: nobody is owed bars, or the bank has none (the iron plan smelts more).
 fn keeper_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
@@ -3058,6 +3075,9 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
             s.event(format!("{}: DIAG furnace iron bank {n} bars (cap {}, surplus {surplus}): {}", m.name, if surplus { FURNACE_IRON_CAP_SURPLUS } else { FURNACE_IRON_CAP },
                 if n >= if surplus { FURNACE_IRON_CAP_SURPLUS } else { FURNACE_IRON_CAP } { "at the cap, no iron load" } else { "under the cap" })); }
     }
+    // BACKLOG 56: bars smelted (a furnace Smith's pack rising) and the chain's DIAG line, every barflow::WINDOW
+    if !anvil { for b in BARS { crate::barflow::observe_pack(&m.name, b, w.inv.count(b)); } }
+    if let Some((secs, smelted, desks)) = crate::barflow::take_window(false) { let mut s = sh.lock(); let line = bar_flow_line(&s, secs, &smelted, &desks); s.event(line); }
     let smelt = loaded_recipe(w);
     // Packs carry only the work (user, 2026-11-20: "smith inventories only filled with ore"): a smelter carries iron
     // ore and nothing else (the furnace needs no hammer: smelting.rs2 never checks for one; a hammer, coins and up to
@@ -4372,6 +4392,22 @@ mod bar_desk_tests {
         assert_eq!(bar_demand(&s), 0);
     }
 
+    /// BACKLOG 56: the bar-flow DIAG line shows per-hour rates, per-bar trades and ticks, and where the bars sit
+    #[test]
+    fn bar_flow_line_reads_rates_and_holdings() {
+        let mut s = Shared::default();
+        s.roster.push(Member { name: "Una Wright".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(false) });
+        s.roster.push(Member { name: "Hal Weaver".into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(true) });
+        s.fleet.stats.insert("Una Wright".into(), ([1, 1, 43, 1, 1, 53], [0; 6]));
+        s.live.insert("Una Wright".into(), Live { inv: vec![(IRON_BAR, 7)], ..Default::default() });
+        s.live.insert("Hal Weaver".into(), Live { inv: vec![(IRON_BAR, 40)], ..Default::default() });
+        let mut sm = std::collections::BTreeMap::new(); sm.insert(("Una Wright".to_string(), IRON_BAR), 50u64);
+        let mut ds = std::collections::BTreeMap::new(); ds.insert(("bar_note", IRON_BAR), crate::barflow::Hop { trades: 2, bars: 60, ticks: 36 });
+        let l = bar_flow_line(&s, 600, &sm, &ds);
+        assert!(l.contains("smelted/h [iron 300 steel 0"), "{l}");
+        assert!(l.contains("per Smith [Una 300]") && l.contains("iron 2 trades 60 bars 18.0 ticks/trade 0.60 ticks/bar"), "{l}");
+        assert!(l.contains("held furnace side [iron 7 ") && l.contains("anvil side [iron 40 "), "{l}");
+    }
     /// the keeper is the iron smith holding the most bars, the pick sticks, and a dry smith (none held or banked) is
     /// passed over (live: Nia Fisher was picked with none while Una Wright held 15, 2026-11-18)
     #[test]

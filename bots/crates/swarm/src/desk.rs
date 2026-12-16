@@ -403,6 +403,11 @@ pub fn owner_tick(owner: &str, specs: &[&DeskSpec], w: &World, out: &mut Out, sh
             step(Some(f), d.f_confirm.unwrap_or(d.f_pick)), f.saturating_sub(d.f_pick), trace.join(" "));
         append_trade(&trade_record(spec.name, owner, &partner, "ok", moved as u64, (d.f_pick, d.f_req, d.f_open, d.f_confirm), f, d.q_pick, ""));
         d.done += 1; d.moved += moved as u64; d.fails_row = 0; d.partner_fails.remove(&partner);
+        // BACKLOG 56: the bar chain's per-hop counters (barflow.rs), by bar type
+        if matches!(spec.name, "bar_note" | "bar_anvil" | "bar_out") {
+            let per: Vec<(u16, u32)> = if any { gained.clone() } else { d.load.iter().zip(now_c.iter().zip(&d.before)).map(|((o, _), (n, b))| (*o, n.abs_diff(*b))).collect() };
+            for (o, n) in per { if let Some(b) = crate::fleet::bar_type(o) { crate::barflow::desk_done(spec.name, b, n as u64, f.saturating_sub(d.f_pick)); } }
+        }
         d.rates.push_back((partner.clone(), moved, f.saturating_sub(d.f_pick))); if d.rates.len() > 100 { d.rates.pop_front(); }
         if any {
             let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|x| x.as_secs()).unwrap_or(0);

@@ -12,6 +12,7 @@ pub mod login_watch;
 pub mod kube_bots;
 pub mod keeper;
 pub mod armour_flow;
+pub mod barflow;
 pub mod courier;
 pub mod crafter2;
 pub mod known;
