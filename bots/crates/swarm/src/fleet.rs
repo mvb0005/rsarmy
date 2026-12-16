@@ -2644,13 +2644,22 @@ const DWARF_LADDER: (u16, i32, i32) = (1755, 3019, 9850);
 /// counter together (his steel axe restocks one per 4 min). An entry ends when the tool is bought, or after TOOL_TRIP_FOR.
 static TOOL_TRIPS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 const TOOL_TRIPS_MAX: usize = 4;
+/// the treasury's coins as of the last pickaxe_trip think (want_tool has no Shared: dwarf_plan and the sold-out mark read it too)
+static TREASURY_COINS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 const TOOL_TRIP_FOR: Duration = Duration::from_secs(600);
 /// the tool the book orders for `m` now (supply::tool_buy), None when nothing better is for sale, the shop is sold out, or the
 /// trips allowed at once are taken
 fn want_tool(m: &Member, w: &World) -> Option<crate::supply::ToolBuy> {
     let mut trips = TOOL_TRIPS.lock();
     trips.retain(|(_, t)| t.elapsed() < TOOL_TRIP_FOR);
-    let Some(b) = crate::supply::tool_buy(&m.name, m.job, w) else { trips.retain(|(n, _)| *n != m.name); return None };
+    // a Digger's order is what the treasury can pay now (supply::tool_buy_within), not always the best tier its level allows
+    let bought = if m.job == Job::Digger {
+        // (below ground the order is what the pack's coins pay: a treasury that grew meanwhile must not flip it to a dearer tier at the counter)
+        let from_treasury = if w.region() == Region::Surface { TREASURY_COINS.load(std::sync::atomic::Ordering::Relaxed).saturating_sub(crate::supply::TREASURY_RESERVE) } else { 0 };
+        // (a sold-out tier stays the order, as for every tool: the bot works on and asks again; Nurmof restocks ~2 adamant per 5 min)
+        crate::supply::tool_buy_within(&m.name, m.job, w, Some(w.inv.count(COINS).saturating_add(from_treasury)), &|_, _| false)
+    } else { crate::supply::tool_buy(&m.name, m.job, w) };
+    let Some(b) = bought else { trips.retain(|(n, _)| *n != m.name); return None };
     if tool_out(b.npc, b.obj) { return None; }
     if !trips.iter().any(|(n, _)| *n == m.name) {
         if trips.len() >= TOOL_TRIPS_MAX { return None; }
@@ -2727,6 +2736,7 @@ pub(crate) fn want_coins(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shar
 /// A Digger's pickaxe upgrade: coins from the treasury when short, then down the Dwarven Mine trapdoor (dwarf_plan
 /// buys). None = no upgrade now (nothing better for our level, or the treasury can't fund it yet).
 fn pickaxe_trip(m: &Member, w: &World, rt: &Routes, rot: &Rot, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
+    { let s = sh.lock(); TREASURY_COINS.store(treasurer(&s).map_or(0, |t| coins_of(&s, &t)), std::sync::atomic::Ordering::Relaxed); }
     let price = want_tool(m, w).filter(|b| b.npc == NURMOF.0)?.price;
     if w.inv.count(COINS) < price { return want_coins(m, w, rt, sh, price); } // None: the treasury can't fund it yet
     sh.lock().fleet.coin_need.remove(&m.name);

@@ -210,11 +210,34 @@ fn held_tier(w: &World, skill: &str) -> Option<u8> {
 /// registered on the book. None: nothing better to get. A tier that is sold out is still the answer (the caller works on and
 /// asks again later): falling back to iron would cost a second trip for the steel.
 /// A tier no shop stocks goes to the Smiths (a Smith-route tool order is not wired: no gatherer takes deliveries yet).
-pub fn tool_buy(name: &str, job: Job, w: &World) -> Option<ToolBuy> {
+pub fn tool_buy(name: &str, job: Job, w: &World) -> Option<ToolBuy> { tool_buy_within(name, job, w, None, &|_, _| false) }
+
+/// Coins a treasury keeps back for kits and fares when a pickaxe is bought from it.
+pub const TREASURY_RESERVE: u32 = 5_000;
+/// A bot already holding an adamant (or better) pickaxe asks for the next tier only when its purse covers this many times the price.
+pub const RICH_FACTOR: u32 = 2;
+/// Can a purse of `purse` coins (own coins + what the treasury can spare above its reserve) pay `price` for a pickaxe of `tier`
+/// given the best tier held (`held`) and the adamant tier `rich_from`? A holder of adamant or better needs RICH_FACTOR x the price:
+/// the 2nd-tier upgrade (adamant -> rune: 36,805 gp for 1 swing tick) is only worth it when the treasury is flush (>= 73,610 + reserve).
+pub fn pickaxe_affordable(purse: u32, price: u32, held: Option<u8>, rich_from: u8) -> bool {
+    let need = if held.is_some_and(|h| h >= rich_from) { price.saturating_mul(RICH_FACTOR) } else { price };
+    purse >= need
+}
+
+/// `tool_buy` with a budget: `purse` is the coins that can pay for it now (None: no limit, the best tier the level allows is the
+/// order). With a purse the order falls back rune -> adamant -> mithril -> ... to the best tier that is affordable
+/// (`pickaxe_affordable`), beats what is held and is not `sold_out(npc, obj)`; none fits: None (the order is cleared).
+pub fn tool_buy_within(name: &str, job: Job, w: &World, purse: Option<u32>, sold_out: &dyn Fn(u16, u16) -> bool) -> Option<ToolBuy> {
     let (skill, stat) = tool_skill(job)?;
     if w.stats.get(&stat).is_none() { return None; } // the login burst: stats not in yet
     let src = Sources { shops: true, ..Default::default() };
-    let g = gear::best_tool(skill, w.level(stat), held_tier(w, skill), &src, &|g| g.shops.iter().any(|s| TOOL_SHOPS.contains(&s.npc)));
+    let held = held_tier(w, skill);
+    let rich_from = gear::all().find(|g| g.key == "adamant_pickaxe").and_then(|g| g.tool.as_ref().map(|t| t.tier)).unwrap_or(u8::MAX);
+    let ok = |g: &gear::Gear| {
+        let Some(sh) = g.shops.iter().filter(|s| TOOL_SHOPS.contains(&s.npc)).min_by_key(|s| s.slot) else { return false };
+        match purse { None => true, Some(p) => pickaxe_affordable(p, g.cost * 115 / 100 + 5, held, rich_from) && !sold_out(sh.npc, g.obj) }
+    };
+    let g = gear::best_tool(skill, w.level(stat), held, &src, &ok);
     let mut b = BOOK.lock();
     let Some(g) = g else {
         if let Some(o) = b.tools.remove(name) { b.log.push(format!("{name}: SUPPLY order filled: {} (tool)", name_of(o))); b.given += 1; }
@@ -2082,6 +2105,37 @@ mod tool_tests {
         assert_eq!((b.obj, b.npc, b.slot), (key("rune_pickaxe"), 594, 5));
         let mid = gatherer(crate::ids::STAT_MINING, 25, 0, &[key("bronze_pickaxe")], &[]);
         assert_eq!(tool_buy("Dig Ger", Job::Digger, &mid).unwrap().obj, key("mithril_pickaxe"));
+    }
+    #[test]
+    fn a_digger_buys_the_best_pickaxe_the_purse_pays() {
+        let none = |_: u16, _: u16| false;
+        let bronze = gatherer(crate::ids::STAT_MINING, 70, 0, &[key("bronze_pickaxe")], &[]);
+        let pick = |name: &str, w: &World, purse: u32, out: &dyn Fn(u16, u16) -> bool| tool_buy_within(name, Job::Digger, w, Some(purse), out).map(|b| b.obj);
+        assert_eq!(pick("Purse A", &bronze, 45_000, &none), Some(key("rune_pickaxe")), "flush: the top tier");
+        assert_eq!(pick("Purse B", &bronze, 20_000, &none), Some(key("adamant_pickaxe")), "rune is out of reach: adamant");
+        assert_eq!(pick("Purse C", &bronze, 2_000, &none), Some(key("mithril_pickaxe")), "adamant (3.7k) is too: mithril");
+        let poor = pick("Purse D", &bronze, 500, &none).map(|o| gear::get(o).unwrap().tool.as_ref().unwrap().tier);
+        assert!(poor.is_some_and(|t| t < gear::get(key("mithril_pickaxe")).unwrap().tool.as_ref().unwrap().tier), "500 gp: a cheaper tier, not mithril");
+        assert_eq!(pick("Purse D0", &bronze, 5, &none), None, "nothing affordable");
+        let adamant_out = |_: u16, o: u16| o == key("adamant_pickaxe");
+        assert_eq!(pick("Purse E", &bronze, 20_000, &adamant_out), Some(key("mithril_pickaxe")), "adamant sold out: mithril now");
+        // never the same tier again, and a holder of a better one is left alone
+        let mith = gatherer(crate::ids::STAT_MINING, 70, 0, &[key("mithril_pickaxe")], &[]);
+        assert_eq!(pick("Purse F", &mith, 2_000, &none), None);
+        assert_eq!(pick("Purse G", &mith, 20_000, &none), Some(key("adamant_pickaxe")));
+        // an adamant holder wants rune only when the purse is well over its price (2x), not at the bare price
+        let adam = gatherer(crate::ids::STAT_MINING, 70, 0, &[], &[key("adamant_pickaxe")]);
+        assert_eq!(pick("Purse H", &adam, 45_000, &none), None);
+        assert_eq!(pick("Purse I", &adam, 90_000, &none), Some(key("rune_pickaxe")));
+        // no purse: the old behaviour, the best tier the level allows
+        assert_eq!(tool_buy("Purse J", Job::Digger, &bronze).unwrap().obj, key("rune_pickaxe"));
+    }
+    #[test]
+    fn the_rich_rule_doubles_the_price_from_adamant_up() {
+        assert!(pickaxe_affordable(3_700, 3_700, Some(1), 4), "a bronze holder pays the bare price");
+        assert!(!pickaxe_affordable(42_000, 42_300, Some(4), 4));
+        assert!(!pickaxe_affordable(84_000, 42_300, Some(4), 4), "adamant holder: 2 x 42,300 = 84,600");
+        assert!(pickaxe_affordable(84_600, 42_300, Some(4), 4));
     }
     #[test]
     fn wield_what_the_attack_allows_and_bank_the_rest() {
