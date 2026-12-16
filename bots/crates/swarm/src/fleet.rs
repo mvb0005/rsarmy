@@ -1155,6 +1155,27 @@ fn site_mark(near: &[(u16, i32)], bars: &[(u16, Instant)], slot: usize, marks: u
     if ok.is_empty() { return thief_mark(near, bars); }
     Some(ok[slot % ok.len()].1)
 }
+/// A squad site's Thieves keep to marks within this many tiles of the site's centre: a mark further out (a third Farmer 36 tiles away)
+/// pulled the Thief past the 25-tile leash and the plan walked it back to the centre (2026-12-16: 6% of the crew's snapshots).
+const FARM_LEASH: i32 = 22;
+/// the marks of a squad site as (nid, distance from the centre, can this Thief walk to it: doors as booted, shut)
+fn farm_cands(w: &World, near: &[(u16, i32)]) -> Vec<(u16, i32, bool)> {
+    let me = w.pos();
+    let svc = crate::webwalk::service::Service::get();
+    near.iter().map(|(nid, d)| {
+        let walk = match (me, svc, w.npcs.list.iter().find(|n| n.nid == *nid)) {
+            (Some(p), Some(svc), Some(n)) if p.2 == 0 => crate::webwalk::pathfinder::entity_reachable(&svc.graph().map, 0, (p.0, p.1), (n.x, n.z)),
+            _ => true,
+        };
+        (*nid, *d, walk)
+    }).collect()
+}
+/// The mark of a squad Thief: `site_mark` over the candidates within the leash that it can walk to. None: nothing to pick from here
+/// (it walks back to the centre, which is where the marks are).
+fn farm_mark(cands: &[(u16, i32, bool)], bars: &[(u16, Instant)], slot: usize, marks: usize) -> Option<u16> {
+    let ok: Vec<(u16, i32)> = cands.iter().filter(|(_, d, walk)| *walk && *d <= FARM_LEASH).map(|(n, d, _)| (*n, *d)).collect();
+    site_mark(&ok, bars, slot, marks)
+}
 /// the Thief's place in its site's crew: its index among the site's members by name (stable while the crew is)
 fn crew_slot(s: &Shared, site: &str, name: &str) -> usize {
     let mut v: Vec<&str> = s.roster.iter().filter(|m| m.site.as_deref() == Some(site) && !m.retired && m.job == Job::Thief).map(|m| m.name.as_str()).collect();
@@ -1354,6 +1375,16 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
             let near: Vec<(u16, i32)> = w.npcs.list.iter().filter(|n| site.npcs.contains(&n.ntype) && w.dist(n.x, n.z) <= 25)
                 .map(|n| (n.nid, (n.x - c.0).abs().max((n.z - c.1).abs()))).collect();
             let slot = if site.marks() > 1 { crew_slot(&sh.lock(), &site.name, &m.name) } else { 0 };
+            // a squad site's marks roam a field behind fences and doors (the farm: a Farmer penned in the coop, the yard centre behind a
+            // gate): only a mark this Thief can walk to counts, within the leash; none: back to the site's centre (2026-12-16)
+            if site.squad.is_some() {
+                let cands = farm_cands(w, &near);
+                return match farm_mark(&cands, &bars, slot, site.marks()) {
+                    Some(nid) => vec![Action::OpNpcId { op: 3, nid, timeout: 30, until: Cond::Any(vec![Cond::Msg("You pick"), Cond::Msg("they're dead")]) }],
+                    None if !v.is_empty() => v,
+                    None => vec![Action::WalkNear(c.0, c.1, 3)],
+                };
+            }
             let mark = site_mark(&near, &bars, slot, site.marks());
             // Done only on a pick (or a dead mark). A fail stuns for 8 ticks, during which the server drops op3
             // without a word (pickpocket.rs2: `%stunned > map_clock` → return); the action re-clicks every 3 s and
@@ -3822,8 +3853,13 @@ pub fn think(name: &str, w: &mut World, out: &mut Out, exec: &mut Exec, sh: &Arc
             let mut barred_mark = false;
             {
                 if let Some(nid) = why.strip_prefix("op3 npc #").and_then(|r| r.split_once(':')).and_then(|(n, _)| n.parse::<u16>().ok()) {
-                    let mut b = BAD_NPCS.lock(); b.retain(|e| e.1.elapsed() < BAD_NPC_FOR); b.push((nid, Instant::now()));
-                    barred_mark = true;
+                    // a mark that merely left this Thief's view ("in_view=false") says nothing about the mark: a squad site's
+                    // marks are not barred for the whole crew by one Thief losing sight of one (2026-12-16: 65 such bars an hour)
+                    let squad = m.site.as_deref().and_then(|n| sites().site(n)).is_some_and(|x| x.squad.is_some());
+                    if !(squad && why.contains("in_view=false")) {
+                        let mut b = BAD_NPCS.lock(); b.retain(|e| e.1.elapsed() < BAD_NPC_FOR); b.push((nid, Instant::now()));
+                        barred_mark = true;
+                    }
                 }
             }
             if why.contains(&format!("shop at npc {}", NURMOF.0)) {
@@ -5235,6 +5271,38 @@ mod fish_tier_tests {
         assert_eq!(site_mark(&[], &[], 0, 2), None);
     }
 
+    /// a squad Thief picks only a mark it can walk to, within the leash; with none it goes back to the centre
+    #[test]
+    fn a_farm_thief_picks_only_walkable_marks_in_leash() {
+        let now = Instant::now();
+        // (nid, distance from the centre, walkable): 10 walkable, 11 penned in (nearer), 12 beyond the leash
+        let c = [(10u16, 8, true), (11, 3, false), (12, FARM_LEASH + 14, true)];
+        for slot in 0..10 { assert_eq!(farm_mark(&c, &[], slot, 2), Some(10), "the penned one and the far one never"); }
+        assert_eq!(farm_mark(&c, &[(10, now)], 0, 2), Some(10), "all of the reachable barred: the oldest bar, not the penned mark");
+        assert_eq!(farm_mark(&[(11, 3, false), (12, 40, true)], &[], 0, 2), None, "none to pick: back to the centre");
+        // two reachable Farmers share the crew by slot, as site_mark does
+        let two = [(10u16, 8, true), (11, 9, true)];
+        let got: Vec<_> = (0..4).map(|i| farm_mark(&two, &[], i, 2)).collect();
+        assert_eq!(got, vec![Some(10), Some(11), Some(10), Some(11)]);
+        // a lost sight bar of the field's Farmer by one Thief does not matter to the one that can see it: unbarred wins
+        assert_eq!(farm_mark(&[(10, 8, true), (13, 12, true)], &[(10, now)], 0, 1), Some(13));
+    }
+
+    /// on the real map: the farm's centre is in the field with its Farmer; the coop's Farmer is behind a shut door; the old yard centre
+    /// was behind a gate from both
+    #[test]
+    fn the_farm_centre_walks_to_the_field_farmer_not_the_coop_one() {
+        load();
+        let Some(g) = crate::webwalk::graph() else { eprintln!("SKIPPED: no webwalk collision.bin"); return };
+        use crate::webwalk::pathfinder::entity_reachable as reach;
+        let farm = sites().site("thieve_farms").unwrap();
+        let c = (farm.center[0], farm.center[1]);
+        assert!(reach(&g.map, 0, c, (3233, 3308)), "the field's Farmer from the centre");
+        assert!(!reach(&g.map, 0, c, (3227, 3290)), "the coop's Farmer, shut in");
+        assert!(reach(&g.map, 0, (3239, 3300), (3233, 3308)), "from the lane east of the fence");
+        assert!(!reach(&g.map, 0, (3230, 3299), (3233, 3308)), "from the old centre, a yard behind a gate");
+    }
+
     /// a farm Thief with a batch walks to the Treasurer; Lumbridge's Thieves are already there; after a death it walks to the farm
     #[test]
     fn a_farm_thief_hands_in_at_the_treasury_then_returns() {
@@ -5257,7 +5325,7 @@ mod fish_tier_tests {
         w.inv.slots = vec![Some((COINS, 1))];
         w.me.pos = Some((3222, 3218, 0));
         let v = plan(&m, &w, &Routes::default(), &mut Rot::default(), &sh);
-        if let Some(c) = goal(&v) { assert!((c.1 - 3230).abs() <= 3 && (c.2 - 3299).abs() <= 3, "to the farm: {v:?}"); }
+        if let Some(c) = goal(&v) { assert!((c.1 - farm.center[0]).abs() <= 3 && (c.2 - farm.center[1]).abs() <= 3, "to the farm: {v:?}"); }
     }
 
     /// a coinless guild Cook east of the mountain earns the boat fares instead of failing "no route toward the fish desk"

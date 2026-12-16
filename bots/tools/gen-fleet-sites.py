@@ -503,17 +503,17 @@ near = [(x, z) for i in people for x, z in npcs.get(i, []) if math.dist((x, z), 
 if near:
     sites.append({'name': 'thieve_lumbridge', 'kind': 'thieve', 'center': [round(sum(p[0] for p in near) / len(near)), round(sum(p[1] for p in near) / len(near))],
                   'npcs': people, 'cap': 60, 'skill': 'thieve', 'min': 1})
-# The farm crew (docs/BACKLOG.md 49, slice 1): Farmers (npc 7, pickpocket level 10: 14.5 xp, 9 coins) north of Lumbridge. A crew of
-# Thieves assigned by fleet.rs thieve_squad (never dealt by best_site: `squad`), one mark per `pickers` Thieves (two farmers, two
-# marks). Centre: the two spawns nearest the Lumbridge respawn (3227,3290 and 3233,3308: web walk ETA 54 ticks, risk 0), plus any
-# other spawn within the 25-tile mark radius of that centre.
+# The farm crew (docs/BACKLOG.md 49): Farmers (npc 7, pickpocket level 10: 14.5 xp, 9 coins) north of Lumbridge. A crew of Thieves
+# assigned by fleet.rs thieve_squad (never dealt by best_site: `squad`), one mark per `pickers` Thieves. Each squad is a Farmer
+# spawn standing in open ground: the centre is a tile beside the spawn, in the walkable field (webwalk, doors shut). Slice 1 put the
+# centre between the field's Farmer (3233,3308) and the one penned in the coop (3227,3290): (3230,3299), a yard behind a gate, so the
+# crew was walked into the yard and clicked marks it could not reach (25% of its time on the penned one, 2026-12-16).
 FARMER = ids['npc']['farmer1']
-farm_pts = sorted(npcs.get(FARMER, []), key=lambda p: math.dist(p, SPAWN))[:2]
-if len(farm_pts) == 2:
-    fc = (round(sum(p[0] for p in farm_pts) / 2), round(sum(p[1] for p in farm_pts) / 2))
-    farm_pts = [p for p in npcs[FARMER] if max(abs(p[0] - fc[0]), abs(p[1] - fc[1])) <= 25]
-    sites.append({'name': 'thieve_farms', 'kind': 'thieve', 'center': [round(sum(p[0] for p in farm_pts) / len(farm_pts)), round(sum(p[1] for p in farm_pts) / len(farm_pts))],
-                  'npcs': [FARMER], 'cap': 10, 'skill': 'thieve', 'min': 10, 'squad': 10, 'pickers': 8})
+FARM_FIELDS = [(3233, 3308)]
+for k, spawn in enumerate(FARM_FIELDS):
+    if spawn in npcs.get(FARMER, []):
+        sites.append({'name': 'thieve_farms' if k == 0 else f'thieve_farms_{k + 1}', 'kind': 'thieve', 'center': [spawn[0] + 1, spawn[1] - 2],
+                      'npcs': [FARMER], 'cap': 10, 'skill': 'thieve', 'min': 10, 'squad': 10, 'pickers': 8})
 # the Quartermaster's ore site
 rim =[p for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])]
 rim_at = {p: ids['loc'][n] for n in ('copperrock1', 'copperrock2', 'ironrock1', 'ironrock2', 'clayrock1', 'clayrock2') for p in locs.get(ids['loc'][n], [])}

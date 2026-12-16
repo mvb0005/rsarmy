@@ -281,6 +281,16 @@ impl PathFinder {
 
 }
 
+/// Can a player at `from` walk (doors as booted, closed) to a tile beside the entity at `to` and operate it? The server's
+/// route for a click on an npc: a mark behind a shut door or a fence is "I can't reach that!" however near it stands.
+pub fn entity_reachable<M: Flags + ?Sized>(m: &M, y: u8, from: (i32, i32), to: (i32, i32)) -> bool {
+    thread_local! { static PF: std::cell::RefCell<PathFinder> = std::cell::RefCell::new(PathFinder::new()); }
+    if reached(m, y, from.0, from.1, to.0, to.1, 1, 1, 0, -2, 0) { return true; }
+    if (from.0 - to.0).abs().max((from.1 - to.1).abs()) >= HALF { return false; }
+    let t = Target { x: to.0, z: to.1, w: 1, h: 1, angle: 0, shape: -2, block_access: 0 };
+    PF.with(|pf| !pf.borrow_mut().find_path(m, y, from, t, false, 25).is_empty())
+}
+
 /// The tiles a player walks along waypoints, the way `PathingEntity.takeStep` does (one tile per step towards the
 /// current waypoint, diagonal while both axes differ). Starts after `from`.
 pub fn walk_tiles(from: (i32, i32), waypoints: &[(i32, i32)]) -> Vec<(i32, i32)> {
