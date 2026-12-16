@@ -1977,6 +1977,17 @@ fn fare_room(w: &World) -> Option<Vec<u16>> {
 pub const IRON_SURPLUS: u32 = 30_000;
 /// true when the iron site `site` drops its ore rather than banking it, the Quartermaster holding `qm_iron_notes` iron notes
 pub fn iron_surplus_drops(site: &str, qm_iron_notes: u32) -> bool { site == "iron_rimmington" && qm_iron_notes > IRON_SURPLUS }
+/// The Quartermaster holds an iron surplus (`qm_iron_notes` over IRON_SURPLUS): the Smiths spend their idle time on iron (backlog 50,
+/// 2026-12-16): furnace Smiths smelt it past FURNACE_IRON_CAP, and the xp lead smiths it into platebodies when it has no other bar
+/// (stock.rs `pick_iron`, `xp_bars_iron`). Coal work (steel, mithril, adamant) always comes first.
+pub fn iron_in_surplus(qm_iron_notes: u32) -> bool { qm_iron_notes > IRON_SURPLUS }
+/// the xp lead's xp bars (stock.rs `xp_bars`), with iron last while the Quartermaster holds an iron surplus and the lead holds almost
+/// none of the others (`xp_bars_iron`). Shared by the bar run (`anvil_short`) and the 88s' hand-back (`handback_bar`)
+fn lead_xp_bars(s: &Shared, lead: &str, lvl: u8, made: &HashMap<u16, u32>) -> Vec<(u16, u32)> {
+    let v = crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0), &crate::toll::reserve);
+    let other: u32 = [STEEL_BAR, MITHRIL_BAR, ADAMANT_BAR].iter().filter(|b| smiths_bar(Some(lvl), **b)).map(|b| bars_all_of(s, lead, *b)).sum();
+    crate::stock::xp_bars_iron(v, lvl, iron_in_surplus(s.fleet.stock_of(CERT_IRON)), other)
+}
 
 /// An iron site's banking: a full load (or ore left over by the bank) → note it at the site's bank; a 150-note batch
 /// (or every load, at the Quartermaster's own bank) → the Quartermaster, when there's a safe road and the site isn't a
@@ -2370,7 +2381,7 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     let anvils: Vec<&Member> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true) && s.live.get(&m.name).is_some_and(|l| l.online)).collect();
     let lvl = anvils.iter().filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max()?;
     let mut bars = crate::supply::book_bars(lvl);
-    // no open order: the bars the stock wants (stock.rs; never iron for xp)
+    // no open order: the bars the stock wants (stock.rs; iron for xp only in the lead's list below: lead_xp_bars)
     if bars.is_empty() { bars = crate::stock::bars_wanted(lvl, &|o| crate::stock::have(s, o)); }
     // (the first bar of the book some anvil Smith is short of; what the keeper holds and banks pays the courier at the bar desk)
     let short_of = |bars: Vec<(u16, u32)>, who: &[&Member]| -> Vec<(u16, u32)> {
@@ -2383,7 +2394,7 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     if let Some(lead) = xp_lead(s).and_then(|l| anvils.iter().copied().find(|m| m.name == l)) {
         let made = bar_counts(s);
         // (the lead keeps LEAD_BUF ahead: a run that started at under 20 bars left Cora Miller 14 of 31 min with none, 2026-12-14)
-        let ahead: Vec<(u16, u32)> = crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0), &crate::toll::reserve).into_iter().map(|(b, per)| (b, per.max(LEAD_BUF))).collect();
+        let ahead: Vec<(u16, u32)> = lead_xp_bars(s, &lead.name, lvl, &made).into_iter().map(|(b, per)| (b, per.max(LEAD_BUF))).collect();
         for x in short_of(ahead, &[lead]) {
             if !short.iter().any(|(b, _)| *b == x.0) { short.push(x); }
         }
@@ -2432,7 +2443,7 @@ pub fn handback_bar(s: &Shared, name: &str) -> Option<u16> {
     if !s.live.get(name).is_some_and(|l| l.online) || smith_level(s, name)? < crate::stock::top_level() { return None; }
     let lvl = smith_level(s, &lead)?;
     let made = bar_counts(s);
-    handback_pick(&crate::stock::xp_bars(lvl, &|b| made.get(&b).copied().unwrap_or(0), &crate::toll::reserve), lvl,
+    handback_pick(&lead_xp_bars(s, &lead, lvl, &made), lvl,
         &|b| bars_all_of(s, &lead, b), &|b| bars_all_of(s, name, b))
 }
 /// `handback_bar`'s choice from the lead's xp bars: what the lead holds (`lead_has`) and this Smith holds (`mine`)
@@ -2839,6 +2850,10 @@ fn cook_food_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Optio
 const SMELT_PACKS: u32 = 10;
 /// a furnace Smith stops smelting plain iron at this many iron bars in its bank (the gate was SMITH_AT=100 of the one-Smith loop, which parked all six furnace Smiths at 1000 bars, 2026-11-22)
 const FURNACE_IRON_CAP: u32 = 400;
+/// the cap while the Quartermaster holds an iron surplus (iron_in_surplus): a furnace Smith with no coal work smelts iron on, up to this
+const FURNACE_IRON_CAP_SURPLUS: u32 = 2_000;
+/// the iron notes a smelter takes at one desk visit in a surplus (two packs): it comes back to the desk to see whether coal has come in
+const SURPLUS_IRON_LOAD: u32 = 56;
 /// the bar mix the smelters keep: steel 4 : mithril 1 : adamant 1 (a policy; the ores follow from the recipes, ore_shares). Adamantite
 /// is respawn-bound (800 ticks a rock, scaled by the player count), so its weight only gives it a few Diggers; pick_recipe smelts it
 /// first whenever a pack's worth is there, its bars being the fewest against the mix
@@ -2894,9 +2909,12 @@ fn qm_smelt_load(s: &Shared, lvl: u8, iron_banked: u32) -> Option<crate::desk::L
     let have = |o: u16| if o == COAL { stock(o).saturating_sub(reserve) } else { stock(o) };
     let r = pick_recipe(&sites().recipes, lvl, &have, &|b| made.get(&b).copied().unwrap_or(0))?;
     // plain iron only while this smelter's bank holds under FURNACE_IRON_CAP bars (steel and mithril always: the book wants them)
-    if r.sec.is_none() && iron_banked >= FURNACE_IRON_CAP { return None; }
+    // (and past it, FURNACE_IRON_CAP_SURPLUS, while the Quartermaster holds an iron surplus: pick_recipe takes plain iron only when no coal pack
+    // is full, so coal work comes first; a small load, so the Smith is back at the desk for the next coal)
+    let surplus = iron_in_surplus(s.fleet.stock_of(CERT_IRON));
+    if r.sec.is_none() && iron_banked >= if surplus { FURNACE_IRON_CAP_SURPLUS } else { FURNACE_IRON_CAP } { return None; }
     let (ore_c, sec_c) = (cert_of(r.ore)?, r.sec.and_then(cert_of));
-    let Some(sec_c) = sec_c else { let n = have(r.ore); return (n >= 28).then(|| vec![(ore_c, n.min(300))]) };
+    let Some(sec_c) = sec_c else { let n = have(r.ore); return (n >= 28).then(|| vec![(ore_c, n.min(if surplus { SURPLUS_IRON_LOAD } else { 300 }))]) };
     let (o, c) = r.loads();
     let packs = (have(r.ore) / o).min(have(r.sec?) / c).min(SMELT_PACKS);
     (packs > 0).then(|| vec![(ore_c, packs * o), (sec_c, packs * c)])
@@ -2954,12 +2972,13 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     let banked = |o: u16| if w.bank_seen { crate::toll::spendable(w.bank.count(o), crate::toll::reserve(o)) } else { 0 };
     let book = if anvil { crate::supply::make_next(&m.name, w.level(STAT_SMITHING), &|o| w.inv.count(o) + if in_trade(w) { w.trade_mine.count(o) } else { 0 }, &banked, &bars_free) } else { None };
     let make = book.as_ref().filter(|mk| mk.left > 0);
-    // no open order: the stock's next piece (stock.rs, slice 2), from the bars this Smith holds or banks. Never iron for xp
-    // (45,123 iron platebodies sat unused, 2026-11-25): with nothing under target the Smith waits for bars at the anvils
+    // no open order: the stock's next piece (stock.rs, slice 2), from the bars this Smith holds or banks. Iron for xp only in
+    // an iron surplus (iron_in_surplus, backlog 50: 45,123 iron platebodies sat unused when iron was short, 2026-11-25), and only the xp lead
+    // with no steel, mithril or adamant bar to smith (stock.rs pick_iron): with nothing under target the Smith waits for bars at the anvils
     // (xp only from bars the fleet holds over XP_RESERVE + the toll reserve: toll.rs, audit F3)
     let stock = if anvil && make.is_none() && book.as_ref().is_none_or(|mk| mk.withdraw == 0) { let s = sh.lock();
-        crate::stock::pick_with(w.level(STAT_SMITHING), &bars_free, &|o| crate::stock::have(&s, o), xp_lead(&s).as_deref() == Some(m.name.as_str()),
-            &|b| crate::stock::xp_room(b, made.get(&b).copied().unwrap_or(0), crate::toll::reserve(b))) } else { None };
+        crate::stock::pick_iron(w.level(STAT_SMITHING), &bars_free, &|o| crate::stock::have(&s, o), xp_lead(&s).as_deref() == Some(m.name.as_str()),
+            &|b| crate::stock::xp_room(b, made.get(&b).copied().unwrap_or(0), crate::toll::reserve(b)), iron_in_surplus(s.fleet.stock_of(CERT_IRON))) } else { None };
     if anvil { crate::stock::set_making(&m.name, stock.map(|g| g.obj)); }
     let target = make.map(|mk| mk.gear).or(stock);
     let (bar, per) = match target.and_then(|g| g.smith.as_ref()) {
@@ -2999,7 +3018,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
         if due {
             let mut s = sh.lock();
             let lead = xp_lead(&s);
-            let per_bar: Vec<String> = [ADAMANT_BAR, MITHRIL_BAR, STEEL_BAR].iter().map(|b| format!("{b}: made {} keep {} free {} wants {} bank {} pack {}+{}n", made.get(b).copied().unwrap_or(0),
+            let per_bar: Vec<String> = [ADAMANT_BAR, MITHRIL_BAR, STEEL_BAR, IRON_BAR].iter().map(|b| format!("{b}: made {} keep {} free {} wants {} bank {} pack {}+{}n", made.get(b).copied().unwrap_or(0),
                 crate::stock::xp_keep(*b, crate::toll::reserve(*b)), bars_free(*b), anvil_wants_bars(w, *b), if w.bank_seen { w.bank.count(*b) } else { 0 }, w.inv.count(*b), w.inv.count(bar_cert(*b)))).collect();
             let courier = crate::supply::station_courier(&s);
             let cinv = courier.as_ref().and_then(|c| s.live.get(c)).map(|l| l.inv.iter().filter(|(o, n)| *n > 0 && bar_type(*o).is_some()).copied().collect::<Vec<_>>());
@@ -4770,6 +4789,61 @@ mod ore_tests {
         assert_eq!(ore_move(&s, "Dig 0", &addy, &coal), None, "never back down while adamantite is short");
     }
 
+    /// backlog 50: a furnace Smith smelts iron past FURNACE_IRON_CAP only while the Quartermaster holds an iron surplus, and coal work comes first
+    #[test]
+    fn furnace_iron_past_the_cap_only_in_a_surplus_and_after_coal() {
+        load();
+        let mut s = Shared::default();
+        // no surplus: the 400 cap holds
+        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS); s.fleet.stock.insert(CERT_COAL, 0);
+        assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP), None, "30,000 is not over 30,000");
+        assert!(qm_smelt_load(&s, 67, 0).is_some_and(|l| l == vec![(CERT_IRON, 300)]), "under the cap: the old pack-load");
+        // a surplus: past the cap, a small load, up to FURNACE_IRON_CAP_SURPLUS
+        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS + 1);
+        assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP), Some(vec![(CERT_IRON, SURPLUS_IRON_LOAD)]));
+        assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP_SURPLUS - 1), Some(vec![(CERT_IRON, SURPLUS_IRON_LOAD)]));
+        assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP_SURPLUS), None);
+        // coal on hand (60 notes: 2 steel packs): the coal work comes first, in a surplus or not
+        s.fleet.stock.insert(CERT_COAL, 60);
+        assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP), Some(vec![(CERT_IRON, 27), (CERT_COAL, 54)]), "3 steel packs, not iron");
+        assert_eq!(qm_smelt_load(&s, 67, 0), Some(vec![(CERT_IRON, 27), (CERT_COAL, 54)]));
+        // the iron is taken at the very time coal runs out again
+        s.fleet.stock.insert(CERT_COAL, 10);
+        assert_eq!(qm_smelt_load(&s, 67, 0), Some(vec![(CERT_IRON, SURPLUS_IRON_LOAD)]));
+    }
+
+    /// backlog 50: the xp lead's bar run brings iron only in an iron surplus and only when it holds no steel, mithril or adamant to smith
+    #[test]
+    fn xp_lead_gets_iron_only_when_it_has_no_other_bar() {
+        let mut s = Shared::default();
+        for (n, anvil, lvl, xp) in [("Zed Cooper", true, 76u8, 1_359_526u32), ("Cy Chandl", false, 69, 684_735)] {
+            s.roster.push(Member { name: n.into(), job: Job::Smith, stage: 0, retired: false, site: None, anvil: Some(anvil) });
+            s.fleet.stats.insert(n.into(), ([1, 1, 1, 1, 1, lvl], [0, 0, 0, 0, 0, xp]));
+            s.live.insert(n.into(), crate::army::Live { online: true, ..Default::default() });
+        }
+        s.fleet.stock_seen.insert("Cy Chandl".into(), crate::stock::STOCK.iter().map(|(o, _, t)| (*o, t * 3)).collect());
+        // the furnace side banks 14,480 iron bars and 3,000 steel (under the 4,000 reserve: none for xp); no surplus yet
+        s.fleet.bar_bank.insert("Cy Chandl".into(), [(IRON_BAR, 14_480), (STEEL_BAR, 3_000)].into_iter().collect());
+        assert_eq!(anvil_short(&s), None, "no iron surplus, no steel over the reserve: nothing for the lead");
+        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS + 1);
+        assert_eq!(anvil_short(&s), Some((IRON_BAR, 14_480)), "the surplus fills the idle gap");
+        // steel over the reserve comes first (the same run list, best xp first)
+        s.fleet.bar_bank.insert("Cy Chandl".into(), [(IRON_BAR, 14_480), (STEEL_BAR, 30_000)].into_iter().collect());
+        assert_eq!(anvil_short(&s), Some((STEEL_BAR, 30_000)));
+        // the lead holds steel to smith (10 or more): no iron run, whatever the furnace side holds
+        s.fleet.bar_bank.insert("Zed Cooper".into(), [(STEEL_BAR, LEAD_BUF)].into_iter().collect());
+        assert_eq!(anvil_short(&s), None, "steel in hand and on its way: iron waits");
+        s.fleet.bar_bank.insert("Cy Chandl".into(), [(IRON_BAR, 14_480), (STEEL_BAR, 3_000)].into_iter().collect());
+        assert_eq!(anvil_short(&s), None, "the lead's own steel (under the reserve) is still steel to smith");
+        // out of steel again, and the lead already holds LEAD_BUF iron: no run
+        s.fleet.bar_bank.insert("Zed Cooper".into(), [(IRON_BAR, LEAD_BUF)].into_iter().collect());
+        assert_eq!(anvil_short(&s), None);
+        // the surplus gone: no iron
+        s.fleet.bar_bank.remove("Zed Cooper");
+        s.fleet.stock.insert(CERT_IRON, IRON_SURPLUS);
+        assert_eq!(anvil_short(&s), None);
+    }
+
     /// slice 4: the coal for the adamantite notes on hand is kept back from smelters under Smithing 70 (the 67s took every coal note as
     /// it came in, so an adamant pack's 24 coal never stood at the desk), up to one SMELT_PACKS load
     #[test]
@@ -4781,7 +4855,7 @@ mod ore_tests {
         assert_eq!(coal_reserve(&sites().recipes, 67, &stock), 24, "4 adamantite x 6 coal");
         assert_eq!(coal_reserve(&sites().recipes, 73, &stock), 0);
         // a 67 at its iron cap gets nothing (without the reserve: 9 iron + 18 coal, a steel pack)
-        assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP), None);
+        assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP_SURPLUS), None); // (100,000 iron notes: a surplus, the higher cap)
         assert_eq!(qm_smelt_load(&s, 73, 0), Some(vec![(CERT_ADAMANTITE, 4), (CERT_COAL, 24)]), "the adamant pack");
         s.fleet.stock.insert(CERT_COAL, 60);
         assert_eq!(qm_smelt_load(&s, 67, FURNACE_IRON_CAP), Some(vec![(CERT_IRON, 18), (CERT_COAL, 36)]), "the coal over the reserve: 2 steel packs");

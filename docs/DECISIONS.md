@@ -675,3 +675,23 @@ inventory at setup and fails at the first shop; that is the harness, not the con
 built, so requirements.py shows 0/5 released. Farming live run with the key on. The 19 merged root worktrees.
 **Reverse:** in each sub-repo reset `release` to the pins before c45ab891 (engine 4da6c7ca, content 43287675, webclient
 01bbe56c), `/rsarmy-deploy`, regenerate webwalk, redeploy the armies; set `slayer: 0`.
+
+## 2026-12-16: Iron for Smithing xp while the Quartermaster holds an iron surplus (reverses "stop iron platebodies for xp", doc 11 Q4)
+**Decision (agent, within the owner's brief):** iron is worth smelting and smithing when it is in surplus and coal is the limit.
+The 2026-11-25 rule (docs/toolkit/11-fleet-progression.md Q4: no iron for xp) was made when iron was short and 45,123 iron
+platebodies had piled up unused. Now the Quartermaster holds ~141k iron-ore notes (`IRON_SURPLUS` 30,000: Rimmington already drops
+its ore over it, backlog 50) plus ~14.5k iron bars, ~362k Smithing xp unsmithed, while coal (~2.5k/h, all consumed) gates the
+steel/mithril/adamant bars and 11 of 12 Smiths were 15-100% idle.
+- **Gate:** `fleet::iron_in_surplus` = Quartermaster iron notes > `IRON_SURPLUS`. Under it nothing changes from before.
+- **Furnace Smiths:** `qm_smelt_load` lets plain iron past `FURNACE_IRON_CAP` (400) up to `FURNACE_IRON_CAP_SURPLUS` (2,000) bars
+  banked, in loads of 56 ore (`SURPLUS_IRON_LOAD`), so the Smith is back at the desk soon. Coal work first: `pick_recipe` only falls
+  to plain iron when no steel/mithril/adamant pack is full, and the ore is dealt as before.
+- **Xp lead:** `stock::pick_iron` falls back to the iron platebody (5 bars, the same xp per bar for every piece) only when
+  `xp_piece` finds no steel/mithril/adamant piece (none over its `XP_RESERVE`, or none in hand). The bar run (`anvil_short`) and the
+  88s' hand-back (`handback_bar`) add iron last to the lead's xp list (`stock::xp_bars_iron`) and only while the lead holds under
+  `IRON_GAP` (10) bars of the others. The bars ride the existing bar_note / courier / bar_anvil desks (bar-agnostic).
+- **The pieces:** like the steel xp pieces, they stay in the Smith's bank. `STOCK` has no iron piece, so `wanted` is false and the
+  courier never carries them: no extra courier load (backlog 27: uncollected armour parks anvil Smiths). Dropping and alching are
+  not available. The bank slot stacks them (one slot).
+**Not done / owner:** all-steel `BAR_MIX` (+24% xp per coal; stalls mithril and adamant gear), the scorpion-side guild rocks,
+more accounts to shorten rock respawn. **Reverse:** `iron_in_surplus` -> false (or raise `IRON_SURPLUS`); the code is otherwise dormant.

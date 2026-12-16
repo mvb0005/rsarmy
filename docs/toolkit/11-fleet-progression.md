@@ -208,6 +208,9 @@ bots all the time, given how run energy works."
 - **Combat budget (Q2):** a 2 h shift per bot per day as a pilot, Fishers first (slice 3). The RC group is exempt (Runelord
   is supply-bound on ferries; see the rc-army skill). Diggers come after the pilot.
 - **Iron (Q4):** stop iron platebodies for xp; keep the iron ore for steel (coal is the limit). Sell surplus iron
-  platebodies only if coins are ever short (the Treasurer holds 12.2M).
+  platebodies only if coins are ever short (the Treasurer holds 12.2M). *Changed 2026-12-16 (DECISIONS, backlog 51): that
+  reason was an iron shortage. While the Quartermaster holds over 30,000 iron notes (`IRON_SURPLUS`) the Smiths spend
+  their idle time on iron: furnace Smiths smelt it after coal work, the xp lead smiths platebodies when it has no
+  steel, mithril or adamant bar. The platebodies stay in the Smith's bank (never sold or handed on).*
 - **Adamant (Q5):** wait until mithril flows (slice 2), then mine adamantite (Wilderness OK). Started 2026-11-25 (slice 4, (e) 4).
 - **Axes (Q6):** yes, upgrade Woodcutter axes from stock in slice 2 (tools beat armour for gatherers).

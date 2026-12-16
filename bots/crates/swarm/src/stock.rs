@@ -105,10 +105,31 @@ fn under(level: u8, have: &dyn Fn(u16) -> u32, mult: u32) -> Vec<(u32, usize, &'
 pub fn pick(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool) -> Option<&'static Gear> { pick_with(level, bars, have, xp, &|_| true) }
 /// `pick`, with the xp piece only from a bar the fleet holds over its reserves (`room`: xp_room)
 pub fn pick_with(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool, room: &dyn Fn(u16) -> bool) -> Option<&'static Gear> {
+    pick_iron(level, bars, have, xp, room, false)
+}
+/// `pick_with`, and with `iron` (the Quartermaster holds an iron surplus: fleet.rs iron_in_surplus) the xp lead falls back to an iron
+/// piece when no steel, mithril or adamant piece can be made for xp (`iron_piece`)
+pub fn pick_iron(level: u8, bars: &dyn Fn(u16) -> u32, have: &dyn Fn(u16) -> u32, xp: bool, room: &dyn Fn(u16) -> bool, iron: bool) -> Option<&'static Gear> {
     RAISE.iter().find_map(|m| {
         under(level, have, *m).into_iter().filter(|(_, _, g)| g.smith.as_ref().is_some_and(|sm| sm.bar.is_some_and(|b| bars(b) >= sm.bars)))
             .min_by_key(|(r, i, _)| (*r, *i)).map(|(_, _, g)| g)
-    }).or_else(|| if xp { xp_piece(level, &|b| if room(b) { bars(b) } else { 0 }) } else { None })
+    }).or_else(|| if xp { xp_piece(level, &|b| if room(b) { bars(b) } else { 0 }).or_else(|| if iron { iron_piece(level, bars(crate::fleet::IRON_BAR)) } else { None }) } else { None })
+}
+/// Iron for xp (2026-12-16, backlog 50): the iron piece with the most bars a Smith of `level` makes from `bars` iron bars (the platebody,
+/// 5; the xp is the same per bar for every piece, so the fewest actions). Not a stock piece: the Smith banks it like the steel xp pieces
+/// (never handed on: `wanted` only knows STOCK), so it adds no courier load.
+pub fn iron_piece(level: u8, bars: u32) -> Option<&'static Gear> {
+    gear::all().filter(|g| g.smith.as_ref().is_some_and(|sm| sm.bar == Some(crate::fleet::IRON_BAR) && sm.col > 0 && sm.level <= level && sm.bars <= bars))
+        .max_by(|a, b| (a.smith.as_ref().map(|s| s.bars)).cmp(&b.smith.as_ref().map(|s| s.bars)).then_with(|| b.key.cmp(&a.key)))
+}
+/// Iron bars the xp lead's Smith holds (pack, notes, bank) under which the courier brings it more: only while it holds fewer steel,
+/// mithril and adamant bars than this (`lead_other`), so iron fills the gaps and never queues ahead of a bar the xp mode wants more
+pub const IRON_GAP: u32 = 10;
+/// The lead's xp bars (`xp_bars`' list) with iron appended last when the Quartermaster holds an iron surplus (`surplus`) and the lead holds
+/// under IRON_GAP bars of the others (`lead_other`): the best xp first, iron the least, and only into an idle gap.
+pub fn xp_bars_iron(mut v: Vec<(u16, u32)>, level: u8, surplus: bool, lead_other: u32) -> Vec<(u16, u32)> {
+    if surplus && lead_other < IRON_GAP { if let Some(g) = iron_piece(level, u32::MAX) { v.push((crate::fleet::IRON_BAR, g.smith.as_ref().map_or(5, |sm| sm.bars))); } }
+    v
 }
 
 // ---------------------------------------------------------------- xp mode (2026-11-26, backlog 13)
@@ -580,6 +601,30 @@ mod tests {
         let room_mith_only = |b: u16| b == mith;
         assert_eq!(pick_with(76, &|b| if b == steel || b == mith { 99 } else { 0 }, &full, true, &room_mith_only).unwrap().key, "mithril_platebody");
         assert!(pick_with(76, &|b| if b == steel { 99 } else { 0 }, &full, true, &room_mith_only).is_none(), "steel reserved: no xp piece");
+    }
+
+    /// backlog 50: iron for xp only in an iron surplus, and only when no steel, mithril or adamant piece can be made for xp
+    #[test]
+    fn iron_for_xp_only_in_a_surplus_with_no_other_bar() {
+        let (steel, mith, iron) = (crate::fleet::STEEL_BAR, crate::fleet::MITHRIL_BAR, crate::fleet::IRON_BAR);
+        let full = |_: u16| 999;
+        let bars = |b: u16| if b == iron || b == steel || b == mith { 99 } else { 0 };
+        let all_room = |_: u16| true;
+        let none_room = |_: u16| false; // (steel and mithril under their reserves)
+        assert_eq!(pick_iron(76, &bars, &full, true, &all_room, true).unwrap().key, "mithril_platebody", "a bar with xp room comes first");
+        assert_eq!(pick_iron(76, &|b| if b == steel { 99 } else { 0 }, &full, true, &|b| b == steel, true).unwrap().key, "steel_platebody");
+        assert_eq!(pick_iron(76, &bars, &full, true, &none_room, true).unwrap().key, "iron_platebody", "no other bar to smith: iron");
+        assert!(pick_iron(76, &bars, &full, true, &none_room, false).is_none(), "no surplus: never iron for xp");
+        assert!(pick_iron(76, &bars, &full, false, &none_room, true).is_none(), "only the xp lead");
+        assert_ne!(pick_iron(76, &|b| if b == iron { 4 } else { 0 }, &full, true, &none_room, true).unwrap().key, "iron_platebody", "under a platebody's 5 bars: a smaller piece");
+        assert_eq!(pick_iron(76, &|b| if b == iron { 5 } else { 0 }, &full, true, &none_room, true).unwrap().key, "iron_platebody");
+        assert!(pick_iron(20, &|b| if b == iron { 99 } else { 0 }, &full, true, &none_room, true).unwrap().smith.as_ref().unwrap().bars < 5, "at 20: no platebody (33)");
+        // the lead's bar list: iron last, and only in a surplus and with its other bars under IRON_GAP
+        let base = vec![(steel, 5u32)];
+        assert_eq!(xp_bars_iron(base.clone(), 76, true, 0), vec![(steel, 5), (iron, 5)]);
+        assert_eq!(xp_bars_iron(base.clone(), 76, false, 0), base, "no surplus");
+        assert_eq!(xp_bars_iron(base.clone(), 76, true, IRON_GAP), base, "the lead has steel to smith");
+        assert_eq!(xp_bars_iron(vec![], 76, true, IRON_GAP - 1), vec![(iron, 5)]);
     }
 
     /// stock pieces only go to the Quartermaster while its bank is under the raised targets (the xp pieces stay in the Smith's bank)
