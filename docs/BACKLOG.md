@@ -159,6 +159,20 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Open owner decisions: (a) drop iron at Zoo and Fight Arena too (they feed the Ardougne hub); (b) stop ordering rune (36.8k for
    1 swing tick; rock-limited iron gains little); (c) the 14 free copper/tin rocks at the exam centre.
 
+51. **Iron for Smithing xp while iron is in surplus** (2026-12-16, 90c505d6 + 147e5b5e, deployed 03:50Z, ADR 2026-12-16). Furnace Smiths
+   smelt iron past `FURNACE_IRON_CAP` (400 -> 2,000 bars, loads of 56 ore) only after coal work and only while the Quartermaster holds
+   > `IRON_SURPLUS` (30,000) iron notes; the xp lead smiths iron platebodies (`stock::pick_iron`) when no steel/mithril/adamant bar is
+   workable (its own steel under `XP_RESERVE` counts as none), and `anvil_short` / `handback_bar` bring it iron last (`xp_bars_iron`).
+   Pieces stay in the lead's bank like the steel xp pieces (no extra courier load; `wanted` knows no iron piece). Measured, 60 min
+   before vs 60 min from +10 min after: Smithing xp/h for the 12: 44.5k -> 75.0k (+69%), the lead (Bo Smith) 19.2k -> 51.4k, idle
+   67% -> 5%; the 6 furnace Smiths 25.2k -> 23.6k together (no gain: their idle share was not lower, so the furnace side is
+   unproven); iron ore notes -1.1k/h (limit 3k/h), iron bars 14.5k -> 10.0k (about -2k/h net). Steel/mithril/adamant bars
+   (fleet stock, net of the lead's use) +518 / -45 / +12 per hour against +1,050 / -30 / +18 before: not a clean "made" count, see not verified.
+   Not verified: bars made per hour per type (no per-type made counter; the net also moves with the lead's spend), whether the furnace cap
+   of 2,000 was ever reached by a Smith, and a 24 h run. Open owner decisions: (a) all-steel `BAR_MIX` (+24% xp per coal; stalls
+   mithril and adamant gear); (b) the 12 scorpion-side Mining Guild rocks; (c) logging in more accounts to shorten rock respawn;
+   (d) the lead is level 75 of 88: the four 88s sit idle (nothing more to gain), so more xp needs more anvil Smiths below 88.
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
