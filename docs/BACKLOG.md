@@ -118,12 +118,20 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    then try a second intake owner or a bigger load per visit. Exit: median wait under 3 min at the same trades per hour.
 49. **Thieves graduate to marks worth their level** (2026-12-15). 73 Thieves click ONE shared mark at Lumbridge (fleet.rs `thief_mark`,
    "one mark for the whole crew", user 2026-11-17) and only ~8 can stand next to it: live median ~2.07k Thieving xp/h per
-   Thief against a 14.6k ideal. Slice 1 (a trial crew): site `thieve_farms` (gen-fleet-sites.py; centre 3230,3299 between the
-   Farmers at 3227,3290 and 3233,3308; npc 7, pickpocket level 10, 14.5 xp, 9 coins, 1 damage per fail, web walk 54 ticks,
+   Thief against a 14.6k ideal. Slice 1 (a trial crew): site `thieve_farms` (gen-fleet-sites.py; centre 3230,3299, since moved (slice 1b); npc 7, pickpocket level 10, 14.5 xp, 9 coins, 1 damage per fail, web walk 54 ticks,
    risk 0): `squad` 10 Thieves (the highest Thieving first, `thieve_squad`, never dealt or rebalanced), `pickers` 8 per mark
    (two Farmers, two marks, `site_mark`), own bars per npc. A farm Thief holding THEFT_BATCH walks to the Treasurer at
    Lumbridge (`hand_in_trip`, Travel) and back; after a death the respawn walks back. `treasury_spot()`, the coin desks,
    earn_fare and the Unbanked fallback are now explicitly `thieve_lumbridge` (`lumbridge_site()`).
+   Slice 1b (2026-12-16, b83b0c86 / f40e1e4a / 4af3992f / 480ddc4e): the farm crew's 4.4k xp/h (not 5.2k) was 25% of its time on the
+   Farmer penned in the coop (#2913, shut door, 1.2k xp/h), 6% walked back to a centre that sat in a gated yard, 7% in failed
+   clicks (29.7 FAIL op3 per bot-hour), plus ~130 `take 995` timeouts on death piles behind doors. Fixes: centre (3234,3306) in the
+   open field; squad Thieves pick only marks within 22 tiles of the centre that they can walk to (`webwalk::pathfinder::entity_reachable`,
+   doors as booted) and web walk to one behind a door (`farm_follow`); no crew-wide bar for a mark out of view (exec.rs no longer
+   bars a merely-gone mark for ANY op3 job; fleet's handler still does outside squads); death piles only if walkable
+   (`tile_reachable`). Result: farm median 4.4k -> 9.4-10k xp/h, FAIL op3 29.7 -> 6/bot-h, FAIL take 0. Step 3: squads
+   `thieve_farms_2..4` of 8 (Farmer spawns (3262,3325), (3165,3324), (3154,3293); (3240,3345) has no path), Lumbridge floor 20:
+   medians 8.1-8.7k, Lumbridge 40 Thieves ~2.4k. Not measured: deaths per bot-hour, Lumbridge before/after at equal hour.
    Slice 2: level-banded sites for every Thief (Farmer 10, Warrior/Al Kharid 25, Rogue/Master Farmer/Guard/Knight by level) with
    a damage rule: a site is dealt only while `dmg x fails/h <= 400` (hp 10, no food, the death is the heal), dealt by band like
    the other skills. Slice 3: coins flow back from far sites (hand-in trips cost xp time; a second coin_in desk or a Treasurer
