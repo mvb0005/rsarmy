@@ -328,6 +328,30 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    carry (bar_note, one keeper per bar type, 15-60 bars a run), not smelting; measure bars smelted per hour per Smith (no counter exists: add one) and the keeper's carry
    time before adding smelters. Reverted: `restore_flipped_tops` puts a furnace Smith at the top level back on the anvils (only the three were ever there).
 
+56. **What limits bars reaching the anvils: steel crowds iron out of the furnace** (2026-12-16; counters f21a9526, steel cap below; ADR 2026-12-16 "Steel stops at 3,000 ahead").
+   Counters first (`barflow.rs`, a `DIAG bar flow` line every 10 min: bars smelted per Smith and type, `bar_note`/`bar_anvil`/`bar_out` trades, bars and ticks per bar, bars held per side).
+   **Task 0 (revert): Hal Weaver did NOT recover.** 10-min buckets after the revert deploy (18:44Z, hot reload): Hal 15.6k (18:30), 13.2k, 2.1k (18:50), 2.9k, 1.4k, 0.0k (19:20); total
+   Smithing xp 100k -> 74-80k (Bo 48-53k, six furnace Smiths ~27k, 0 for the 88s). Pre-trial hour 16:29-17:29Z: total 102.9k, Hal 31.4k. The iron bar stock was not what ran out
+   (it was 14.1k at 00:00 and ~0.3k from 13:00; the stepwise drops in `qm.bars.iron` are keeper stacks riding in the couriers' packs).
+   **Counters, 19:00-19:30Z (3 windows of 10 min; per hour):** smelted iron 216 / 48 / 108, steel 672 / 1,308 / 1,344, mithril 222 / 84 / 30, adamant 72 / 24 / 0 (the six furnace Smiths each
+   130-310 bars/h, 24-27k smelting xp). Hops, iron: smelted 48-216/h = `bar_note` 27-33 per 10 min (20 a run, 2.1 ticks/bar in the window) = `bar_anvil` 8-36 per 10 min; furnace side holds
+   7-33 iron bars (keeper 4-14): **the transport is not the limit for iron, the smelting is** (nothing waits at the furnace; the keeper's runs are small because the bars are few).
+   Steel: smelted 1,344/h, `bar_anvil` to Bo ~1,080-1,440/h (30 bars a trade, 0.5 ticks/bar), steel stock 6.3k (18:30) -> 8.1k (19:00), furnace side 3.8-4.8k, couriers carry 1.2-2.3k notes.
+   Cost per bar of Smith time (6 Smiths x 6,000 ticks/h = 36k ticks over ~1,500 bars): about 24 ticks a steel bar (a 9-bar trip), 21 an iron bar (13.5-bar trip; 8 furnace ticks with 50% failing + the walk, 41 tiles each way).
+   **Cause:** coal rose when the guild rocks were pooled (d030f3f3, 1,887 coal/h; QM coal 2-120 before 16:00, 120-500 after), so a steel pack is always full at the QM desk and `pick_recipe` takes steel before iron.
+   Steel is made at 1,344/h, smithed at ~1,080/h (Bo), so steel piles up (+1.2k/h) while iron falls from ~1,100/h (13:00-17:00: Hal ate 1,270/h with the iron stock flat) to 50-200/h. A steel trip nobody
+   smiths is 157 Smithing xp in ~215 ticks, an iron trip with Hal smithing it is 506 in ~290.
+   Options (bars/h to the anvils, xp/h, limit):
+   | option | iron bars/h | xp/h | limit |
+   | (a) bigger/direct keeper hand-offs, pooled runs | +0 (nothing waits at the furnace: 7-33 bars; the first run is 20) | 0 | none now; it matters only once iron smelting is 600+/h (6 banks, one run at a time, cycle 430-590 s) |
+   | (b) iron smelters at Al Kharid (furnace 3272,3185, bank 3270,3168: 25 tiles, 13 ticks; Falador 41 tiles, 21 ticks from full energy) | +19% per dedicated smelter (~410 vs ~490 bars/h) | +3-4k | ore and coal notes sit at Falador (QM), the keeper spot and the courier walk go 252 -> 358 tiles: re-plumbing, not worth it |
+   | (c) more smelters (the 4 idle 88s: +67% smelter time) | +~600 once steel is capped | +20k | owner's "furnace or anvil" rule (the 82200e86 flip was in the steel crowd-out period; see ADR); do after the steel cap |
+   | **(d) steel stops 3,000 ahead of the lead** (`STEEL_AHEAD`) | 50-200 -> ~1,000-1,400 while the 8.1k steel stock burns down (about 1-2 h), then ~300-500 | +20-30k now, +7-10k sustained | the furnace time; none for coal (unspent coal piles up in the QM) |
+   **Chosen: (d).** It needs no owner decision (the mix, the reserve and the roles stay), no coal. **Expected (before shipping):** from the 19:00-19:30 state (total ~76-80k, Hal 0-3k), total Smithing xp/h 76-80k -> 100-110k in the
+   hour after a 10 min settle, Hal 0-3k -> 20-32k, the lead 48-53k within 5%, steel smelted 1,344 -> ~0/h, iron smelted 100 -> 800-1,400/h, steel stock flat or falling (not +1.2k/h), QM coal rising (+1-2k/h),
+   QM iron ore -2 to -3k/h (limit 3k/h), no bar stock falling faster. The pause ends when the stock is within 3,000 of the lead's reserve: then iron falls to ~300-500/h (see ADR).
+   GO: total up >= 10% with the lead within 5% and no bar stock draining faster; else set `STEEL_AHEAD` to `u32::MAX` (counters stay).
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village

@@ -2614,7 +2614,7 @@ pub fn bar_flow_line(s: &Shared, secs: u64, smelted: &std::collections::BTreeMap
     let couriers: u64 = crate::supply::couriers(s).iter().map(|c| s.live.get(c).map_or(0, |l| l.inv.iter().filter(|(o, _)| bar_type(*o).is_some()).map(|(_, n)| *n as u64).sum::<u64>())).sum();
     let keepers = BARS.iter().map(|b| format!("{} {}", nm(*b), bar_keeper_for(s, Some(*b)).map_or("-".to_string(), |k| format!("{k} ({})", bars_all_of(s, &k, *b))))).collect::<Vec<_>>().join(", ");
     format!("DIAG bar flow {secs}s: smelted/h [{}] per Smith [{}] · bar_note [{}] · bar_anvil [{}] · bar_out [{}] · held furnace side [{}] anvil side [{}] couriers carry {couriers} · keepers [{keepers}]",
-        by_bar(&|b| h(tot(b))), per_smith.iter().map(|(n, c)| format!("{} {}", n.split(' ').next().unwrap_or(n), h(*c))).collect::<Vec<_>>().join(" "),
+        by_bar(&|b| h(tot(b))), per_smith.iter().map(|(n, c)| format!("{} {}", { let mut p = n.split(' '); format!("{}{}", p.next().unwrap_or(n), p.next().and_then(|x| x.chars().next()).map_or(String::new(), |c| format!(" {c}."))) }, h(*c))).collect::<Vec<_>>().join(" "),
         desk("bar_note"), desk("bar_anvil"), desk("bar_out"), side(false), side(true))
 }
 /// The keeper's plan while Steels are owed bars: bars out of the bank (unnoted: Thurgo takes real ones), then stand at
@@ -2934,6 +2934,13 @@ const SURPLUS_IRON_LOAD: u32 = 56;
 /// is respawn-bound (800 ticks a rock, scaled by the player count), so its weight only gives it a few Diggers; pick_recipe smelts it
 /// first whenever a pack's worth is there, its bars being the fewest against the mix
 const BAR_MIX: [(u16, u32); 3] = [(STEEL_BAR, 4), (MITHRIL_BAR, 1), (ADAMANT_BAR, 1)];
+/// The steel the fleet holds over what the xp lead may smith (XP_RESERVE + the toll reserve) that smelters keep ahead of it (BACKLOG 56): past it
+/// no new steel pack is smelted and the furnace time goes to iron (a trip of 13.5 iron bars is 506 Smithing xp with Hal's smithing, a 9-bar steel
+/// trip nobody smiths 157). Steel was made at 1,308 bars/h against about 1,000 smithed, so the stock rose 1,700 in 110 min while 6 smelters
+/// left Hal Weaver's iron at 48 bars/h (0 to 3k xp/h, 2026-12-16). The lead eats what is over the reserve, so the cap is a buffer of ~3 h.
+pub const STEEL_AHEAD: u32 = 3_000;
+/// `made` steel (fleet stock, `bar_counts`) is ahead of the lead by more than STEEL_AHEAD
+fn steel_capped(made: u32) -> bool { made > crate::stock::xp_keep(STEEL_BAR, crate::toll::reserve(STEEL_BAR)) + STEEL_AHEAD }
 fn mix_weight(bar: u16) -> u32 { BAR_MIX.iter().find(|(b, _)| *b == bar).map_or(0, |(_, w)| *w) }
 fn cert_of(ore: u16) -> Option<u16> { sites().trades.iter().find(|t| t.ore == ore).map(|t| t.cert) }
 
@@ -2947,7 +2954,7 @@ fn recipe_full(r: &Recipe, have: &dyn Fn(u16) -> u32) -> bool {
 /// this Smithing level, the one whose bars `made` are fewest against the mix; else plain iron while any iron is within
 /// reach (iron production carries on while coal ramps up); None = no ore to smelt (the Quartermaster's desk).
 fn pick_recipe<'a>(rs: &'a [Recipe], lvl: u8, have: &dyn Fn(u16) -> u32, made: &dyn Fn(u16) -> u32) -> Option<&'a Recipe> {
-    rs.iter().filter(|r| r.sec.is_some() && r.level <= lvl && mix_weight(r.bar) > 0 && recipe_full(r, have))
+    rs.iter().filter(|r| r.sec.is_some() && r.level <= lvl && mix_weight(r.bar) > 0 && !(r.bar == STEEL_BAR && steel_capped(made(STEEL_BAR))) && recipe_full(r, have))
         .min_by(|a, b| (made(a.bar) * mix_weight(b.bar)).cmp(&(made(b.bar) * mix_weight(a.bar))).then(b.level.cmp(&a.level)))
         .or_else(|| rs.iter().find(|r| r.sec.is_none() && r.level <= lvl && have(r.ore) >= 1))
 }
@@ -4405,7 +4412,7 @@ mod bar_desk_tests {
         let mut ds = std::collections::BTreeMap::new(); ds.insert(("bar_note", IRON_BAR), crate::barflow::Hop { trades: 2, bars: 60, ticks: 36 });
         let l = bar_flow_line(&s, 600, &sm, &ds);
         assert!(l.contains("smelted/h [iron 300 steel 0"), "{l}");
-        assert!(l.contains("per Smith [Una 300]") && l.contains("iron 2 trades 60 bars 18.0 ticks/trade 0.60 ticks/bar"), "{l}");
+        assert!(l.contains("per Smith [Una W. 300]") && l.contains("iron 2 trades 60 bars 18.0 ticks/trade 0.60 ticks/bar"), "{l}");
         assert!(l.contains("held furnace side [iron 7 ") && l.contains("anvil side [iron 40 "), "{l}");
     }
     /// the keeper is the iron smith holding the most bars, the pick sticks, and a dry smith (none held or banked) is
@@ -5318,6 +5325,18 @@ mod ore_tests {
         // a pack: 9 steel bars (9 iron + 18 coal), 5 mithril bars (5 + 20)
         assert_eq!((rs[1].pack(), rs[1].loads()), (9, (9, 18)));
         assert_eq!((rs[2].pack(), rs[2].loads()), (5, (5, 20)));
+    }
+    /// BACKLOG 56: no new steel pack once the fleet's steel is STEEL_AHEAD over what the lead may smith: iron carries on, mithril still goes by the mix
+    #[test]
+    fn steel_stops_when_it_is_ahead_of_the_lead() {
+        let rs = recipes();
+        let have = |iron: u32, coal: u32, mith: u32| move |o: u16| match o { IRON => iron, COAL => coal, MITHRIL_ORE => mith, _ => 0 };
+        let keep = crate::stock::xp_keep(STEEL_BAR, 0);
+        let made = |steel: u32| move |b: u16| if b == STEEL_BAR { steel } else { 11 };
+        assert_eq!(pick_recipe(&rs, 52, &have(100, 99, 0), &made(keep + STEEL_AHEAD)).map(|r| r.bar), Some(STEEL_BAR), "at the cap: still steel");
+        assert_eq!(pick_recipe(&rs, 52, &have(100, 99, 0), &made(keep + STEEL_AHEAD + 1)).map(|r| r.bar), Some(IRON_BAR), "over it: iron with the coal unspent");
+        assert_eq!(pick_recipe(&rs, 52, &have(100, 99, 5), &made(keep + STEEL_AHEAD + 1)).map(|r| r.bar), Some(MITHRIL_BAR), "mithril is not held back");
+        assert!(!steel_capped(keep + STEEL_AHEAD) && steel_capped(keep + STEEL_AHEAD + 1));
     }
 
     /// the Quartermaster's desk hands a smelter notes for the recipe the stock allows: iron and coal for steel
