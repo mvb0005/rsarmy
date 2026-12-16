@@ -715,3 +715,14 @@ in `rcarmy-roster.json` (set `anvil` back to true there by hand, or let them be:
 reaching the anvils -29%), so by the go/no-go set before shipping (>= +10%) it goes back: `restore_flipped_tops` returns the three to the anvils; `flip_idle_tops` is deleted. The
 step-1 reasoning (iron bars, not anvil time, are the short input) stands, but "more smelters make more bars at the anvils" did not hold: the bar keeper (one furnace Smith a bar
 type, `bar_keeper_for`) and the small runs it carries are the likelier limit. BACKLOG 55 has the numbers. No owner decision is overridden by either the flip or the revert.
+
+## 2026-12-16: Steel stops 3,000 ahead of the lead (what limits bars reaching the anvils; BACKLOG 56)
+**Decision (agent, within the standing brief "more Smithing xp from the chain"):** `pick_recipe` takes no steel pack while the fleet's steel (`bar_counts`) is more than
+`STEEL_AHEAD` (3,000) over what the xp lead may smith (`stock::xp_keep`: XP_RESERVE 4,000 + the toll reserve). Iron fills the furnace time instead; mithril and adamant still go by the 4:1:1 mix; a book order's steel
+still smelts (`wanted` bypasses `pick_recipe`). Counters first: `barflow.rs` and a `DIAG bar flow` line every 10 min (f21a9526).
+**Why (numbers in BACKLOG 56):** the revert of the 88s' flip did not bring Hal Weaver back (31k -> 0-3k xp/h) because the cause was not the flip. Since coal rose (pooled guild rocks, d030f3f3) a steel pack is always
+full at the QM desk, `pick_recipe` prefers it to iron, and the six smelters made 1,344 steel/h for ~1,080/h smithed, so steel piled up (+1.2k/h, 8.1k) while iron smelting fell from ~1,100/h to 50-200/h. The
+transport (keeper, `bar_note`, courier) was not the limit: 7-33 iron bars sat on the furnace side, `bar_note` iron = smelted iron. The earlier ADR's guess (keeper runs of 15-16) was a symptom of few bars, not the cause.
+**How the earlier trial reads now (not a reversal):** the 82200e86 flip ran in the steel crowd-out period; the three 88s took coal packs first like the six, so extra smelter time went to excess steel too. "More smelters" was
+not disproved; it was measured under a condition (steel unbounded) that wastes the added time. Flipping again is a separate step after this one, and stays the owner's "furnace or anvil, never both" territory (a flip is not walked back).
+**Not decided / owner:** all-steel `BAR_MIX`; flipping the idle 88s again (+67% smelter time, option (c)); Al Kharid smelters (+19% per smelter, ore/coal plumbing; not worth it). **Reverse:** `STEEL_AHEAD` = `u32::MAX`.
