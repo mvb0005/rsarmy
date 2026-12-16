@@ -543,12 +543,8 @@ PINNED = {
     'iron_rimmington': {'haul_bank': list(FAL_W_BOOTH)},
     # the Mining Guild's nearest booth is that same Falador east one: bank at the Quartermaster's instead, every load goes
     # straight to it (fleet.rs iron_bank_trip qm_bank; 75 tiles from the guild ladder, risk 0)
-    # Keep cap = rocks (35): a Digger owns one rock (fleet.rs home_rank) and the site's coal is bots x ~45/h, not rock-limited.
-    # Measured 2026-12-16 (BACKLOG 53), 60 min after a 10 min settle, plain home rocks:
-    #   cap 35: 1,700-1,750 coal/h (24 h of hours), 48.6 ore per Digger-h, ~1,880 notes/h at qm_in
-    #   cap 27: 1,175 coal/h (-31%), 43.5 per Digger-h, 1,264 notes/h at qm_in, QM coal stock 62 -> 7: no-go, stepped back up
-    # (the earlier "27 Diggers, 1,727/h" hour ran the coal-rounds code: 4 Diggers working 3 rocks each, so 35 rocks were still worked)
-    'coal_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
+    # cap = Diggers: its 35 rocks give ~1,700 coal/h whatever the crew (step-down trial 2026-12-16, BACKLOG 53)
+    'coal_falador_underground': {'haul_bank': list(FAL_W_BOOTH), 'cap': 27},
     'mithril_falador_underground': {'haul_bank': list(FAL_W_BOOTH)},
     # Lumbridge swamp's 2 adamantite rocks: the nearest booth is Al Kharid's (26 tiles, but a 503-tile walk round the fence).
     # Every load goes straight to the Quartermaster's bank instead (152 s), so no 25-note haul holds the ore back for hours
