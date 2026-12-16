@@ -246,6 +246,18 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    Open finding, not touched: `OpLoc` timeout 30 s (50 ticks) against a 93-tick respawn makes every cycle 1-2 timeouts, and a bronze
    Digger with a long mining time (~8% of cycles over 90 s) trips `HOME_FAILS` and roams for 10 min.
 
+   **Rock pooling (2026-12-16, 1877d8e0; coded in task/gather.rs `pool_pick`; kept at cap 35).** While a Digger's home rock is empty it mines the
+   nearest live rock within 8 tiles that no other bot holds (owners claim their rock while working it; a pooler claims the rock it takes;
+   ties by lowest key); the owner returns the step its rock stands. Windows are 60 min after a 10 min settle; guild coal = Mining xp/50.
+   | window | cap/Diggers | guild coal/h | ore/Digger-h (bronze / rune) | mining / walking % | all coal sites/h | Smith xp/h | qm_in notes/h | QM coal stock |
+   | baseline 12:05-13:05Z | 35 / 33.9 | 1,706 | 48.0 / 54.0 | 69.2 / 12.8 | 2,324 | 103.5k | 1,822 | 9 -> 40 |
+   | A pooling 13:16-14:31Z minus 13:40-13:55 (a second hot reload, desk fix 3e5e4e53) | 35 / 33.0 | 1,728 (+1.3%) | 48.0 / 58.7 | 80.3 / 8.6 | 2,391 | 109.9k | 1,912 | 154 -> 237 |
+   | B pooling + cap 27 (acdd32b6) 14:47-15:47Z | 27 / 26.4 | 1,789 | 54.9 / 83.8 | 71.6 / 14.2 | 2,482 (+6.8%) | 113.1k | 1,873 | 106 -> 5 |
+   A passes (not lower, walking share down 4 points) but the gain is small, and the pickaxe mix drifts (bronze holders 23 -> 22 of ~37 in A, 15 of 29 in B), so bronze
+   ore/Digger-h (48.0 -> 48.0 in A) says pooling alone added ~nothing per tier; rune 54.0 -> 58.7. B holds guild coal at 27 Diggers (1,789 >= 1,650, Smith xp up),
+   but total coal across the coal sites rose 6.8% (< the 8% bar; the other coal sites have only 13 rocks, all taken, so the 8 freed Diggers cannot add coal: they went to iron_zoo/iron_rimmington/mithril, not fishing) -> cap restored to 35 by the rule. The 27-Digger result is the news: pooling makes the guild rock-limited, so the 8 Diggers are free for other ore at no coal cost; not tried: cap 30-ish, or a bar on guild coal + total ore.
+   Home-rock "timed out 3x" lines: 40 guild lines in the 98 min before pooling (plain, cap 35), 79 in the 49 min after (4x the rate). Likely cause, unproven: pool clicks use a 12 s timeout, shorter than a bronze mine (24 ticks) after a walk, and a pool timeout does not reset `home_fails`, so home timeouts and pool timeouts add up to 3. Fix not shipped (not measured): reset `home_fails` when a pool op starts and raise POOL_TIMEOUT to ~25 s. The 30 s OpLoc timeout vs 93-tick respawn: 2 timeouts per cycle by arithmetic; not shown to cause the 10-min roams (the pre-pooling 40 trips/98 min were ~12% of Digger time at most); pooling takes the home click out of the empty-rock wait, so the timeouts now come mostly from the pool path.
+
 54. **Step the other ore sites the same way?** The guild result says a site's ore tracks its Diggers while each owns a rock, so check, one
    at a time with a 70 min window per step (measure: Mining xp/50 per site from .tui/metrics/snap-*.jsonl, plus qm_in hand-ins): coal at
    the swamp (7), Barbarian Village (4), Dark Wizards' Tower (2) and the iron sites (iron_zoo 11, iron_fight_arena 9, iron_rimmington 5):
