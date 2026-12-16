@@ -187,6 +187,20 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    (every 10 min per Smith, only at 400+ bars) now shows whether a Smith is at the 2,000 cap. Not verified: the cap (no DIAG line seen yet),
    steel net fell 1.3k/h in the after hour (not traced; Hal is not handed steel), 24 h run, bank slot growth of the iron pieces in two banks.
 
+52. **Stranded Fishers and the Duelist deal** (2026-12-16, b55df533, deployed 2026-12-16). (a) A Fisher short of the two boat fares at
+   Lumbridge now asks the treasury first (`fleet::fare_ask`: 130 coins = this shift's two fares + the two back; `fare_way`), and
+   pickpockets (`earn_fare`) only when `want_coins` refuses (unpayable / COIN_RETRY); pantry Cooks keep asking for 70 and holding.
+   Cause: a shift spends 60 of ~72 coins, the Fisher ends at Lumbridge with ~12, needs 70, and only Cooks went to the treasury (plan
+   "IDLE plan empty ... coins 12" for hours). Measured, 60 min before vs 60 min from +10 min after: Fishers at Lumbridge with 0 Fishing xp
+   9 -> 0; mean Fishing xp/h of the 43 8.3k -> 10.2k (+22%), median 10.4k -> 10.2k; Treasurer 28.9k -> 49.8k; coin_out 19 -> 25 trades/h.
+   (b) Duelist deal: Steels on a Slayer task (`slayer::pen`) hold no slot in `farm::refresh`'s deal (`split_tasked`). Evidence: Ada and Bo
+   (alphabetically first, old giants holders, rank 1) took 2 of the giants' 8 on paper while only 6 Steels stood there and Tam, Vic, Zed, Ula,
+   Wyn worked goblins/warriors (all 20 Steels have hp 59+, so no gating). Not level/gear/quest gating, not a deliberate spread. After the
+   deploy the `FARM deal:` line (new, logs pen counts on change) shows giants 8 with 2 tasked Steels excluded. Not verified: Steels' combat
+   xp/h after the change, a Slayer Steel's return to the deal when its task ends beyond the unit test (it keeps its old pen meanwhile).
+   **Open owner question: bury bones?** `farm::buries` is unchanged. Study: bone/loot trips are 33-70% of Duelist time; burying would lift
+   giants Steels from ~9.8k toward 15-18k combat xp/h. Decision needed before any change.
+
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village
