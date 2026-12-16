@@ -143,6 +143,20 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
             st.home = home_loc.map(|(k, _)| k).filter(|k| dead != Some(*k) && locs.contains(k));
             let free = w.free_slots();
             if let Some((id, x, z)) = st.home {
+                let standing = |l: &Key| w.loc_changed(l.1, l.2).is_none_or(|i| i == l.0);
+                // the home rock is empty (waiting on its respawn): work a live rock nobody holds meanwhile (BACKLOG 53). The owner
+                // claims its rock while it works it, so a rock whose owner is beside it is never offered
+                if !standing(&st.home.unwrap()) {
+                    let cands: Vec<PoolCand> = locs.iter().filter(|l| **l != (id, x, z))
+                        .map(|l| PoolCand { key: *l, dist: w.dist(l.1, l.2), up: standing(l), taken: claims.taken(*l, who) > 0 || claims.refused(who, *l) })
+                        .collect();
+                    if let Some(k) = pool_pick(&cands, POOL_REACH) {
+                        claims.claim(who, k);
+                        st.started = Some((k.0, w.frames, free)); st.last = Some(k);
+                        return vec![Action::OpLoc { op: 1, id: k.0, x: k.1, z: k.2, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: POOL_TIMEOUT, resend: 3 }];
+                    }
+                }
+                claims.claim(who, (id, x, z));
                 st.started = Some((id, w.frames, free)); st.last = st.home;
                 return vec![Action::OpLoc { op: 1, id, x, z, until: Cond::FreeAtMost(free.saturating_sub(1)), timeout: 30, resend: 3 }];
             }
@@ -157,6 +171,21 @@ pub fn step(g: &Gather, who: &str, w: &World, st: &mut State, claims: &mut Claim
             pick_and_op(who, w, &pool, *per, wary, st, claims)
         }
     }
+}
+
+/// a live rock this far (tiles) from a Digger is worth walking to while its own is empty (the respawn is ~93 ticks)
+pub const POOL_REACH: i32 = 8;
+/// seconds a pool click waits for its ore: short, so the owner is back at its rock soon after it respawns
+const POOL_TIMEOUT: u64 = 12;
+
+/// one rock a waiting Digger could use: its distance, whether it stands (not depleted), and whether another Digger holds
+/// it (owner beside it, or a claim) or we were refused there
+pub struct PoolCand { pub key: Key, pub dist: i32, pub up: bool, pub taken: bool }
+
+/// The rock a Digger whose home is empty mines meanwhile: the nearest standing, unheld one within `reach`; ties go to the
+/// lowest key, so two Diggers looking at the same pair of rocks agree on the order (the claims table then splits them).
+pub fn pool_pick(cands: &[PoolCand], reach: i32) -> Option<Key> {
+    cands.iter().filter(|c| c.up && !c.taken && c.dist <= reach).min_by_key(|c| (c.dist, c.key)).map(|c| c.key)
 }
 
 fn pick_and_op(who: &str, w: &World, locs: &[Key], per: usize, wary: bool, st: &mut State, claims: &mut Claims) -> Vec<Action> {
@@ -340,6 +369,40 @@ mod tests {
     }
 
     /// a Digger owns its rank's rock; with its home skipped it works the rocks past the Digger count (nobody's)
+    fn pc(x: i32, dist: i32, up: bool, taken: bool) -> PoolCand { PoolCand { key: (2092, x, 100), dist, up, taken } }
+
+    /// the pool pick: nearest standing unheld rock in reach; ties to the lowest key; never an empty, held or far one
+    #[test]
+    fn pool_pick_nearest_free_live_rock() {
+        assert_eq!(pool_pick(&[pc(5, 4, true, false), pc(3, 2, true, false), pc(4, 1, true, true), pc(2, 1, false, false)], POOL_REACH), Some((2092, 3, 100)));
+        assert_eq!(pool_pick(&[pc(9, 2, true, false), pc(7, 2, true, false)], POOL_REACH), Some((2092, 7, 100)), "tie: lowest key");
+        assert_eq!(pool_pick(&[pc(9, 2, true, false), pc(7, 2, true, false)], POOL_REACH), pool_pick(&[pc(7, 2, true, false), pc(9, 2, true, false)], POOL_REACH), "order of the list doesn't matter");
+        assert_eq!(pool_pick(&[pc(1, 9, true, false), pc(2, 3, false, false), pc(3, 1, true, true)], POOL_REACH), None, "far, empty, held");
+        assert_eq!(pool_pick(&[], POOL_REACH), None);
+    }
+
+    /// a Digger whose home is empty mines the nearest free live rock and claims it, the next one takes another; the owner is
+    /// back on its rock the moment it stands; a rock its owner holds is not offered
+    #[test]
+    fn digger_pools_while_home_is_empty() {
+        const H: Key = (2092, 3000, 100);
+        const R1: Key = (2092, 3003, 100);
+        const R2: Key = (2092, 3005, 100);
+        let g = Gather { task: "mine", source: Source::Locs { locs: vec![H, R1, R2], per: 1, home: Some(Home { rank: 0, count: 1 }) }, full: Full::Caller };
+        let mut w = bot((3001, 101), 10);
+        w.locs.insert((H.1, H.2), vec![(10, 9999)]); // home depleted
+        let (mut a, mut b, mut c) = (State::default(), State::default(), Claims::default());
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut a, &mut c)), Some(R1), "empty home: the nearest free rock");
+        // a second Digger (own home elsewhere, here modelled with no home) finds R1 held and takes R2
+        let g2 = Gather { task: "mine", source: Source::Locs { locs: vec![H, R1, R2], per: 1, home: Some(Home { rank: 0, count: 1 }) }, full: Full::Caller };
+        assert_eq!(op_at(&step(&g2, "Bo", &w, &mut b, &mut c)), Some(R2), "R1 is Ada's");
+        // home respawns: the owner goes back
+        w.locs.clear();
+        assert_eq!(op_at(&step(&g, "Ada", &w, &mut a, &mut c)), Some(H));
+        assert_eq!(c.taken(H, "Bo"), 1, "and holds it");
+        assert_eq!(c.taken(R1, "Bo"), 0, "R1 is free again");
+    }
+
     #[test]
     fn home_rock_then_spare() {
         let rocks: Vec<Key> = (0..4).map(|i| (2092, 3000 + i, 3000)).collect();
