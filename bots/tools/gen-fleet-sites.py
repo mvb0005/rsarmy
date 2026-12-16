@@ -562,15 +562,6 @@ for s in sites:
     keep = [l for l in s['locs'] if [l[1], l[2]] not in pin.get('drop', [])]
     s.update(center=pin['center'], cap=s['cap'] * len(keep) // len(s['locs']), locs=keep)
 for n in sorted(set(PINNED) - {s['name'] for s in sites}): print(f'WARN: pinned site {n} was not generated; re-check PINNED')
-# Rounds (minetrain.rs, BACKLOG 53 trial): one Digger owns each set of adjacent rocks and works whichever is up, so a set takes
-# one Digger's cap, not one per rock. The coal there respawns in ~88 ticks, a Digger waited ~78% of its time at an empty rock and
-# its rock stood unworked while it hauled. The first four triples of the guild's rocks by walk (all within 2-3 tiles).
-ROUNDS = {'coal_falador_underground': [[[3049, 9734], [3049, 9735], [3051, 9735]], [[3035, 9734], [3037, 9733], [3037, 9735]],
-                                       [[3039, 9733], [3040, 9732], [3042, 9734]], [[3031, 9739], [3032, 9737], [3034, 9739]]]}
-for s in sites:
-    if s['name'] in ROUNDS:
-        s['rounds'] = ROUNDS[s['name']]
-        s['cap'] -= sum(len(r) - 1 for r in s['rounds'])
 routes = {
     'f_spawn_to_qm': [0, list(SPAWN), list(QM_SPOT)],
     'f_qm_to_doric': [0, list(QM_SPOT), list(DORIC)],

@@ -201,14 +201,6 @@ Ranking: fleet progression first (user priority: gear tiers, combat levels, pray
    **Open owner question: bury bones?** `farm::buries` is unchanged. Study: bone/loot trips are 33-70% of Duelist time; burying would lift
    giants Steels from ~9.8k toward 15-18k combat xp/h. Decision needed before any change.
 
-53. **Coal rounds trial: one Digger per 3 adjacent guild rocks** (2026-12-16, trial, not converted site-wide). Why: coal is the Smith
-   chain's limit; the guild's 35 Diggers each hold one rock (respawn ~88 ticks), wait ~78% of the time at an empty rock, and the rock
-   stands unworked while the Digger hauls 27 ore (~124 ticks). Change: `Site.rounds` (gen-fleet-sites.py ROUNDS, minetrain.rs
-   `round_sets`/`rock_split`/`next_rock`, task/gather.rs): the first N Diggers of the site (by name) each own one set of 3 rocks within
-   2-3 tiles and work the nearest that is up, else walk to the one worked longest ago and wait; cap 35 -> 27 (23 single + 4 rounds), so
-   rebalance frees 8 Diggers (all other sites are full, so best_site deals them to `mine_exam_centre`). Exit: trial rocks' ore per
-   rock-hour >= 95% of the 23 control rocks and rounds Diggers >= 2.5x control ore per bot. Result: see below once measured.
-
 ## Later
 
 - Shilo Village bank for nature (user idea, 2026-11-26): ~60 s from the ruins, no fare. The gate needs Shilo Village

@@ -244,8 +244,6 @@ pub struct Site { pub name: String, pub kind: String, pub center: [i32; 2], #[se
     #[serde(default)] pub bank_load: bool, #[serde(default)] pub fletch: bool,
     /// a Mining training site (minetrain.rs, gen-fleet-sites.py TRAIN): one Digger works every rock, the ore dropped, under Mining 85
     #[serde(default)] pub train: bool,
-    /// a mining site's rounds (minetrain.rs, gen-fleet-sites.py ROUNDS): sets of adjacent rock tiles [x, z], each worked by one Digger
-    #[serde(default)] pub rounds: Vec<Vec<[i32; 2]>>,
     /// a thieving crew assigned by `thieve_squad` (the highest Thieving first), never dealt by best_site nor rebalanced: its size
     /// (docs/BACKLOG.md 49). `pickers`: Thieves per shared mark (0 = one mark for the whole crew, Lumbridge's rule)
     #[serde(default)] pub squad: Option<usize>, #[serde(default)] pub pickers: usize }
@@ -1630,7 +1628,7 @@ pub fn plan(m: &Member, w: &World, rt: &Routes, rot: &mut Rot, sh: &Arc<Mutex<Sh
                 _ => {
                     // one Digger per rock (user, 2026-11-17: "one bot per ore, that will save a ton of running around")
                     // (a training site: every rock as it respawns, minetrain.rs)
-                    let home = if crate::minetrain::home_rock(&site, m.job) { home_rank(&sh.lock(), &site.name, &m.name).map(|(rank, count)| Home { rank, count, rounds: crate::minetrain::round_sets(&site) }) } else { None };
+                    let home = if crate::minetrain::home_rock(&site, m.job) { home_rank(&sh.lock(), &site.name, &m.name).map(|(rank, count)| Home { rank, count }) } else { None };
                     Source::Locs { locs: keys(&site.locs), per: site.cap.div_ceil(site.locs.len().max(1)).max(1), home }
                 }
             };
@@ -5048,8 +5046,7 @@ mod ore_tests {
         let g: Vec<&Site> = sites().sites.iter().filter(|x| x.center[1] >= 6400).collect();
         let coal = g.iter().find(|x| x.ore == Some(COAL)).expect("an underground coal site");
         assert_eq!(coal.min, 60, "the guild ladder");
-        // (rocks, not cap: the guild's rounds Diggers (BACKLOG 53) take one cap for a set of rocks)
-        assert!(coal.locs.len() >= 30 && coal.cap + coal.rounds.iter().map(|r| r.len() - 1).sum::<usize>() == coal.locs.len(), "cap {}", coal.cap);
+        assert!(coal.cap >= 30, "cap {}", coal.cap);
         // (pinned to the Quartermaster's bank: Falador east's booth is the one the Diggers' trips stalled at, gen-fleet-sites PINNED)
         assert_eq!(coal.haul_bank, Some(sites().fal_w_booth), "every load straight to the Quartermaster");
         for x in &g { for l in &x.locs { assert!(!((2960..=3080).contains(&l[1]) && (9780..=9900).contains(&l[2])), "{} rock in the Dwarven Mine box", x.name); } }
@@ -5229,10 +5226,10 @@ mod ore_tests {
         let cap = |o: u16| sites().sites.iter().filter(|x| x.ore == Some(o)).map(|x| x.cap).sum::<usize>();
         let (c, m, i, a) = (by_ore(COAL), by_ore(MITHRIL_ORE), by_ore(IRON), by_ore(ADAMANTITE_ORE));
         eprintln!("coal {c}/{} mithril {m}/{} iron {i}/{} adamantite {a}/{}", cap(COAL), cap(MITHRIL_ORE), cap(IRON), cap(ADAMANTITE_ORE));
-        // (slice 2: the Mining Guild's 35 coal rocks (27 Diggers with the rounds) make room for every Digger on the short ores; iron, at 17x its goal, gets none.
+        // (slice 2: the Mining Guild's 35 coal rocks make room for every Digger on the short ores; iron, at 17x its goal, gets none.
         // Slice 4: adamant's mix weight 1 of 6 bars deals adamantite a few, up to its rocks)
         assert_eq!(i, 0, "coal {c} mithril {m} iron {i}");
-        assert!(c >= 27 && m >= 1 && a >= 1 && a <= cap(ADAMANTITE_ORE) && c + m + a == 41, "coal {c} mithril {m} adamantite {a}");
+        assert!(c >= 35 && m >= 1 && a >= 1 && a <= cap(ADAMANTITE_ORE) && c + m + a == 41, "coal {c} mithril {m} adamantite {a}");
     }
 
     /// what a smelter makes: steel from 9 iron + 18 coal in reach, mithril when mithril and coal allow and steel is ahead
