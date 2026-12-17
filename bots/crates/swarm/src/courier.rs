@@ -708,6 +708,8 @@ const CARRY_MAX: Duration = Duration::from_secs(5 * 60);
 /// courier → when its bar run started; courier → no run until
 static CARRY: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 static CARRY_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// The think at the bar spot (fleet.rs): the run of `bar` is paid (the notes are in the pack): counted with the seconds since it registered
+pub fn carry_paid(name: &str, bar: u16) { if let Some(t) = CARRY.lock().remove(name) { crate::barflow::run_paid(bar, t.elapsed().as_secs()); } }
 /// The think's check at the bar spot (fleet.rs): this run has waited CARRY_MAX unpaid, it is over (skipped as long)
 pub fn carry_over(name: &str) -> bool {
     let over = CARRY.lock().get(name).is_some_and(|t| t.elapsed() > CARRY_MAX);
@@ -782,8 +784,7 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     };
     if carried > 0 && !on_run && (wanted || !at_station) {
         { let mut s = sh.lock(); s.fleet.bar_carry.remove(&m.name); }
-        let started = CARRY.lock().remove(&m.name);
-        if let (Some(t), Some(b)) = (started, w.inv.slots.iter().flatten().find_map(|(o, _)| crate::fleet::bar_type(*o))) { crate::barflow::run_paid(b, t.elapsed().as_secs()); }
+        CARRY.lock().remove(&m.name);
         if !at_station { note(m, w, &format!("{carried} noted bars to the anvil Smiths"), 0); return Some(vec![Action::Travel(Goal::near(0, sx, sz, 3))]); }
         // (another courier parked here holds the station: this one may take a stock or axe run, or none ever starts while some anvil
         // Smith wants some bar: all three couriers stood here with bar notes, 0 runs in 20 min, 2026-11-25)
