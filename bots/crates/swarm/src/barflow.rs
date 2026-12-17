@@ -29,6 +29,33 @@ pub fn observe_pack(name: &str, bar: u16, now: u32) {
     if let Some(&was) = s.last_pack.get(&k) { if now > was { *s.smelted.entry(k.clone()).or_default() += (now - was) as u64; } }
     s.last_pack.insert(k, now);
 }
+
+/// The bar runs of the window (BACKLOG 57): per bar type runs started, runs that left the bar spot with their notes (and the seconds from
+/// registration to that), timeouts, and how long a courier that was ready for a run waited for the slot.
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct Runs { pub started: u64, pub paid: u64, pub secs: u64 }
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct RunStats { pub by_bar: BTreeMap<u16, Runs>, pub timeouts: u64, pub slot_waits: u64, pub slot_wait_secs: u64, pub max_out: u64 }
+static RUNS: LazyLock<Mutex<RunStats>> = LazyLock::new(Default::default);
+/// a courier ready for a bar run is held up by the slot: remembered from its first hold-up
+static BLOCKED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// a courier registered for a run of `bar`; `out` runs are out now, this one included
+pub fn run_start(name: &str, bar: u16, out: u64) {
+    let mut r = RUNS.lock();
+    r.by_bar.entry(bar).or_default().started += 1;
+    r.max_out = r.max_out.max(out);
+    if let Some(t) = BLOCKED.lock().remove(name) { r.slot_waits += 1; r.slot_wait_secs += t.elapsed().as_secs(); }
+}
+/// the courier left the bar spot with notes of `bar`, `secs` after registering
+pub fn run_paid(bar: u16, secs: u64) { let mut r = RUNS.lock(); let x = r.by_bar.entry(bar).or_default(); x.paid += 1; x.secs += secs; }
+/// a run waited out CARRY_MAX with no keeper
+pub fn run_timeout() { RUNS.lock().timeouts += 1; }
+/// a courier that would start a run is held up by the slot (counted once until it starts one)
+pub fn run_blocked(name: &str) { BLOCKED.lock().entry(name.to_string()).or_insert_with(Instant::now); }
+/// a courier no longer wants a run (nothing short): forget its hold-up
+pub fn run_unblocked(name: &str) { BLOCKED.lock().remove(name); }
+/// the window's run counts, and a reset (called with `take_window`)
+pub fn take_runs() -> RunStats { std::mem::take(&mut *RUNS.lock()) }
 /// one finished trade at a bar desk: `n` bars (notes) of `bar`, `ticks` from pick to done
 pub fn desk_done(desk: &'static str, bar: u16, n: u64, ticks: u64) {
     if n == 0 { return; }
@@ -45,7 +72,7 @@ pub fn take_window(force: bool) -> Option<(u64, BTreeMap<(String, u16), u64>, BT
     Some((secs, std::mem::take(&mut s.smelted), std::mem::take(&mut s.desks)))
 }
 #[cfg(test)]
-pub fn reset() { let mut s = STATE.lock(); s.last_pack.clear(); s.smelted.clear(); s.desks.clear(); s.since = Instant::now(); }
+pub fn reset() { *RUNS.lock() = RunStats::default(); BLOCKED.lock().clear(); let mut s = STATE.lock(); s.last_pack.clear(); s.smelted.clear(); s.desks.clear(); s.since = Instant::now(); }
 
 #[cfg(test)]
 mod tests {
@@ -71,5 +98,18 @@ mod tests {
         assert_eq!(d[&("bar_note", 2351)], Hop { trades: 2, bars: 46, ticks: 32 });
         assert!(!d.contains_key(&("bar_anvil", 2353)), "an empty trade is not a hop");
         assert!(take_window(false).is_none(), "a window has not passed");
+    }
+    /// runs: starts, paid runs with their seconds, timeouts, and the slot wait of a courier held up until it starts
+    #[test]
+    fn runs_are_counted() {
+        let _g = LOCK.lock(); reset();
+        run_blocked("T"); run_blocked("T");
+        run_start("T", 2351, 2); run_start("U", 2361, 1);
+        run_paid(2351, 140); run_paid(2351, 100); run_timeout();
+        let r = take_runs();
+        assert_eq!(r.by_bar[&2351], Runs { started: 1, paid: 2, secs: 240 });
+        assert_eq!(r.by_bar[&2361].started, 1);
+        assert_eq!((r.timeouts, r.slot_waits, r.max_out), (1, 1, 2));
+        assert_eq!(take_runs(), RunStats::default(), "taken once");
     }
 }

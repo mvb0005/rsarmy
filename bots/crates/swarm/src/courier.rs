@@ -426,6 +426,22 @@ mod tests {
         assert_eq!(shipper(&s), None, "the Quartermaster is full: no shipper");
         assert_eq!(crate::supply::couriers(&s).len(), 3, "Mira serves the anvils too");
     }
+    /// BACKLOG 57: the second bar run takes another bar the furnace side can fill, or the same bar with two keepers; never a third, never with two couriers
+    #[test]
+    fn a_second_run_takes_another_bar_or_a_second_keeper() {
+        let (iron, adamant, steel) = (2351u16, 2361u16, 2353u16);
+        let list = vec![(adamant, 4), (iron, 90), (steel, 300)];
+        assert_eq!(first_run_pick(&list), Some((iron, 90)), "the first run: the first the furnace side can fill (4 adamant is under BAR_MIN)");
+        assert_eq!(first_run_pick(&[(adamant, 4)]), Some((adamant, 4)), "else the first short: the run is refused on the BAR_MIN check");
+        let one = |_: u16| 1usize; let two = |_: u16| 2usize;
+        assert_eq!(second_run_pick(&list, &[iron], &one, 3, 2), Some((steel, 300)), "iron is out with one keeper: the steel is next");
+        assert_eq!(second_run_pick(&list, &[iron], &two, 3, 2), Some((iron, 90)), "two keepers hold iron: a second iron run");
+        assert_eq!(second_run_pick(&list, &[steel], &one, 3, 2), Some((iron, 90)));
+        assert_eq!(second_run_pick(&[(iron, 90)], &[iron], &one, 3, 2), None, "the one keeper's stack is on its way");
+        assert_eq!(second_run_pick(&[(adamant, 4)], &[iron], &one, 3, 2), None, "a second run is never a thin one");
+        assert_eq!(second_run_pick(&list, &[iron, steel], &two, 3, 2), None, "two runs are out: BAR_RUNS");
+        assert_eq!(second_run_pick(&list, &[iron], &two, 2, 2), None, "two couriers: one stays at the anvils");
+    }
     #[test]
     fn a_bar_run_over_five_minutes_is_over() {
         CARRY.lock().insert("T Bar".into(), Instant::now());
@@ -695,7 +711,7 @@ static CARRY_SKIP: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Def
 /// The think's check at the bar spot (fleet.rs): this run has waited CARRY_MAX unpaid, it is over (skipped as long)
 pub fn carry_over(name: &str) -> bool {
     let over = CARRY.lock().get(name).is_some_and(|t| t.elapsed() > CARRY_MAX);
-    if over { CARRY.lock().remove(name); CARRY_SKIP.lock().insert(name.to_string(), Instant::now() + CARRY_MAX); }
+    if over { crate::barflow::run_timeout(); CARRY.lock().remove(name); CARRY_SKIP.lock().insert(name.to_string(), Instant::now() + CARRY_MAX); }
     over
 }
 /// when each armour courier last took on wares (the batch timer), and how many it held then
@@ -766,7 +782,8 @@ fn ware_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     };
     if carried > 0 && !on_run && (wanted || !at_station) {
         { let mut s = sh.lock(); s.fleet.bar_carry.remove(&m.name); }
-        CARRY.lock().remove(&m.name);
+        let started = CARRY.lock().remove(&m.name);
+        if let (Some(t), Some(b)) = (started, w.inv.slots.iter().flatten().find_map(|(o, _)| crate::fleet::bar_type(*o))) { crate::barflow::run_paid(b, t.elapsed().as_secs()); }
         if !at_station { note(m, w, &format!("{carried} noted bars to the anvil Smiths"), 0); return Some(vec![Action::Travel(Goal::near(0, sx, sz, 3))]); }
         // (another courier parked here holds the station: this one may take a stock or axe run, or none ever starts while some anvil
         // Smith wants some bar: all three couriers stood here with bar notes, 0 runs in 20 min, 2026-11-25)
@@ -804,26 +821,33 @@ fn stock_errand(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>, at_
 /// register for it (`fleet.bar_carry`) and wait at the Falador bar spot for the keeper's noted stack. None: no run.
 fn carry_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Action>> {
     let skip = CARRY_SKIP.lock().get(&m.name).is_some_and(|t| Instant::now() < *t);
-    let (short, other, mine) = { let s = sh.lock();
-        (crate::fleet::anvil_short(&s), s.fleet.bar_carry.keys().any(|c| c != &m.name && crate::supply::couriers(&s).contains(c)), s.fleet.bar_carry.contains_key(&m.name)) };
-    let why = match (short, other, skip) {
-        (None, _, _) => "no anvil Smith is short of bars".to_string(),
+    let (list, out, n_couriers, mine, keepers) = { let s = sh.lock();
+        let couriers = crate::supply::couriers(&s);
+        let list = crate::fleet::anvil_short_list(&s);
+        let out: Vec<u16> = s.fleet.bar_carry.iter().filter(|(c, _)| **c != m.name && couriers.contains(c)).map(|(_, b)| *b).collect();
+        let keepers: HashMap<u16, usize> = list.iter().map(|(b, _)| (*b, crate::fleet::keepers_with(&s, *b, BAR_MIN))).collect();
+        (list, out, couriers.len(), s.fleet.bar_carry.contains_key(&m.name), keepers) };
+    let pick = if out.is_empty() { first_run_pick(&list) } else { second_run_pick(&list, &out, &|b| keepers.get(&b).copied().unwrap_or(0), n_couriers, BAR_RUNS) };
+    let why = match (pick, out.is_empty(), skip) {
+        (None, _, _) if list.is_empty() => "no anvil Smith is short of bars".to_string(),
+        (None, false, _) => "another courier is on a bar run".to_string(),
         (Some((bar, f)), _, _) if f < BAR_MIN => format!("the furnace side holds {f} of bar {bar} (a run needs {BAR_MIN})"),
-        (_, true, _) => "another courier is on a bar run".to_string(),
         (_, _, true) => "skipped after a run that timed out".to_string(),
         _ => String::new(),
     };
     if !why.is_empty() {
         if mine { sh.lock().fleet.bar_carry.remove(&m.name); }
         CARRY.lock().remove(&m.name);
+        if pick.is_none() && !out.is_empty() { crate::barflow::run_blocked(&m.name); } else { crate::barflow::run_unblocked(&m.name); }
         crate::fleet::bar_event(&mut sh.lock(), &m.name, format!("bar run waits: {why}"));
         return None;
     }
-    let (bar, furnace) = short?;
+    let (bar, furnace) = pick?;
     // (holding that bar's notes already: a run would be "paid" on arrival by the notes it brought, a walk there and back for nothing)
     if w.inv.count(bar) + w.inv.count(crate::fleet::bar_cert(bar)) > 0 { return None; }
     if w.free_slots() == 0 { note(m, w, "bar run: no free slot for the notes", 0); return None; }
-    CARRY.lock().entry(m.name.clone()).or_insert_with(Instant::now);
+    let fresh = { let mut c = CARRY.lock(); if c.contains_key(&m.name) { false } else { c.insert(m.name.clone(), Instant::now()); true } };
+    if fresh { crate::barflow::run_start(&m.name, bar, out.len() as u64 + 1); }
     { let mut s = sh.lock(); s.fleet.bar_carry.insert(m.name.clone(), bar);
       let k = crate::fleet::note_keeper(&s, bar);
       crate::fleet::bar_event(&mut s, &m.name, format!("bar run: {furnace} of bar {bar} at the furnace side, as notes from {}", k.as_deref().unwrap_or("nobody"))); }
@@ -831,6 +855,21 @@ fn carry_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Acti
     note(m, w, &format!("bar run: {furnace} bars at the furnace side, to the Falador bar spot"), 0);
     if !(w.pos().is_some_and(|p| p.2 == 0) && w.dist(spot.0, spot.1) <= 2) { return Some(vec![Action::Travel(Goal::near(0, spot.0, spot.1, 1))]); }
     Some(vec![])
+}
+/// Bar runs out at once (BACKLOG 57): the first run is as before; a second takes another bar (or the same one with two keepers holding it)
+/// while a third courier stays at the anvils for the wares and the hand-outs. Measured with the DIAG line's "bar runs" part.
+pub const BAR_RUNS: usize = 1;
+/// couriers online for a second run (one runs, one runs, one stays at the anvils)
+const SECOND_RUN_COURIERS: usize = 3;
+/// no run is out: the bar `anvil_short` picks (the first the furnace side can fill, else the first short)
+pub fn first_run_pick(list: &[(u16, u32)]) -> Option<(u16, u32)> {
+    list.iter().find(|(_, have)| *have >= BAR_MIN).or(list.first()).copied()
+}
+/// a run is out (the bars of the other couriers' runs): a second one only for a bar the furnace side can fill now (at least BAR_MIN at its
+/// keeper), that is not out, or is out with two keepers that hold BAR_MIN each (the first keeper's stack is on its way, the second's is next)
+pub fn second_run_pick(list: &[(u16, u32)], out: &[u16], keepers: &dyn Fn(u16) -> usize, couriers: usize, runs: usize) -> Option<(u16, u32)> {
+    if out.len() >= runs || couriers < SECOND_RUN_COURIERS { return None; }
+    list.iter().find(|(b, have)| *have >= BAR_MIN && (!out.contains(b) || keepers(*b) >= 2)).copied()
 }
 /// Dead wares at the anvils: bank them (bank non-essentials), at the nearest bank. None: none held, or not near the station.
 fn dead_wares_plan(m: &Member, w: &World, rt: &Routes, dead: &[u16]) -> Option<Vec<Action>> {

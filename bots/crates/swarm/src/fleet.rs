@@ -2442,8 +2442,15 @@ pub fn smith_capacity(s: &Shared) -> (Vec<(u16, u32)>, u8) {
 /// (the bar of the oldest open order, else the stock's: stock.rs bars_wanted); the courier ferries it from the furnace Smiths' bars. (bar, how many
 /// furnace-side bars exist). None: no anvil Smith is short.
 pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
+    let short = anvil_short_list(s);
+    // (one the furnace side can fill first: a bar it lacks must not hold up the next)
+    short.iter().find(|(_, have)| *have >= crate::courier::BAR_MIN).or(short.first()).copied()
+}
+/// Every bar an anvil Smith is short of, in the order of `anvil_short` (the book's, the stock's, the lead's, then the second iron Smiths'), each with the
+/// bars its keeper holds. The second bar run (courier.rs `carry_pick`) takes the first of these that is not out yet.
+pub fn anvil_short_list(s: &Shared) -> Vec<(u16, u32)> {
     let anvils: Vec<&Member> = s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && m.anvil == Some(true) && s.live.get(&m.name).is_some_and(|l| l.online)).collect();
-    let lvl = anvils.iter().filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max()?;
+    let Some(lvl) = anvils.iter().filter_map(|m| s.fleet.stats.get(&m.name).map(|x| x.0[5])).max() else { return vec![] };
     let mut bars = crate::supply::book_bars(lvl);
     // no open order: the bars the stock wants (stock.rs; iron for xp only in the lead's list below: lead_xp_bars)
     if bars.is_empty() { bars = crate::stock::bars_wanted(lvl, &|o| crate::stock::have(s, o)); }
@@ -2467,8 +2474,11 @@ pub fn anvil_short(s: &Shared) -> Option<(u16, u32)> {
     if !short.iter().any(|(b, _)| *b == IRON_BAR) && anvils.iter().any(|m| iron_second(s, &m.name) && bars_all_of(s, &m.name, IRON_BAR) < LEAD_BUF) {
         short.push((IRON_BAR, bar_keeper_for(s, Some(IRON_BAR)).map_or(0, |k| bars_all_of(s, &k, IRON_BAR))));
     }
-    // (one the furnace side can fill first: a bar it lacks must not hold up the next)
-    short.iter().find(|(_, have)| *have >= crate::courier::BAR_MIN).or(short.first()).copied()
+    short
+}
+/// How many furnace Smiths hold at least `min` of `bar` (pack and bank): the keepers a second run of that bar could be paid by
+pub fn keepers_with(s: &Shared, bar: u16, min: u32) -> usize {
+    s.roster.iter().filter(|m| furnace_smith(s, &m.name) && bars_all_of(s, &m.name, bar) >= min).count()
 }
 /// The xp lead (stock.rs xp mode): the online anvil Smith with the most Smithing xp that is still under the stock's top piece. Only the
 /// lead smiths for xp once every stock piece is at its raised target: the xp is bar-limited, so one Smith climbs to 77-88 instead of four
@@ -2631,7 +2641,7 @@ fn bar_load(s: &Shared, _: &crate::desk::DeskSpec, partner: &str) -> Option<crat
 }
 /// The bar chain's DIAG line (BACKLOG 56): per window, bars smelted per bar type (and per furnace Smith), the notes through `bar_note`
 /// and `bar_anvil` (and bars out to Steels) with the ticks a trade took, and where the bars sit now (furnace Smiths, anvil Smiths, couriers)
-pub fn bar_flow_line(s: &Shared, secs: u64, smelted: &std::collections::BTreeMap<(String, u16), u64>, desks: &std::collections::BTreeMap<(&'static str, u16), crate::barflow::Hop>) -> String {
+pub fn bar_flow_line(s: &Shared, secs: u64, smelted: &std::collections::BTreeMap<(String, u16), u64>, desks: &std::collections::BTreeMap<(&'static str, u16), crate::barflow::Hop>, runs: &crate::barflow::RunStats) -> String {
     let nm = |b: u16| match b { IRON_BAR => "iron", STEEL_BAR => "steel", MITHRIL_BAR => "mithril", ADAMANT_BAR => "adamant", _ => "?" };
     let h = |n: u64| n * 3600 / secs.max(1);
     let by_bar = |f: &dyn Fn(u16) -> u64| BARS.iter().map(|b| format!("{} {}", nm(*b), f(*b))).collect::<Vec<_>>().join(" ");
@@ -2642,7 +2652,11 @@ pub fn bar_flow_line(s: &Shared, secs: u64, smelted: &std::collections::BTreeMap
     let side = |anvil: bool| by_bar(&|b| s.roster.iter().filter(|m| m.job == Job::Smith && !m.retired && (m.anvil == Some(true)) == anvil).map(|m| bars_all_of(s, &m.name, b) as u64).sum());
     let couriers: u64 = crate::supply::couriers(s).iter().map(|c| s.live.get(c).map_or(0, |l| l.inv.iter().filter(|(o, _)| bar_type(*o).is_some()).map(|(_, n)| *n as u64).sum::<u64>())).sum();
     let keepers = BARS.iter().map(|b| format!("{} {}", nm(*b), bar_keeper_for(s, Some(*b)).map_or("-".to_string(), |k| format!("{k} ({})", bars_all_of(s, &k, *b))))).collect::<Vec<_>>().join(", ");
-    format!("DIAG bar flow {secs}s: smelted/h [{}] per Smith [{}] · bar_note [{}] · bar_anvil [{}] · bar_out [{}] · held furnace side [{}] anvil side [{}] couriers carry {couriers} · keepers [{keepers}]",
+    // (BACKLOG 57: the bar-run slot. Per bar type runs started / left the spot with notes / mean seconds from registering to leaving; timeouts; the slot wait)
+    let run_txt = format!("{} · timeouts {} · slot waits {} for {} s total · most runs out at once {}",
+        BARS.iter().filter_map(|b| runs.by_bar.get(b).map(|r| format!("{} {} started {} paid {} s each", nm(*b), r.started, r.paid, r.secs / r.paid.max(1)))).collect::<Vec<_>>().join(", "),
+        runs.timeouts, runs.slot_waits, runs.slot_wait_secs, runs.max_out);
+    format!("DIAG bar flow {secs}s: smelted/h [{}] per Smith [{}] · bar_note [{}] · bar_anvil [{}] · bar_out [{}] · bar runs [{run_txt}] · held furnace side [{}] anvil side [{}] couriers carry {couriers} · keepers [{keepers}]",
         by_bar(&|b| h(tot(b))), per_smith.iter().map(|(n, c)| format!("{} {}", { let mut p = n.split(' '); format!("{}{}", p.next().unwrap_or(n), p.next().and_then(|x| x.chars().next()).map_or(String::new(), |c| format!(" {c}."))) }, h(*c))).collect::<Vec<_>>().join(" "),
         desk("bar_note"), desk("bar_anvil"), desk("bar_out"), side(false), side(true))
 }
@@ -3122,7 +3136,7 @@ fn iron_plan(m: &Member, w: &World, rt: &Routes, sh: &Arc<Mutex<Shared>>) -> Opt
     }
     // BACKLOG 56: bars smelted (a furnace Smith's pack rising) and the chain's DIAG line, every barflow::WINDOW
     if !anvil { for b in BARS { crate::barflow::observe_pack(&m.name, b, w.inv.count(b)); } }
-    if let Some((secs, smelted, desks)) = crate::barflow::take_window(false) { let mut s = sh.lock(); let line = bar_flow_line(&s, secs, &smelted, &desks); s.event(line); }
+    if let Some((secs, smelted, desks)) = crate::barflow::take_window(false) { let mut s = sh.lock(); let line = bar_flow_line(&s, secs, &smelted, &desks, &crate::barflow::take_runs()); s.event(line); }
     let smelt = loaded_recipe(w);
     // Packs carry only the work (user, 2026-11-20: "smith inventories only filled with ore"): a smelter carries iron
     // ore and nothing else (the furnace needs no hammer: smelting.rs2 never checks for one; a hammer, coins and up to
@@ -4459,7 +4473,9 @@ mod bar_desk_tests {
         s.live.insert("Hal Weaver".into(), Live { inv: vec![(IRON_BAR, 40)], ..Default::default() });
         let mut sm = std::collections::BTreeMap::new(); sm.insert(("Una Wright".to_string(), IRON_BAR), 50u64);
         let mut ds = std::collections::BTreeMap::new(); ds.insert(("bar_note", IRON_BAR), crate::barflow::Hop { trades: 2, bars: 60, ticks: 36 });
-        let l = bar_flow_line(&s, 600, &sm, &ds);
+        let mut rs = crate::barflow::RunStats::default(); rs.by_bar.insert(IRON_BAR, crate::barflow::Runs { started: 3, paid: 2, secs: 300 }); rs.slot_waits = 1; rs.slot_wait_secs = 90; rs.max_out = 2;
+        let l = bar_flow_line(&s, 600, &sm, &ds, &rs);
+        assert!(l.contains("iron 3 started 2 paid 150 s each") && l.contains("slot waits 1 for 90 s total · most runs out at once 2"), "{l}");
         assert!(l.contains("smelted/h [iron 300 steel 0"), "{l}");
         assert!(l.contains("per Smith [Una W. 300]") && l.contains("iron 2 trades 60 bars 18.0 ticks/trade 0.60 ticks/bar"), "{l}");
         assert!(l.contains("held furnace side [iron 7 ") && l.contains("anvil side [iron 40 "), "{l}");
