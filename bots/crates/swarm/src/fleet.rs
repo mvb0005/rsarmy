@@ -782,8 +782,8 @@ fn assign_smith_roles(s: &mut Shared) {
 /// (xp_lead skips them), 72-79% idle all day, while iron bars are the short thing: the iron plates (Hal, 32k xp/h) eat everything the furnace
 /// Smiths smelt (about 1,280 bars/h), a bar costs 8 furnace ticks (4 a try, half fail) and the six furnace Smiths already smelt 42% of their time.
 /// A top-level Smith smelting iron adds about 380 bars/h (12.5 xp at the furnace, 25 at an anvil that has the room): no coal.
-/// (0 since 2026-12-17: the re-applied flip failed its guard, ADR "The idle 88s smelt again"; 3 re-applies it.)
-pub const TOPS_TO_FURNACE: usize = 0;
+/// (0 from 2026-12-17 01:31Z to the combined trial: the re-applied flip failed its guard alone, ADR "The idle 88s smelt again"; 3 together with `courier::BAR_RUNS` 2, ADR 2026-12-17 "Flip plus second run".)
+pub const TOPS_TO_FURNACE: usize = 3;
 /// A top-level Smith keeps the anvils: the bar runs ask the best anvil Smith's level (`anvil_short`) and the hand-backs need one
 pub const TOPS_AT_ANVIL: usize = 1;
 /// Turn idle top-level anvil Smiths into furnace Smiths (once each: the role is still never flipped back, and a flip is a 240-tile walk). Only in

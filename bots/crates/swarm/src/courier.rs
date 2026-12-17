@@ -859,7 +859,7 @@ fn carry_plan(m: &Member, w: &World, sh: &Arc<Mutex<Shared>>) -> Option<Vec<Acti
 }
 /// Bar runs out at once (BACKLOG 57): the first run is as before; a second takes another bar (or the same one with two keepers holding it)
 /// while a third courier stays at the anvils for the wares and the hand-outs. Measured with the DIAG line's "bar runs" part.
-pub const BAR_RUNS: usize = 1;
+pub const BAR_RUNS: usize = 2;
 /// couriers online for a second run (one runs, one runs, one stays at the anvils)
 const SECOND_RUN_COURIERS: usize = 3;
 /// no run is out: the bar `anvil_short` picks (the first the furnace side can fill, else the first short)
